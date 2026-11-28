@@ -2,6 +2,8 @@ package com.peerlink.app.bot
 
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -73,6 +75,39 @@ class BotWireCaptureTest {
                 ), rows)
             }
         } finally { folder.deleteRecursively() }
+    }
+
+    @Test fun aBlockedCounterReaderLeavesTheProducerFreeAndPreservesPacketRows() {
+        val folder = Files.createTempDirectory("bot-wire-scheduler").toFile()
+        val captureFile = File(folder, "live.csv")
+        val counters = File(folder, "schedstat").apply { writeText("2000 10 3\n") }
+        val reading = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        try {
+            BotWireCapture(captureFile, elapsedNs = { 190_000_000 }, schedulerFile = {
+                require(it == 219)
+                reading.countDown()
+                check(resume.await(3, TimeUnit.SECONDS))
+                counters
+            }).use { capture ->
+                val payload = byteArrayOf(0x23)
+                capture.recordTransfer(PacketFlowTrace.Point.GAME_RX, false, payload,
+                    FerryReceipt(10, 20, 1000, 2), 25, 80_000_025, 1001, 100, 219)
+                assertTrue(reading.await(2, TimeUnit.SECONDS))
+                try {
+                    capture.recordTransfer(PacketFlowTrace.Point.GAME_RX, false, payload,
+                        FerryReceipt(85_000_000, 89_000_000, 1089, 2), 89_000_025, 189_000_025, 1189, 100, 219)
+                } finally { resume.countDown() }
+            }
+            val lines = captureFile.readLines()
+            assertTrue(lines.any { it.startsWith("# send_wait rx_ns=20 point=GAME_RX status=window_started") })
+            assertTrue(lines.any { it.startsWith("# send_wait rx_ns=89000000 point=GAME_RX status=no_sample_before_send") })
+            assertEquals(4, lines.count { it.firstOrNull()?.isDigit() == true })
+            assertTrue(lines.last().contains("queueOrCapDrops=0 writeErrors=0"))
+        } finally {
+            resume.countDown()
+            folder.deleteRecursively()
+        }
     }
 
     @Test fun sizeLimitReportsIncompleteCaptureWithoutTruncatingPackets() {

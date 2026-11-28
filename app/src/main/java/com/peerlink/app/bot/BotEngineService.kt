@@ -290,19 +290,25 @@ class BotEngineService : Service() {
                         val allowed = runCatching { File(task, "status").useLines { lines ->
                             lines.firstOrNull { it.startsWith("Cpus_allowed_list:") }?.substringAfter(':')?.trim()
                         } }.getOrNull()
-                        // stat field 39 is the last CPU. The thread name in parentheses can contain spaces.
-                        val lastCpu = runCatching { File(task, "stat").readText().substringAfterLast(") ")
-                            .split(' ', limit = 38).getOrNull(36)?.toIntOrNull() }.getOrNull()
+                        // Field 3 follows the parenthesized name. These are thread-local lifetime counters.
+                        val stat = runCatching { File(task, "stat").readText().substringAfterLast(") ")
+                            .split(' ', limit = 38) }.getOrNull()
+                        val lastCpu = stat?.getOrNull(36)?.toIntOrNull()
+                        val minorFaults = stat?.getOrNull(7)?.toLongOrNull()
+                        val majorFaults = stat?.getOrNull(9)?.toLongOrNull()
                         val thermal = if (Build.VERSION.SDK_INT >= 29) runCatching {
                             getSystemService(PowerManager::class.java).currentThermalStatus
                         }.getOrNull() else null
                         val detail = "tid=$tid frame=${state.commandFrame} sampledBootMs=$started waitedMs=${stall.waitingMs} " +
                             "intervalMs=${stall.intervalMs} allowedCpus=${allowed ?: "unknown"} " +
-                            "lastCpu=${lastCpu ?: "unknown"} thermalStatus=${thermal ?: "unknown"}"
+                            "lastCpu=${lastCpu ?: "unknown"} thermalStatus=${thermal ?: "unknown"} " +
+                            "threadMinorFaults=${minorFaults ?: "unknown"} threadMajorFaults=${majorFaults ?: "unknown"}"
                         EngineRuntime.journal("BOT_CPU_WAIT $detail")
-                        runCatching { observer?.send(Message.obtain(null, EngineProtocol.CPU_WAIT).apply {
-                            data = Bundle().apply { putInt("pid", Process.myPid()); putLong("tid", tid); putString("detail", detail) }
-                        }) }
+                        if (stall.requestSystemTrace) {
+                            runCatching { observer?.send(Message.obtain(null, EngineProtocol.CPU_WAIT).apply {
+                                data = Bundle().apply { putInt("pid", Process.myPid()); putLong("tid", tid); putString("detail", detail) }
+                            }) }
+                        }
                     }
                 }
                 if (sampleMemory) {

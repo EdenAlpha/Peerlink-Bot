@@ -37,3 +37,18 @@ A separate test replayed the saved datagrams in both directions through PeerLink
 ## What would verify the improvement on this phone
 
 Use the usual **Clear RAM and create room** button with Prime active. A normal diagnostics export includes the observed game-thread CPU allowance, its last CPU and Android’s thermal status if a qualifying wait occurs. When the Android scheduler recording is available it also includes the trace and a coverage report. Compare the same kickoff window and the final five seconds across matches. Look for fewer 37 ms misses, less runnable waiting and sustained play past the original slowdown. If the socket worker was sleeping, inspect the wait location. If it was runnable, inspect the other threads on its eligible cores. These findings lead to different fixes.
+
+## The 5.0.78 match on the same Infinix
+
+Repeated jitter began 4 minutes 24 seconds after kickoff. At 4 minutes 50 seconds the bot prepared a slowdown report. Every one of the 297 recorded game-state checks agreed, including all 266 up to the report. PeerLink requested that the bot stop 49 seconds after the report.
+
+| Period | Direct packets forwarded | Forwards over 37 ms | Longest forward |
+|---|---:|---:|---:|
+| First four minutes | 13,148 | 1 | 42.9 ms |
+| Following 20 seconds | 1,096 | 0 | 5.0 ms |
+| Last 30 seconds before the report | 1,532 | 72 | 213.0 ms |
+| Last five seconds of those 30 | 211 | 26 | 213.0 ms |
+
+The longest forward used 0.34 ms of CPU on its sending thread. Both directions experienced delays above 200 ms. The bot’s game thread separately spent 10.38 seconds ready and waiting for CPU during a 28.68-second interval in the final 30 seconds. Android refused a scheduler recording because all five tracing slots for the shell user were occupied. This export identifies the delays in the local forwarding path. It cannot attribute a given socket wait to a particular competing thread or blocked operation.
+
+In 5.0.79, the capture writer reads the Linux scheduler counter of the thread that sent the packet. It does this after forwarding, during a five-second window opened by a late packet in that direction. The export identifies the packet, the smallest time it can attribute to runnable waiting and the smallest time it can attribute to other off-CPU waiting. These estimates allow for delays in the writer itself. The export flags missing readings and skips work if the writer falls behind. The system-wide trace now targets three qualifying game-thread waits within five seconds. With this match’s timestamps, that trigger fired 4 minutes 26 seconds after kickoff. [Linux scheduler statistics](https://docs.kernel.org/scheduler/sched-stats.html)

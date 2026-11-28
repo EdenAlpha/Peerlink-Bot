@@ -24,12 +24,14 @@ internal class BotWireCapture(
     private val queueCapacity: Int = 1024,
     private val wallMs: () -> Long = System::currentTimeMillis,
     private val elapsedNs: () -> Long = System::nanoTime,
+    private val schedulerFile: (Int) -> File = { tid -> File("/proc/self/task/$tid/schedstat") },
 ) : Closeable {
     private sealed interface Item {
         class Packet(val point: PacketFlowTrace.Point, val vpn: Boolean,
                      val wall: Long, val elapsed: Long, val bytes: ByteArray,
                      val receipt: FerryReceipt? = null, val sendStart: Long = 0,
-                     val sent: Long = 0, val sentWall: Long = 0, val cpuDelta: Long = -1) : Item {
+                     val sent: Long = 0, val sentWall: Long = 0, val cpuDelta: Long = -1,
+                     val senderTid: Int = 0) : Item {
             val rows get() = if (sent == 0L) 1L else 2L
         }
         class Flush(val done: CountDownLatch) : Item
@@ -71,8 +73,8 @@ internal class BotWireCapture(
 
     // PeerSlot owns these payloads and never mutates them after handing them over.
     fun recordTransfer(point: PacketFlowTrace.Point, vpn: Boolean, bytes: ByteArray, receipt: FerryReceipt,
-                       sendStart: Long, sent: Long, sentWall: Long, cpuDelta: Long) {
-        enqueue(Item.Packet(point, vpn, receipt.wall, receipt.elapsed, bytes, receipt, sendStart, sent, sentWall, cpuDelta))
+                       sendStart: Long, sent: Long, sentWall: Long, cpuDelta: Long, senderTid: Int = 0) {
+        enqueue(Item.Packet(point, vpn, receipt.wall, receipt.elapsed, bytes, receipt, sendStart, sent, sentWall, cpuDelta, senderTid))
     }
 
     private fun enqueue(packet: Item.Packet) {
@@ -128,6 +130,7 @@ internal class BotWireCapture(
         val line = StringBuilder(512)
         val payloadHex = StringBuilder(256)
         var characters = CharArray(512)
+        val threadWaits = mutableMapOf<Int, DirectSendWait>()
         try {
             while (accepting || slots.availablePermits() < queueCapacity || queue.isNotEmpty()) {
                 available.acquire()
@@ -155,6 +158,15 @@ internal class BotWireCapture(
                                 PacketFlowTrace.Point.ENGINE_TX else PacketFlowTrace.Point.GAME_TX
                             appendRow(line, item, tx, item.sentWall, item.sent, true, payloadHex)
                         }
+                        val senderTid = item.senderTid
+                        if (senderTid > 0 && item.sent != 0L) {
+                            val probe = threadWaits[senderTid] ?: if (item.sent - item.elapsed > DirectSendWait.LATE_NS) {
+                                DirectSendWait(schedulerFile(senderTid), elapsedNs).also { threadWaits[senderTid] = it }
+                            } else null
+                            probe?.observe(item.elapsed, item.sendStart, item.sent, item.cpuDelta)?.let { wait ->
+                                appendWait(line, item, wait)
+                            }
+                        }
                         if (bytesWritten + line.length + FINAL_STATUS_RESERVE > maxBytes) {
                             capped = true
                             dropped.addAndGet(item.rows)
@@ -173,6 +185,7 @@ internal class BotWireCapture(
             errors.incrementAndGet()
             accepting = false
         } finally {
+            for (probe in threadWaits.values) probe.close()
             while (true) {
                 when (val item = queue.poll() ?: break) {
                     is Item.Flush -> item.done.countDown()
@@ -192,6 +205,14 @@ internal class BotWireCapture(
                 }.onFailure { errors.incrementAndGet() }
             }
         }
+    }
+
+    private fun appendWait(line: StringBuilder, item: Item.Packet, wait: DirectSendWait.Sample) {
+        line.append("# send_wait rx_ns=").append(item.elapsed).append(" point=").append(item.point.name)
+            .append(" status=").append(wait.status).append(" runQueueNs=").append(wait.runQueueNs)
+            .append(" bracketNs=").append(wait.bracketNs)
+            .append(" readyAtLeastNs=").append(wait.readyAtLeastNs)
+            .append(" otherOffCpuAtLeastNs=").append(wait.otherOffCpuAtLeastNs).append('\n')
     }
 
     private fun appendRow(line: StringBuilder, item: Item.Packet, point: PacketFlowTrace.Point,
@@ -235,8 +256,9 @@ internal object BotWireRecorder {
             StandardCopyOption.REPLACE_EXISTING)
     }
     fun recordTransfer(point: PacketFlowTrace.Point, vpn: Boolean, payload: ByteArray, receipt: FerryReceipt,
-                       sendStart: Long = 0, sent: Long = 0, sentWall: Long = 0, cpuDelta: Long = -1) {
-        capture?.recordTransfer(point, vpn, payload, receipt, sendStart, sent, sentWall, cpuDelta)
+                       sendStart: Long = 0, sent: Long = 0, sentWall: Long = 0, cpuDelta: Long = -1,
+                       senderTid: Int = 0) {
+        capture?.recordTransfer(point, vpn, payload, receipt, sendStart, sent, sentWall, cpuDelta, senderTid)
     }
     @Synchronized fun stop() { capture?.close(); capture = null }
     @Synchronized fun snapshots(context: android.content.Context): List<File> {

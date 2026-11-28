@@ -147,7 +147,7 @@ object PeerSlot {
     // allocating its diagnostic copy. Each receiver owns its buffer until this returns.
     private fun forward(socket: DatagramChannel, destination: InetSocketAddress, wire: ByteBuffer,
                         point: Point, reflexive: Boolean, receipt: FerryReceipt, errorPrefix: String,
-                        capturedPayload: ByteArray? = null): ByteArray {
+                        capturedPayload: ByteArray? = null, senderTid: Int = 0): ByteArray {
         val start = wire.position()
         val length = wire.remaining()
         val sendStart = System.nanoTime()
@@ -168,7 +168,7 @@ object PeerSlot {
         val payload = capturedPayload ?: wire.captureBytes()
         flowTrace.record(point, reflexive, payload.size)
         flowTrace.record(if (point == Point.GAME_RX) Point.ENGINE_TX else Point.GAME_TX, reflexive, payload.size)
-        BotWireRecorder.recordTransfer(point, reflexive, payload, receipt, sendStart, sent, sentWall, cpuDelta)
+        BotWireRecorder.recordTransfer(point, reflexive, payload, receipt, sendStart, sent, sentWall, cpuDelta, senderTid)
         return payload
     }
 
@@ -278,6 +278,7 @@ object PeerSlot {
      */
     private fun receiveLoop(s: DatagramChannel) {
         prioritizeForwarder()
+        val senderTid = Process.myTid()
         val buf = ByteBuffer.allocateDirect(UDP_RECEIVE_CAPACITY)
         var rxCount = 0
         // The room owns its advertised port until it closes. Drain late datagrams
@@ -322,7 +323,7 @@ object PeerSlot {
                     directGamePeer = source
                 }
                 if (engineAttached) {
-                    noteGameFrame(sendToEngine(buf, false, receipt))
+                    noteGameFrame(sendToEngine(buf, false, receipt, senderTid = senderTid))
                 } else {
                     recordUnsent(Point.GAME_RX, false, buf.captureBytes(), receipt)
                     noteDrop("game_to_engine_not_attached")
@@ -461,7 +462,8 @@ object PeerSlot {
      * the engine's OWN socket -- the address its own packets come from (see
      * [enginePeer4]). Until the engine has spoken there is nowhere to send.
      */
-    private fun sendToEngine(wire: ByteBuffer, reflexive: Boolean, receipt: FerryReceipt, capturedPayload: ByteArray? = null): ByteArray {
+    private fun sendToEngine(wire: ByteBuffer, reflexive: Boolean, receipt: FerryReceipt,
+                             capturedPayload: ByteArray? = null, senderTid: Int = 0): ByteArray {
         val v4Peer = if (reflexive) engineReflexivePeer4 ?: enginePeer4 else enginePeer4 ?: engineReflexivePeer4
         val v4Socket = if (reflexive) engineReflexiveSock4 else engineSock4
         val useV4 = v4Peer != null && v4Socket != null
@@ -473,7 +475,7 @@ object PeerSlot {
             noteDrop("game_to_engine_no_socket")
             return payload
         }
-        return forward(sender, peer, wire, Point.GAME_RX, reflexive, receipt, "engine_send_", capturedPayload)
+        return forward(sender, peer, wire, Point.GAME_RX, reflexive, receipt, "engine_send_", capturedPayload, senderTid)
     }
 
     /**
@@ -486,6 +488,7 @@ object PeerSlot {
         engineRxThread = thread(name = "bot-engine-rx") {
             fun pump(s: DatagramChannel, isV6: Boolean, reflexive: Boolean) {
                 prioritizeForwarder()
+                val senderTid = if (reflexive) 0 else Process.myTid()
                 val buf = ByteBuffer.allocateDirect(UDP_RECEIVE_CAPACITY)
                 while (armed && s.isOpen) {
                     buf.clear()
@@ -507,7 +510,7 @@ object PeerSlot {
                             "is $from (${if (isV6) "IPv6" else if (reflexive) "IPv4 reflexive" else "IPv4 host"}) -- " +
                             "the game's frames go there")
                     }
-                    forwardEngineFrame(buf, reflexive, receipt)
+                    forwardEngineFrame(buf, reflexive, receipt, senderTid)
                 }
             }
             val tr = thread(name = "bot-engine-reflexive-rx") { pump(reflexive4, false, true) }
@@ -518,7 +521,7 @@ object PeerSlot {
         }
     }
 
-    private fun forwardEngineFrame(wire: ByteBuffer, reflexive: Boolean, receipt: FerryReceipt) {
+    private fun forwardEngineFrame(wire: ByteBuffer, reflexive: Boolean, receipt: FerryReceipt, senderTid: Int) {
         if (!engineHeard) {
             engineHeard = true
             AppState.appendLog("[BOT-SLOT  ] the engine's own bytes are flowing " +
@@ -533,7 +536,7 @@ object PeerSlot {
                 recordUnsent(Point.ENGINE_RX, false, wire.captureBytes(), receipt)
                 noteDrop("engine_to_game_no_host_route")
             } else {
-                forward(sender, direct, wire, Point.ENGINE_RX, false, receipt, "game_host_send_")
+                forward(sender, direct, wire, Point.ENGINE_RX, false, receipt, "game_host_send_", senderTid = senderTid)
             }
             return
         }
