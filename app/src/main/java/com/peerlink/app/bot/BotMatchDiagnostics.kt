@@ -175,10 +175,10 @@ internal object BotMatchDiagnostics {
             check(marker.createNewFile()) { "Scheduler recording already exists" }
             if (shortWindow) marker.writeText(waitTid.toString())
             val recording = Recording(id, pid, heapVerified, shortWindow)
-            active = recording
             check(shortWindow || BotPerfetto.shell("perfetto --query | grep -q 'linux.ftrace'").ok) {
                 "Android scheduler tracing is unavailable"
             }
+            active = recording
             attemptStart(ctx, recording)
         }.getOrElse {
             record(ctx, id, "Scheduler recording failed: ${it.message ?: it.javaClass.simpleName}")
@@ -214,6 +214,7 @@ internal object BotMatchDiagnostics {
             }
             true
         }.getOrElse {
+            if (active === recording) active = null
             record(ctx, id, "Scheduler recording failed: ${it.message ?: it.javaClass.simpleName}")
             false
         }

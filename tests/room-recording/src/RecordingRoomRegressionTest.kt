@@ -14,6 +14,7 @@ import java.io.File
 import java.time.Duration
 import java.util.Collections
 import org.junit.Assert.*
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -159,6 +160,14 @@ class RecordingRoomRegressionTest {
                 return "12345678"
             }
         }, context)
+    }
+
+    @After fun finishRoomRecordings() {
+        // The fixture reuses a synthetic engine PID across tests. Finish the
+        // preceding room's recordings before Android discards its private files.
+        BotMatchDiagnostics.stopMemoryGuard()
+        BotHeapRecording.export(context)
+        BotMatchDiagnostics.export(context)
     }
 
     private fun create(scenario: Scenario, record: Boolean = true): RoomState {
@@ -311,6 +320,17 @@ class RecordingRoomRegressionTest {
         assertEquals(0, Phone.heapStarts)
         assertEquals(1, Phone.schedulerStarts)
         assertEquals(1, Phone.roomsOpened)
+    }
+
+    @Test fun deniedSchedulerStartLeavesTheSlotAvailableForALaterCpuWait() {
+        Phone.scenario = Scenario.SLOTS_FULL
+        assertFalse(BotMatchDiagnostics.startScheduler(context, "1700000001000-0123456789ab", 1171, false))
+        Phone.scenario = Scenario.CPU_WAIT
+        BotMatchDiagnostics.captureCpuWait(context, 1171, 3577, "second attempt")
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while (!schedulerReport().contains("twelve_second_cpu_wait") && System.nanoTime() < deadline) Thread.sleep(20)
+        assertTrue(schedulerReport(), schedulerReport().contains("twelve_second_cpu_wait"))
+        assertEquals(2, Phone.schedulerStarts)
     }
 
     @Test fun detailedRecordingCanBeSelectedForTheClearRamButton() {
