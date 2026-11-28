@@ -2,7 +2,7 @@ package com.peerlink.app.bot
 
 /** Measures runnable delay from two reads of the same Linux thread's schedstat. */
 internal class GameThreadWait {
-    data class Stall(val intervalMs: Long, val waitingMs: Long, val requestSystemTrace: Boolean)
+    data class Stall(val intervalMs: Long, val waitingMs: Long, val sustained: Boolean)
 
     private var lastTid = 0L
     private var lastMs = 0L
@@ -10,7 +10,7 @@ internal class GameThreadWait {
     private var lastReportMs: Long? = null
     private var previousSpike: Long? = null
     private var secondPreviousSpike: Long? = null
-    private var requestedTrace = false
+    private var reportedBurst = false
 
     fun sample(tid: Long, nowMs: Long, waitNs: Long?, frame: Long): Stall? {
         val elapsed = nowMs - lastMs
@@ -27,15 +27,15 @@ internal class GameThreadWait {
             return null
         }
         if (waitMs < 250 || waitMs * 3 < elapsed) return null
-        // One healthy opening contained two brief spikes. Save the system-wide
-        // recording for three delayed samples within five seconds.
-        val request = !requestedTrace && secondPreviousSpike?.let { nowMs - it <= 5_000 } == true
+        // One healthy opening contained two brief spikes. Also report the first
+        // sustained period, even if the periodic report is not due.
+        val burst = !reportedBurst && secondPreviousSpike?.let { nowMs - it <= 5_000 } == true
         secondPreviousSpike = previousSpike
         previousSpike = nowMs
         val previous = lastReportMs
-        if (!request && previous != null && nowMs - previous < 15_000) return null
+        if (!burst && previous != null && nowMs - previous < 15_000) return null
         lastReportMs = nowMs
-        if (request) requestedTrace = true
-        return Stall(elapsed, waitMs, request)
+        if (burst) reportedBurst = true
+        return Stall(elapsed, waitMs, burst)
     }
 }

@@ -16,6 +16,7 @@ data_sources { config {
     drain_period_ms: 250
     ftrace_events: "sched/sched_switch"
     ftrace_events: "sched/sched_waking"
+    ftrace_events: "sched/sched_blocked_reason"
     ftrace_events: "task/task_newtask"
     ftrace_events: "task/task_rename"
     ftrace_events: "power/cpu_frequency"

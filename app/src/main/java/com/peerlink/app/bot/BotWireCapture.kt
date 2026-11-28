@@ -25,6 +25,7 @@ internal class BotWireCapture(
     private val wallMs: () -> Long = System::currentTimeMillis,
     private val elapsedNs: () -> Long = System::nanoTime,
     private val schedulerFile: (Int) -> File = { tid -> File("/proc/self/task/$tid/schedstat") },
+    private val onLateForward: (Long, Long, Int) -> Unit = { _, _, _ -> },
 ) : Closeable {
     private sealed interface Item {
         class Packet(val point: PacketFlowTrace.Point, val vpn: Boolean,
@@ -33,6 +34,7 @@ internal class BotWireCapture(
                      val sent: Long = 0, val sentWall: Long = 0, val cpuDelta: Long = -1,
                      val senderTid: Int = 0) : Item {
             val rows get() = if (sent == 0L) 1L else 2L
+            val lateDirect get() = !vpn && senderTid > 0 && sent != 0L && sent - elapsed > DirectSendWait.LATE_NS
         }
         class Flush(val done: CountDownLatch) : Item
     }
@@ -79,7 +81,7 @@ internal class BotWireCapture(
 
     private fun enqueue(packet: Item.Packet) {
         if (!accepting) return
-        if (capped || packet.bytes.size !in 1..65535 || !slots.tryAcquire()) {
+        if ((capped && !packet.lateDirect) || packet.bytes.size !in 1..65535 || !slots.tryAcquire()) {
             dropped.addAndGet(packet.rows)
             return
         }
@@ -142,6 +144,8 @@ internal class BotWireCapture(
                     is Item.Packet -> {
                         bytesAvailable.release(item.bytes.size)
                         slots.release()
+                        if (item.lateDirect)
+                            onLateForward(item.elapsed, item.sent, item.senderTid)
                         if (capped) {
                             dropped.addAndGet(item.rows)
                             continue
@@ -245,7 +249,10 @@ internal object BotWireRecorder {
         val file = File(context.filesDir, "bot_transport.csv")
         capture = runCatching {
             archive(file, File(context.filesDir, "bot_transport_previous.csv"))
-            BotWireCapture(file)
+            val app = context.applicationContext
+            BotWireCapture(file, onLateForward = { received, sent, tid ->
+                EngineHost.observeLateForward(app, received, sent, tid)
+            })
         }.onFailure {
             com.peerlink.app.core.AppState.appendLog("[BOT-WIRE] capture unavailable=${it.javaClass.simpleName}")
         }.getOrNull()

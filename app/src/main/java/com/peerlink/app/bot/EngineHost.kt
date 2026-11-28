@@ -33,6 +33,7 @@ object EngineHost {
     private var bound = false
     private var foregroundStartRequested = false
     private val preparation = Any()
+    private val lateForwards = LateForwardBurst()
     private val pending = ConcurrentHashMap<Int, CompletableFuture<Bundle>>()
     private val sequence = AtomicInteger()
     private val replyThread = HandlerThread("bot-engine-replies").apply { start() }
@@ -42,11 +43,10 @@ object EngineHost {
             if (message.what == EngineProtocol.ROUND_ENDED) {
                 val pid = data.getInt("pid")
                 if (pid == enginePid && pid > 0 && stopRequestedAt == 0L)
-                    RoomRoundEnd.entries.firstOrNull { it.name == data.getString("end") }?.let { lastRoundEnd = pid to it }
-            } else if (message.what == EngineProtocol.CPU_WAIT) {
-                val pid = data.getInt("pid")
-                if (pid > 0 && pid == enginePid && stopRequestedAt == 0L)
-                    context?.let { BotMatchDiagnostics.captureCpuWait(it, pid, data.getLong("tid"), data.getString("detail").orEmpty()) }
+                    RoomRoundEnd.entries.firstOrNull { it.name == data.getString("end") }?.let {
+                        lastRoundEnd = pid to it
+                        lateForwards.clear()
+                    }
             } else if (message.what == EngineProtocol.STATUS) {
                 if (data.getInt("pid") != enginePid || stopRequestedAt != 0L) return
                 val line = data.getString("status").orEmpty()
@@ -56,7 +56,10 @@ object EngineHost {
                 if (pid != enginePid || stopRequestedAt != 0L) return
                 checkResultPid = if (data.getBoolean("checkResult")) pid else 0
                 data.getLongArray("state")?.let { values ->
-                    val pitchLoaded = EngineSnapshot(values).matchConstructed
+                    val state = EngineSnapshot(values)
+                    val pitchLoaded = state.matchConstructed
+                    if (data.getBoolean("playing") && lastRoundEnd == null && state.roundEnd == null)
+                        lateForwards.arm(pid, values.getOrElse(33) { 0L }, System.nanoTime())
                     if (pitchLoaded) pitchLoadedPid = pid
                     AppState.appendLog("[BOT-NATIVE] state=${values.contentToString()} (frame counter at index 20)")
                     if (pitchLoaded && BotHeapRecording.observing(pid)) {
@@ -121,6 +124,7 @@ object EngineHost {
 
     @Synchronized private fun releaseService() {
         service = null
+        lateForwards.clear()
         binding?.countDown()
         binding = null
         val owner = context ?: return
@@ -181,6 +185,7 @@ object EngineHost {
             startupRetryable = true
             stopRequestedAt = 0
             enginePid = 0
+            lateForwards.clear()
             lastRoundEnd = null
             pitchLoadedPid = 0
             checkResultPid = 0
@@ -264,6 +269,16 @@ object EngineHost {
         isReady && pid > 0 && pid == enginePid && request(EngineProtocol.HEAP_RECORDING_PROBE,
             Bundle().apply { putInt("pid", pid) }, timeout = 3).getBoolean("ok")
     internal fun probePreviewCallback(): Boolean = request(EngineProtocol.PROBE_PREVIEW).getBoolean("ok")
+    internal fun observeLateForward(ctx: Context, received: Long, sent: Long, senderTid: Int) {
+        val match = lateForwards.late(received, sent, System.nanoTime()) ?: return
+        if (roundEnd(match.pid) == null && stopRequestedAt == 0L) {
+            val detail = "senderTid=$senderTid forwardUs=${(sent - received) / 1000} sentMonoNs=$sent"
+            BotMatchDiagnostics.captureLateForwards(ctx, match.pid, match.gameTid, detail) {
+                lateForwards.startFailed(match, System.nanoTime())
+            }
+        }
+    }
+
     internal fun needsResultCheck(pid: Int) = pid > 0 && checkResultPid == pid
     internal fun isPitchLoaded(pid: Int) = pid > 0 && pitchLoadedPid == pid
 
@@ -333,7 +348,6 @@ internal object EngineProtocol {
     const val NATIVE_STATE = 101
     const val DIAGNOSTIC = 102
     const val ROUND_ENDED = 103
-    const val CPU_WAIT = 104
 }
 
 data class EngineSnapshot(val values: LongArray) {

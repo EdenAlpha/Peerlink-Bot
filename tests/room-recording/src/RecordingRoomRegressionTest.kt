@@ -45,6 +45,8 @@ private object Phone {
 @Implements(className = "com.peerlink.app.bot.BotPerfetto", isInAndroidSdk = false)
 class RoomTracePlatformShadow {
     @Implementation fun shell(command: String, timeoutMs: Int): PrimeExecResult {
+        if (Phone.scenario == Scenario.CPU_WAIT && command.contains("perfetto --is_detached="))
+            return PrimeExecResult("Session could not be attached", 2, false)
         if (command.contains("am force-stop")) {
             Phone.cleanups++
             if (Phone.scenario == Scenario.PRIME_OFF) return PrimeExecResult("Prime did not respond", -1, false)
@@ -304,15 +306,15 @@ class RecordingRoomRegressionTest {
         assertTrue(schedulerReport().contains("RAM cleanup exit=0"))
     }
 
-    @Test fun cpuDelayInAnOrdinaryRoomExportsTheShortTraceWithoutStartingTheHeapProfiler() {
+    @Test fun lateForwardsInAnOrdinaryRoomExportsTheShortTraceWithoutStartingTheHeapProfiler() {
         Phone.scenario = Scenario.CPU_WAIT
         PlayRoomController.createRoomForPlay(clearRam = true)
         assertTrue(awaitRoom() is RoomState.Ready)
         assertEquals(0, Phone.schedulerStarts)
-        BotMatchDiagnostics.captureCpuWait(context, 1171, 3577, "tid=3577 waitedMs=965 intervalMs=1543")
+        BotMatchDiagnostics.captureLateForwards(context, 1171, 3577, "senderTid=2481 forwardUs=89173")
         val deadline = System.nanoTime() + 5_000_000_000L
-        while (!schedulerReport().contains("twelve_second_cpu_wait") && System.nanoTime() < deadline) Thread.sleep(20)
-        assertTrue(schedulerReport(), schedulerReport().contains("twelve_second_cpu_wait"))
+        while (!schedulerReport().contains("twelve_second_late_forwards") && System.nanoTime() < deadline) Thread.sleep(20)
+        assertTrue(schedulerReport(), schedulerReport().contains("twelve_second_late_forwards"))
         val export = BotMatchDiagnostics.export(context)
         assertFalse(export.pending)
         assertTrue(schedulerFixture.contentEquals(export.files.single { it.extension == "pftrace" }.readBytes()))
@@ -322,14 +324,23 @@ class RecordingRoomRegressionTest {
         assertEquals(1, Phone.roomsOpened)
     }
 
-    @Test fun deniedSchedulerStartLeavesTheSlotAvailableForALaterCpuWait() {
+    @Test fun anEmptyLatestSessionStillExportsBothPrecedingShortRecordings() {
+        val dir = File(context.filesDir, "bot-scheduler").apply { mkdirs() }
+        val ids = (1..3).map { "170000000000$it-0123456789ab" }
+        for (id in ids) File(dir, "$id.txt").writeText("Scheduler session")
+        for (id in ids.take(2)) File(dir, "$id.pftrace").writeBytes(schedulerFixture)
+        val exported = BotMatchDiagnostics.export(context).files.filter { it.extension == "pftrace" }
+        assertEquals(ids.take(2).toSet(), exported.map { it.nameWithoutExtension }.toSet())
+    }
+
+    @Test fun deniedSchedulerStartLeavesTheSlotAvailableForALaterForwardBurst() {
         Phone.scenario = Scenario.SLOTS_FULL
         assertFalse(BotMatchDiagnostics.startScheduler(context, "1700000001000-0123456789ab", 1171, false))
         Phone.scenario = Scenario.CPU_WAIT
-        BotMatchDiagnostics.captureCpuWait(context, 1171, 3577, "second attempt")
+        BotMatchDiagnostics.captureLateForwards(context, 1171, 3577, "second attempt")
         val deadline = System.nanoTime() + 5_000_000_000L
-        while (!schedulerReport().contains("twelve_second_cpu_wait") && System.nanoTime() < deadline) Thread.sleep(20)
-        assertTrue(schedulerReport(), schedulerReport().contains("twelve_second_cpu_wait"))
+        while (!schedulerReport().contains("twelve_second_late_forwards") && System.nanoTime() < deadline) Thread.sleep(20)
+        assertTrue(schedulerReport(), schedulerReport().contains("twelve_second_late_forwards"))
         assertEquals(2, Phone.schedulerStarts)
     }
 

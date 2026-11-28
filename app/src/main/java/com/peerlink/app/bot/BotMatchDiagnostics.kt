@@ -132,20 +132,27 @@ internal object BotMatchDiagnostics {
         }
     }
 
-    fun captureCpuWait(ctx: Context, pid: Int, tid: Long, detail: String) {
+    fun captureLateForwards(ctx: Context, pid: Int, tid: Long, detail: String, onStartFailed: () -> Unit = {}) {
         if (tid <= 0) return
         Thread({
-            if (!PrimeClient.isAlive(timeoutMs = 500)) return@Thread
+            if (!PrimeClient.isAlive(timeoutMs = 500)) {
+                onStartFailed()
+                return@Thread
+            }
             val id = synchronized(this) {
-                if (!EngineHost.isReady || pid != EngineHost.enginePid ||
-                    active?.pid == pid || BotHeapRecording.observing(pid)) return@Thread
+                if (!EngineHost.isReady || pid != EngineHost.enginePid || active?.pid == pid) return@Thread
+                if (BotHeapRecording.observing(pid)) {
+                    onStartFailed()
+                    return@Thread
+                }
                 val dir = directory(ctx)
                 val id = cleanupRoomId?.takeUnless {
                     File(dir, "$it.pending").exists() || File(dir, "$it.pftrace").exists()
                 } ?: BotHeapRecording.newId()
-                record(ctx, id, "CPU wait detected pid=$pid $detail")
+                record(ctx, id, "Repeated late forwards pid=$pid gameTid=$tid $detail")
                 if (!startScheduler(ctx, id, pid, false, waitTid = tid)) {
-                    runCatching { finish(ctx, id, "cpu_wait_start_failed") }
+                    runCatching { finish(ctx, id, "late_forward_start_failed") }
+                    onStartFailed()
                     return@Thread
                 }
                 id
@@ -154,10 +161,10 @@ internal object BotMatchDiagnostics {
             // pending marker if Android kills PeerLink before the copy.
             SystemClock.sleep(12_500)
             synchronized(this) {
-                runCatching { finish(ctx, id, "cpu_wait_window") }
+                runCatching { finish(ctx, id, "late_forward_window") }
                 prune(directory(ctx))
             }
-        }, "bot-cpu-window").start()
+        }, "bot-forward-trace").start()
     }
 
     @Synchronized fun startScheduler(ctx: Context, id: String, pid: Int, heapVerified: Boolean,
@@ -204,13 +211,16 @@ internal object BotMatchDiagnostics {
                 record(ctx, id, "Scheduler recording waiting for the bot memory recording to finish")
             } else {
                 check(started.ok) { "Perfetto start exit=${started.exitCode} ${started.output.take(350)}" }
-                val key = key(id)
-                val ended = if (recording.shortWindow) " || [ -s ${BotPerfetto.tracePath(key)} ]" else ""
-                check(BotPerfetto.shell("perfetto --is_detached=$key >/dev/null$ended").ok) {
-                    "Perfetto did not confirm the scheduler session"
+                // --detach already waited for Android to accept the session. Attaching again
+                // before the first file flush can abort the only recording of a live stall.
+                if (!recording.shortWindow) {
+                    val confirmation = BotPerfetto.shell("perfetto --is_detached=${key(id)}")
+                    check(confirmation.ok) {
+                        "Perfetto verification exit=${confirmation.exitCode} ${confirmation.output.take(350)}"
+                    }
                 }
                 record(ctx, id, "Scheduler recording started pid=${recording.pid} " +
-                    "mode=${if (recording.shortWindow) "twelve_second_cpu_wait" else "detailed"}")
+                    "mode=${if (recording.shortWindow) "twelve_second_late_forwards" else "detailed"}")
             }
             true
         }.getOrElse {
@@ -281,9 +291,11 @@ internal object BotMatchDiagnostics {
             it.isFile && validId.matches(it.nameWithoutExtension)
         }
         val reports = files.filter { it.extension == "txt" }.sortedBy { it.name }
-        val trace = reports.lastOrNull()?.let { File(dir, "${it.nameWithoutExtension}.pftrace") }
-            ?.takeIf { it.isFile }
-        return Export(reports + listOfNotNull(trace), pendingIds(dir).isNotEmpty())
+        // A later empty session must not hide the previous match's useful recording.
+        val traces = reports.asReversed().map { File(dir, "${it.nameWithoutExtension}.pftrace") }
+            .filter { it.isFile && it.length() > 0 }.take(2)
+            .filterIndexed { index, file -> index == 0 || file.length() <= 4L * 1024 * 1024 }
+        return Export(reports + traces, pendingIds(dir).isNotEmpty())
     }
 
     private fun pendingIds(dir: File) = dir.listFiles().orEmpty().filter {

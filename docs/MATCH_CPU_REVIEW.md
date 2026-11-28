@@ -52,3 +52,18 @@ Repeated jitter began 4 minutes 24 seconds after kickoff. At 4 minutes 50 second
 The longest forward used 0.34 ms of CPU on its sending thread. Both directions experienced delays above 200 ms. The bot’s game thread separately spent 10.38 seconds ready and waiting for CPU during a 28.68-second interval in the final 30 seconds. Android refused a scheduler recording because all five tracing slots for the shell user were occupied. This export identifies the delays in the local forwarding path. It cannot attribute a given socket wait to a particular competing thread or blocked operation.
 
 In 5.0.79, the capture writer reads the Linux scheduler counter of the thread that sent the packet. It does this after forwarding, during a five-second window opened by a late packet in that direction. The export identifies the packet, the smallest time it can attribute to runnable waiting and the smallest time it can attribute to other off-CPU waiting. These estimates allow for delays in the writer itself. The export flags missing readings and skips work if the writer falls behind. The system-wide trace now targets three qualifying game-thread waits within five seconds. With this match’s timestamps, that trigger fired 4 minutes 26 seconds after kickoff. [Linux scheduler statistics](https://docs.kernel.org/scheduler/sched-stats.html)
+
+## Two slowdown reports from 5.0.79
+
+| From first recorded kickoff input to slowdown report | Completed local forwards during play | Above 37 ms | Longest forward | Sender CPU in that forward |
+|---|---:|---:|---:|---:|
+| 11.53 seconds | 504 | 48 | 369.94 ms | 0.72 ms |
+| 5 minutes 46.68 seconds | 18,880 | 28 | 236.67 ms | 0.78 ms |
+
+Every recorded game-state comparison agreed. Each direct receipt in the play windows had a matching local send with identical payload. The longer match had one forward above 37 ms in its first five minutes and 26 in its final ten seconds. The sender counters place at least 138.5 ms and 100.5 ms of the two longest forwards, respectively, off CPU for reasons other than waiting in the runnable queue. Separate late forwards showed runnable CPU delays. The kernel wait site and time of consumption by the receiving game are unknown.
+
+Both attempts started the system recorder on simulation-thread CPU pressure. The longer attempt did so roughly five minutes before the forwarding burst. An immediate second Perfetto session check failed and PeerLink requested a stop. Both system trace files were empty.
+
+In 5.0.80 the background capture writer requests a twelve-second recording after two direct forwards take over 37 ms within one second during play. A stale writer backlog cannot trigger it. If Prime or a tracing slot is temporarily unavailable, one later burst can retry after fifteen seconds. After Perfetto accepts the detached short session, the app checks actual scheduler events at save time. The export can include short traces from both attempts. The recording also requests kernel blocked-reason events on devices that expose them. Replaying the two recorded timing streams triggered at 2.898 and 337.725 seconds after kickoff. An Android 15 emulator recorded 7,317 scheduler switches with this configuration.
+
+A delayed controller-state read in the long match took 687 ms. The bot now timestamps the returned state and successful input separately, so time spent waiting for that read no longer ages the new input. The packet measurements still require a device trace to identify the cause of the longest off-CPU waits.

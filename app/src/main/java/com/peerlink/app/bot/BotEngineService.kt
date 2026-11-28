@@ -303,12 +303,7 @@ class BotEngineService : Service() {
                             "intervalMs=${stall.intervalMs} allowedCpus=${allowed ?: "unknown"} " +
                             "lastCpu=${lastCpu ?: "unknown"} thermalStatus=${thermal ?: "unknown"} " +
                             "threadMinorFaults=${minorFaults ?: "unknown"} threadMajorFaults=${majorFaults ?: "unknown"}"
-                        EngineRuntime.journal("BOT_CPU_WAIT $detail")
-                        if (stall.requestSystemTrace) {
-                            runCatching { observer?.send(Message.obtain(null, EngineProtocol.CPU_WAIT).apply {
-                                data = Bundle().apply { putInt("pid", Process.myPid()); putLong("tid", tid); putString("detail", detail) }
-                            }) }
-                        }
+                        EngineRuntime.journal("BOT_CPU_WAIT $detail sustained=${stall.sustained}")
                     }
                 }
                 if (sampleMemory) {
@@ -436,6 +431,7 @@ class BotEngineService : Service() {
                 putLongArray("state", state.values)
                 putInt("pid", Process.myPid())
                 putBoolean("checkResult", checkResult)
+                putBoolean("playing", enteredGameplay)
             }
         }) }
     }
@@ -548,9 +544,10 @@ class BotEngineService : Service() {
     }
     private fun play() {
         try {
-            val now = SystemClock.elapsedRealtime()
+            val readStarted = SystemClock.elapsedRealtime()
             val state = EngineRuntime.playState()
-            observeHostStall("play_state", now)
+            observeHostStall("play_state", readStarted)
+            val now = SystemClock.elapsedRealtime()
             if (state?.defendingFreeKick == true) {
                 // A held open-play input otherwise carries into the engine's
                 // free-kick controller, which can act on a different player.
@@ -593,7 +590,7 @@ class BotEngineService : Service() {
                 brain.carryBetweenKicks(control) else plan.stick
             if (canPress && action != null) {
                 if (!pressButton(action, movement)) return
-                actionWindow.sent(now, action, control.selected, control.centreRestart)
+                actionWindow.sent(SystemClock.elapsedRealtime(), action, control.selected, control.centreRestart)
                 EngineRuntime.journal("BOT_PLAY_ACTION frame=${state.frame} action=${action.name} " +
                     "selected=${state.selected} owner=${state.owner} side=${state.side} " +
                     "controlPlayer=${control.selected} controlOwner=${control.owner} intendedReceiver=${plan.receiver}")

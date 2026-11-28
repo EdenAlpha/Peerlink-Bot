@@ -16,7 +16,7 @@ class GameThreadWaitTest {
             probe.sample(3577, 432946608, 50663207522, 60))
     }
 
-    @Test fun aLateMatchSlowdownStillReportsAfterTheEarlySystemTrace() {
+    @Test fun aLateMatchSlowdownStillReportsAfterTheEarlyBurst() {
         val probe = GameThreadWait()
         probe.sample(13397, 1000, 900_000_000L, 1)
         assertEquals(GameThreadWait.Stall(1020, 365, false), probe.sample(13397, 2020, 1_265_000_000L, 25))
@@ -33,7 +33,7 @@ class GameThreadWaitTest {
             probe.sample(13397, 239_100, 45_200_000_000L, 6950))
     }
 
-    @Test fun lightWaitsMissingReadsAndAChangedThreadDoNotStartTracing() {
+    @Test fun lightWaitsMissingReadsAndAChangedThreadDoNotReportABurst() {
         val probe = GameThreadWait()
         assertNull(probe.sample(21, 1000, 0, 10))
         assertNull(probe.sample(21, 2000, 100_000_000L, 35))

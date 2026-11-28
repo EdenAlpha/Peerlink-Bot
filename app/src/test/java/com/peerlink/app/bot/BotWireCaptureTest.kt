@@ -57,6 +57,45 @@ class BotWireCaptureTest {
         } finally { folder.deleteRecursively() }
     }
 
+    @Test fun onlyCompletedLateDirectTransfersNotifyFromTheWriter() {
+        val folder = Files.createTempDirectory("bot-forward-burst").toFile()
+        val signals = mutableListOf<Triple<Long, Long, Int>>()
+        val originalThread = Thread.currentThread()
+        try {
+            BotWireCapture(File(folder, "live.csv"), onLateForward = { rx, tx, tid ->
+                check(Thread.currentThread() !== originalThread)
+                signals.add(Triple(rx, tx, tid))
+            }).use { capture ->
+                val receipt = FerryReceipt(90, 100, 101, 2)
+                val point = PacketFlowTrace.Point.GAME_RX
+                val data = byteArrayOf(42)
+                capture.recordTransfer(point, true, data, receipt, 110, 40_000_100, 142, 80, 17)
+                capture.recordTransfer(point, false, data, receipt, 110, 0, 0, -1, 17)
+                capture.recordTransfer(point, false, data, receipt, 110, 37_000_100, 142, 80, 17)
+                capture.recordTransfer(point, false, data, receipt, 110, 40_000_100, 142, 80, 17)
+                capture.snapshot(File(folder, "export.csv"))
+            }
+            assertEquals(listOf(Triple(100L, 40_000_100L, 17)), signals)
+        } finally { folder.deleteRecursively() }
+    }
+
+    @Test fun payloadFileLimitStillAllowsTheLateForwardSignal() {
+        val folder = Files.createTempDirectory("bot-forward-cap").toFile()
+        val signals = mutableListOf<Int>()
+        try {
+            BotWireCapture(File(folder, "live.csv"), maxBytes = 600,
+                onLateForward = { _, _, tid -> signals.add(tid) }).use { capture ->
+                capture.record(PacketFlowTrace.Point.GAME_RX, false, ByteArray(150))
+                val snapshot = File(folder, "export.csv")
+                assertTrue(capture.snapshot(snapshot).readText().contains("capped=true"))
+                capture.recordTransfer(PacketFlowTrace.Point.GAME_RX, false, byteArrayOf(42),
+                    FerryReceipt(90, 100, 101, 2), 110, 40_000_100, 142, 80, 17)
+                capture.snapshot(snapshot)
+            }
+            assertEquals(listOf(17), signals)
+        } finally { folder.deleteRecursively() }
+    }
+
     @Test fun forwardUsesTheSocketTimestampsEvenIfTheWriterRunsLater() {
         val folder = Files.createTempDirectory("bot-wire-forward").toFile()
         try {
