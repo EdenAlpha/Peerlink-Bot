@@ -43,6 +43,10 @@ object EngineHost {
                 val pid = data.getInt("pid")
                 if (pid == enginePid && pid > 0 && stopRequestedAt == 0L)
                     RoomRoundEnd.entries.firstOrNull { it.name == data.getString("end") }?.let { lastRoundEnd = pid to it }
+            } else if (message.what == EngineProtocol.CPU_WAIT) {
+                val pid = data.getInt("pid")
+                if (pid > 0 && pid == enginePid && stopRequestedAt == 0L)
+                    context?.let { BotMatchDiagnostics.captureCpuWait(it, pid, data.getLong("tid"), data.getString("detail").orEmpty()) }
             } else if (message.what == EngineProtocol.STATUS) {
                 if (data.getInt("pid") != enginePid || stopRequestedAt != 0L) return
                 val line = data.getString("status").orEmpty()
@@ -329,6 +333,7 @@ internal object EngineProtocol {
     const val NATIVE_STATE = 101
     const val DIAGNOSTIC = 102
     const val ROUND_ENDED = 103
+    const val CPU_WAIT = 104
 }
 
 data class EngineSnapshot(val values: LongArray) {

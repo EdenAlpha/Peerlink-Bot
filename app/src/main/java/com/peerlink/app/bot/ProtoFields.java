@@ -1,5 +1,6 @@
 package com.peerlink.app.bot;
 
+import java.io.DataInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 
@@ -11,6 +12,17 @@ final class ProtoFields {
     long value;
     ProtoFields(byte[] data) { this(data, 0, data.length); }
     ProtoFields(byte[] data, int start, int end) { this.data = data; this.cursor = start; this.end = end; }
+    static int packetLength(DataInputStream input) throws IOException {
+        long size = 0;
+        for (int shift = 0; shift <= 28; shift += 7) {
+            int part = input.readUnsignedByte();
+            size |= (long)(part & 127) << shift;
+            if ((part & 128) == 0 && size <= 4L * 1024 * 1024) return (int)size;
+            if ((part & 128) == 0) break;
+        }
+        throw new IOException("Oversized Perfetto packet");
+    }
+
     long varint() throws IOException {
         long value = 0;
         for (int shift = 0; shift < 64; shift += 7) {

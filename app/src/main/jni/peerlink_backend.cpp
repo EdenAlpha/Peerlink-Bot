@@ -277,7 +277,10 @@ struct BackendState {
     int bridge_fd_for_jvm = -1;
     // Kept readable until every worker has joined: one stop wakes all pollers.
     int stop_fd = -1;
-    ~BackendState() { if (stop_fd >= 0) close(stop_fd); }
+    ~BackendState() {
+        if (stop_fd >= 0) close(stop_fd);
+        if (raw_capture_event_fd >= 0) close(raw_capture_event_fd);
+    }
     int mtu = 1400;
     std::atomic<bool> peer_socket_connected{false};
 
@@ -338,8 +341,8 @@ struct BackendState {
     FILE *raw_capture_file = nullptr;
     std::atomic<bool> raw_capture_enabled{false};
     std::atomic<bool> raw_capture_stop{false};
-    std::mutex raw_capture_wait_mutex;
-    std::condition_variable raw_capture_cv;
+    int raw_capture_event_fd = -1;
+    std::atomic<bool> raw_capture_wake_pending{false};
     std::mutex raw_capture_flush_mutex;
     std::condition_variable raw_capture_flush_cv;
     std::atomic<uint64_t> raw_capture_flush_requested{0};
@@ -752,6 +755,16 @@ bool raw_capture_drain_one(BackendState *state, RawCaptureRing &ring, uint32_t i
     return true;
 }
 
+void wake_raw_capture_writer(BackendState *state) {
+    // Keep at most one outstanding event. A notification survives the gap
+    // between the writer's empty-ring check and its blocking read.
+    if (state->raw_capture_event_fd < 0 ||
+        state->raw_capture_wake_pending.exchange(true, std::memory_order_acq_rel)) return;
+    const uint64_t one = 1;
+    ssize_t rc;
+    do { rc = write(state->raw_capture_event_fd, &one, sizeof(one)); } while (rc < 0 && errno == EINTR);
+}
+
 void enqueue_raw_capture(BackendState *state,
                          bool outgoing,
                          const uint8_t *packet,
@@ -784,7 +797,7 @@ void enqueue_raw_capture(BackendState *state,
     ring.write_index.store(write + 1u, std::memory_order_release);
     state->raw_capture_packets.fetch_add(1, std::memory_order_relaxed);
     state->raw_capture_bytes.fetch_add(static_cast<uint64_t>(packet_length), std::memory_order_relaxed);
-    if (write == read) state->raw_capture_cv.notify_one();
+    wake_raw_capture_writer(state);
 }
 
 void raw_capture_writer_loop(BackendState *state) {
@@ -807,12 +820,22 @@ void raw_capture_writer_loop(BackendState *state) {
         if (requested > state->raw_capture_flush_completed.load(std::memory_order_acquire) &&
             raw_capture_ring_empty(state->raw_capture_out) && raw_capture_ring_empty(state->raw_capture_in)) {
             if (state->raw_capture_file != nullptr) std::fflush(state->raw_capture_file);
-            state->raw_capture_flush_completed.store(requested, std::memory_order_release);
+            {
+                std::lock_guard<std::mutex> lock(state->raw_capture_flush_mutex);
+                state->raw_capture_flush_completed.store(requested, std::memory_order_release);
+            }
             state->raw_capture_flush_cv.notify_all();
         }
         if (!did_work) {
-            std::unique_lock<std::mutex> lock(state->raw_capture_wait_mutex);
-            state->raw_capture_cv.wait_for(lock, std::chrono::milliseconds(25));
+            uint64_t events;
+            ssize_t rc;
+            do { rc = read(state->raw_capture_event_fd, &events, sizeof(events)); } while (rc < 0 && errno == EINTR);
+            if (rc != sizeof(events)) {
+                state->raw_capture_write_errors.fetch_add(1, std::memory_order_relaxed);
+                break;
+            }
+            // Acquire all publications that were coalesced into this event.
+            state->raw_capture_wake_pending.exchange(false, std::memory_order_acq_rel);
         } else if (packets_since_yield >= 1024u) {
             packets_since_yield = 0;
             std::this_thread::yield();
@@ -829,6 +852,11 @@ void raw_capture_writer_loop(BackendState *state) {
 
 bool start_raw_capture(BackendState *state, const std::string &path) {
     if (state == nullptr || path.empty()) return false;
+    state->raw_capture_event_fd = eventfd(0, EFD_CLOEXEC);
+    if (state->raw_capture_event_fd < 0) {
+        state->raw_capture_write_errors.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
     state->raw_capture_out.slots = std::unique_ptr<RawCaptureSlot[]>(new (std::nothrow) RawCaptureSlot[kRawCaptureRingCapacity]);
     state->raw_capture_in.slots = std::unique_ptr<RawCaptureSlot[]>(new (std::nothrow) RawCaptureSlot[kRawCaptureRingCapacity]);
     if (!state->raw_capture_out.slots || !state->raw_capture_in.slots) {
@@ -874,7 +902,7 @@ std::array<uint64_t, 6> raw_capture_stats(BackendState *state) {
 void request_raw_capture_flush(BackendState *state) {
     if (state == nullptr || !state->raw_capture_enabled.load(std::memory_order_acquire)) return;
     const uint64_t request = state->raw_capture_flush_requested.fetch_add(1, std::memory_order_acq_rel) + 1u;
-    state->raw_capture_cv.notify_one();
+    wake_raw_capture_writer(state);
     std::unique_lock<std::mutex> lock(state->raw_capture_flush_mutex);
     (void) state->raw_capture_flush_cv.wait_for(
         lock,
@@ -2457,7 +2485,7 @@ void file_log_loop(BackendState *state) {
         uint64_t dropped = 0;
         {
             std::unique_lock<std::mutex> lock(state->file_log_mutex);
-            state->file_log_cv.wait_for(lock, std::chrono::milliseconds(20), [&]() {
+            state->file_log_cv.wait(lock, [&]() {
                 return !state->running.load(std::memory_order_acquire) || !state->deferred_file_logs.empty();
             });
             while (!state->deferred_file_logs.empty() && batch.size() < 256) {
@@ -3930,7 +3958,7 @@ Java_com_peerlink_app_tunnel_NativePeerLinkBackend_nativeStop(
     close_fd(state->bridge_fd_for_jvm);
     state->raw_capture_enabled.store(false, std::memory_order_release);
     state->raw_capture_stop.store(true, std::memory_order_release);
-    state->raw_capture_cv.notify_all();
+    wake_raw_capture_writer(state);
     if (state->raw_capture_thread.joinable()) state->raw_capture_thread.join();
     const auto cap = raw_capture_stats(state);
     char cap_msg[320];

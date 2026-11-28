@@ -19,6 +19,7 @@ import java.util.concurrent.TimeUnit
 /** Private, bound, same-UID service. A native engine exit cannot take down the game VPN. */
 class BotEngineService : Service() {
     private companion object {
+        private val SCHEDSTAT_FIELDS = Regex("\\s+")
         const val ENGINE_CHANNEL = "peerlink_bot_engine"
         const val ENGINE_NOTIFICATION_ID = 2011
     }
@@ -63,6 +64,7 @@ class BotEngineService : Service() {
     private var priorityTid = 0
     private var originalNice: Int? = null
     private var nextSchedulerSample = 0L
+    private val gameThreadWait = GameThreadWait()
     private var nextNativeSample = 0L
     private var nextNetworkSample = 0L
     private var nextMemoryReclaim = 0L
@@ -258,6 +260,10 @@ class BotEngineService : Service() {
         val now = SystemClock.elapsedRealtime()
         val values = EngineRuntime.snapshot(passive)
         observeHostStall("snapshot", now)
+        return observeSnapshot(values, now)
+    }
+
+    private fun observeSnapshot(values: LongArray, now: Long): EngineSnapshot {
         val state = EngineSnapshot(values)
         val playing = enteredGameplay || state.matchConstructed
         val tid = values.getOrNull(33) ?: 0L
@@ -278,6 +284,26 @@ class BotEngineService : Service() {
                     }.getOrNull()
                     EngineRuntime.journal("BOT_GAME_THREAD tid=$tid requestedAtMs=$now sampledAtMs=$started " +
                         "frame=${state.commandFrame} schedstat=${counters?.trim()?.replace(' ', ',') ?: "unavailable"}")
+                    val waitNs = counters?.trim()?.split(SCHEDSTAT_FIELDS, limit = 3)?.getOrNull(1)?.toLongOrNull()
+                    gameThreadWait.sample(tid, started, waitNs, state.commandFrame)?.let { stall ->
+                        val task = File("/proc/self/task/$tid")
+                        val allowed = runCatching { File(task, "status").useLines { lines ->
+                            lines.firstOrNull { it.startsWith("Cpus_allowed_list:") }?.substringAfter(':')?.trim()
+                        } }.getOrNull()
+                        // stat field 39 is the last CPU. The thread name in parentheses can contain spaces.
+                        val lastCpu = runCatching { File(task, "stat").readText().substringAfterLast(") ")
+                            .split(' ', limit = 38).getOrNull(36)?.toIntOrNull() }.getOrNull()
+                        val thermal = if (Build.VERSION.SDK_INT >= 29) runCatching {
+                            getSystemService(PowerManager::class.java).currentThermalStatus
+                        }.getOrNull() else null
+                        val detail = "tid=$tid frame=${state.commandFrame} sampledBootMs=$started waitedMs=${stall.waitingMs} " +
+                            "intervalMs=${stall.intervalMs} allowedCpus=${allowed ?: "unknown"} " +
+                            "lastCpu=${lastCpu ?: "unknown"} thermalStatus=${thermal ?: "unknown"}"
+                        EngineRuntime.journal("BOT_CPU_WAIT $detail")
+                        runCatching { observer?.send(Message.obtain(null, EngineProtocol.CPU_WAIT).apply {
+                            data = Bundle().apply { putInt("pid", Process.myPid()); putLong("tid", tid); putString("detail", detail) }
+                        }) }
+                    }
                 }
                 if (sampleMemory) {
                     // Keep page-table walks out of normal team loading on low-RAM phones.
@@ -410,8 +436,11 @@ class BotEngineService : Service() {
     private fun poll() {
         try {
             val startedAt = SystemClock.elapsedRealtime()
-            val advance = EngineRuntime.advanceMatch(controllerAllowed)
-            observeHostStall("match_poll", startedAt)
+            // Only batch the native calls once the match has started. All service state
+            // and input decisions still belong to this worker, including on timeout.
+            val livePoll = if (enteredGameplay) EngineRuntime.pollPlayingMatch(controllerAllowed) else null
+            val advance = livePoll?.stage ?: EngineRuntime.advanceMatch(controllerAllowed)
+            observeHostStall(if (livePoll == null) "match_poll" else "match_poll_and_snapshot", startedAt)
             if (advance == -214) reportRoundEnd(RoomRoundEnd.DISCONNECTED)
             check(advance >= 0) {
                 val reason = when (advance) {
@@ -432,7 +461,7 @@ class BotEngineService : Service() {
                 }
                 "$reason (native stage $advance)"
             }
-            val state = snapshot()
+            val state = livePoll?.values?.let { observeSnapshot(it, SystemClock.elapsedRealtime()) } ?: snapshot()
             if (!enteredGameplay && state.matchConstructed && state.simulationInputReady) {
                 enteredGameplay = true
                 nextNativeSample = 0L

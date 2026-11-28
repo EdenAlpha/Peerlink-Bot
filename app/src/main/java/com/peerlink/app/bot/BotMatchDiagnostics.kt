@@ -23,7 +23,7 @@ internal object BotMatchDiagnostics {
     private const val TRACE_LIMIT_BYTES = 48L * 1024 * 1024
     private val validId = Regex("[0-9]{13}-[a-f0-9]{12}")
 
-    private class Recording(val id: String, val pid: Int, val heapVerified: Boolean) {
+    private class Recording(val id: String, val pid: Int, val heapVerified: Boolean, val shortWindow: Boolean) {
         val ending = AtomicBoolean(false)
         var waitingForHeap = false
     }
@@ -31,6 +31,7 @@ internal object BotMatchDiagnostics {
     private var lastHeapRelease: Pair<String, Int>? = null
     private var memoryGuard: Job? = null
     private val guardLock = Any()
+    @Volatile private var cleanupRoomId: String? = null
 
     private fun directory(ctx: Context) = File(ctx.filesDir, DIRECTORY)
     private fun key(id: String) = "peerlink-scheduler-$id"
@@ -60,6 +61,7 @@ internal object BotMatchDiagnostics {
     fun startMemoryGuard(ctx: Context, id: String, scope: CoroutineScope) = synchronized(guardLock) {
         require(validId.matches(id))
         memoryGuard?.cancel()
+        cleanupRoomId = id
         memoryGuard = scope.launch {
             try {
                 val manager = ctx.getSystemService(ActivityManager::class.java)
@@ -102,6 +104,7 @@ internal object BotMatchDiagnostics {
     }
 
     fun stopMemoryGuard() = synchronized(guardLock) {
+        cleanupRoomId = null
         memoryGuard?.cancel()
         memoryGuard = null
     }
@@ -129,18 +132,51 @@ internal object BotMatchDiagnostics {
         }
     }
 
-    @Synchronized fun startScheduler(ctx: Context, id: String, pid: Int, heapVerified: Boolean): Boolean {
+    fun captureCpuWait(ctx: Context, pid: Int, tid: Long, detail: String) {
+        if (tid <= 0) return
+        Thread({
+            if (!PrimeClient.isAlive(timeoutMs = 500)) return@Thread
+            val id = synchronized(this) {
+                if (!EngineHost.isReady || pid != EngineHost.enginePid ||
+                    active?.pid == pid || BotHeapRecording.observing(pid)) return@Thread
+                val dir = directory(ctx)
+                val id = cleanupRoomId?.takeUnless {
+                    File(dir, "$it.pending").exists() || File(dir, "$it.pftrace").exists()
+                } ?: BotHeapRecording.newId()
+                record(ctx, id, "CPU wait detected pid=$pid $detail")
+                if (!startScheduler(ctx, id, pid, false, waitTid = tid)) {
+                    runCatching { finish(ctx, id, "cpu_wait_start_failed") }
+                    return@Thread
+                }
+                id
+            }
+            // Perfetto stops its own session after twelve seconds. Retain the
+            // pending marker if Android kills PeerLink before the copy.
+            SystemClock.sleep(12_500)
+            synchronized(this) {
+                runCatching { finish(ctx, id, "cpu_wait_window") }
+                prune(directory(ctx))
+            }
+        }, "bot-cpu-window").start()
+    }
+
+    @Synchronized fun startScheduler(ctx: Context, id: String, pid: Int, heapVerified: Boolean,
+                                     waitTid: Long = 0): Boolean {
+        val shortWindow = waitTid > 0
         require(validId.matches(id))
         if (pid <= 0) return false
         return runCatching {
             val dir = directory(ctx)
             check(dir.isDirectory || dir.mkdirs()) { "Could not open the scheduler recording folder" }
-            for (previous in pendingIds(dir)) runCatching { finish(ctx, previous, "next_recording") }
+            if (!shortWindow) {
+                for (previous in pendingIds(dir)) runCatching { finish(ctx, previous, "next_recording") }
+            }
             val marker = File(dir, "$id.pending")
             check(marker.createNewFile()) { "Scheduler recording already exists" }
-            val recording = Recording(id, pid, heapVerified)
+            if (shortWindow) marker.writeText(waitTid.toString())
+            val recording = Recording(id, pid, heapVerified, shortWindow)
             active = recording
-            check(BotPerfetto.shell("perfetto --query | grep -q 'linux.ftrace'").ok) {
+            check(shortWindow || BotPerfetto.shell("perfetto --query | grep -q 'linux.ftrace'").ok) {
                 "Android scheduler tracing is unavailable"
             }
             attemptStart(ctx, recording)
@@ -156,7 +192,8 @@ internal object BotMatchDiagnostics {
             check(!recording.ending.get() && EngineHost.isReady && EngineHost.enginePid == recording.pid) {
                 "The bot ended before the scheduler recording could start"
             }
-            val config = ctx.assets.open("bot-scheduler.pbtxt").bufferedReader().use { it.readText() } +
+            val asset = if (recording.shortWindow) "bot-cpu-wait.pbtxt" else "bot-scheduler.pbtxt"
+            val config = ctx.assets.open(asset).bufferedReader().use { it.readText() } +
                 "\nunique_session_name: \"${key(id)}\"\n"
             val started = BotPerfetto.start(key(id), config)
             if (!started.ok && recording.heapVerified && lastHeapRelease != (id to recording.pid) &&
@@ -167,10 +204,13 @@ internal object BotMatchDiagnostics {
                 record(ctx, id, "Scheduler recording waiting for the bot memory recording to finish")
             } else {
                 check(started.ok) { "Perfetto start exit=${started.exitCode} ${started.output.take(350)}" }
-                check(BotPerfetto.shell("perfetto --is_detached=${key(id)} >/dev/null").ok) {
+                val key = key(id)
+                val ended = if (recording.shortWindow) " || [ -s ${BotPerfetto.tracePath(key)} ]" else ""
+                check(BotPerfetto.shell("perfetto --is_detached=$key >/dev/null$ended").ok) {
                     "Perfetto did not confirm the scheduler session"
                 }
-                record(ctx, id, "Scheduler recording started pid=${recording.pid}")
+                record(ctx, id, "Scheduler recording started pid=${recording.pid} " +
+                    "mode=${if (recording.shortWindow) "twelve_second_cpu_wait" else "detailed"}")
             }
             true
         }.getOrElse {
@@ -212,7 +252,11 @@ internal object BotMatchDiagnostics {
         try {
             if (BotPerfetto.copyPrefix(ctx, key, DIRECTORY, part, TRACE_LIMIT_BYTES, timeoutMs = 30_000)) {
                 Files.move(part.toPath(), trace.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-                record(ctx, id, "Scheduler recording saved bytes=${trace.length()} reason=$reason")
+                val waitTid = marker.readText().trim().toLongOrNull()
+                val coverage = if (waitTid == null) "" else runCatching {
+                    trace.inputStream().use { SchedulerTraceSamples.inspect(it, waitTid).summary(waitTid) }
+                }.getOrElse { " CPU coverage unreadable (${it.javaClass.simpleName})" }
+                record(ctx, id, "Scheduler file saved bytes=${trace.length()} reason=$reason$coverage")
             } else {
                 if (!BotPerfetto.shell("[ ! -s $source ]").ok) {
                     record(ctx, id, "Scheduler save deferred reason=$reason stage=copy")

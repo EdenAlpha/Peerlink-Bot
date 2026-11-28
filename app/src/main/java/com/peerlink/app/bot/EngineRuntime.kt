@@ -425,6 +425,11 @@ internal object EngineRuntime {
     fun advanceMatch(controllerAllowed: Boolean): Int = onRuntime {
         if (base == 0L) -1 else nativeAdvanceMatch(base, controllerAllowed)
     }
+    data class PlayingPoll(val stage: Int, val values: LongArray?)
+    fun pollPlayingMatch(controllerAllowed: Boolean): PlayingPoll = onRuntime {
+        val stage = advanceMatch(controllerAllowed)
+        PlayingPoll(stage, if (stage >= 0) snapshot() else null)
+    }
     fun inputKey(code: Int, down: Boolean): Boolean = onRuntime {
         if (base == 0L) false else nativeInputKey(base, code, if (down) 0 else 1)
     }

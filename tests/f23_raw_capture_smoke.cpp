@@ -13,7 +13,7 @@ int main(){
   request_raw_capture_flush(&s);
   auto st=raw_capture_stats(&s);
   if(st[0]!=2 || st[1]!=100 || st[2]||st[3]||st[4]) { std::cerr<<"bad stats\n"; return 2; }
-  s.raw_capture_enabled=false; s.raw_capture_stop=true; s.raw_capture_cv.notify_all();
+  s.raw_capture_enabled=false; s.raw_capture_stop=true; wake_raw_capture_writer(&s);
   s.raw_capture_thread.join();
   std::ifstream f(path,std::ios::binary|std::ios::ate);
   if(!f || f.tellg()<100){ std::cerr<<"small file\n"; return 3; }

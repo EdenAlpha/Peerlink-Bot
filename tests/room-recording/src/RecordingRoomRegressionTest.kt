@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.os.SystemClock
 import com.peerlink.app.bot.BotHeapRecording
+import com.peerlink.app.bot.BotMatchDiagnostics
 import com.peerlink.app.godmode.PrimeExecResult
 import com.peerlink.app.play.BotRoomBackend
 import com.peerlink.app.play.PlayRoomController
@@ -24,7 +25,7 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowSystemClock
 
-private enum class Scenario { SLOTS_FULL, EMPTY_TRACE, NO_PERFETTO, ENGINE_DIED, ORDINARY, VERIFIED, PRIME_OFF }
+private enum class Scenario { SLOTS_FULL, EMPTY_TRACE, NO_PERFETTO, ENGINE_DIED, ORDINARY, VERIFIED, PRIME_OFF, CPU_WAIT }
 
 private object Phone {
     var scenario = Scenario.SLOTS_FULL
@@ -57,6 +58,10 @@ class RoomTracePlatformShadow {
     @Implementation fun start(key: String, config: String): PrimeExecResult {
         if (key.startsWith("peerlink-scheduler-")) {
             Phone.schedulerStarts++
+            if (Phone.scenario == Scenario.CPU_WAIT) {
+                check("duration_ms: 12000" in config && "sched/sched_switch" in config && "heapprofd" !in config)
+                return Phone.success
+            }
             return if (Phone.scenario == Scenario.VERIFIED && Phone.schedulerStarts > 1) Phone.success else Phone.quota
         }
         Phone.heapStarts++
@@ -73,6 +78,10 @@ class RoomTracePlatformShadow {
 
     @Implementation fun copyPrefix(ctx: Context, key: String, dirName: String, output: File,
                                    maxBytes: Long, timeoutMs: Int): Boolean {
+        if (Phone.scenario == Scenario.CPU_WAIT && key.startsWith("peerlink-scheduler-")) {
+            output.writeBytes(schedulerFixture)
+            return true
+        }
         if (Phone.scenario == Scenario.VERIFIED && key.startsWith("peerlink-bot-")) {
             val timestampNs = (++Phone.dumps) * 2_000_000_000L
             output.writeBytes(sampleTrace(timestampNs))
@@ -84,6 +93,9 @@ class RoomTracePlatformShadow {
         return false
     }
 }
+
+// Compact FtraceEventBundle with two switches to thread IDs 0 and 3577.
+private val schedulerFixture = byteArrayOf(10, 9, 10, 7, 34, 5, 26, 3, 0, 0xf9.toByte(), 27)
 
 // One Perfetto TracePacket with a mapped allocation for the fixture's bot process.
 private fun sampleTrace(timestampNs: Long): ByteArray {
@@ -121,7 +133,7 @@ class RoomEngineProcessShadow {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = Application::class, instrumentedPackages = ["com.peerlink.app.bot"],
+@Config(sdk = [35], application = Application::class, instrumentedPackages = ["com.peerlink.app.bot", "com.peerlink.app.godmode"],
     shadows = [RoomTracePlatformShadow::class, RoomEngineProcessShadow::class, RoomPrimeShadow::class])
 @ConscryptMode(ConscryptMode.Mode.OFF)
 class RecordingRoomRegressionTest {
@@ -281,6 +293,24 @@ class RecordingRoomRegressionTest {
         assertTrue(Phone.stoppedTraces.isEmpty())
         assertNull(startMatch)
         assertTrue(schedulerReport().contains("RAM cleanup exit=0"))
+    }
+
+    @Test fun cpuDelayInAnOrdinaryRoomExportsTheShortTraceWithoutStartingTheHeapProfiler() {
+        Phone.scenario = Scenario.CPU_WAIT
+        PlayRoomController.createRoomForPlay(clearRam = true)
+        assertTrue(awaitRoom() is RoomState.Ready)
+        assertEquals(0, Phone.schedulerStarts)
+        BotMatchDiagnostics.captureCpuWait(context, 1171, 3577, "tid=3577 waitedMs=965 intervalMs=1543")
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while (!schedulerReport().contains("twelve_second_cpu_wait") && System.nanoTime() < deadline) Thread.sleep(20)
+        assertTrue(schedulerReport(), schedulerReport().contains("twelve_second_cpu_wait"))
+        val export = BotMatchDiagnostics.export(context)
+        assertFalse(export.pending)
+        assertTrue(schedulerFixture.contentEquals(export.files.single { it.extension == "pftrace" }.readBytes()))
+        assertTrue(schedulerReport(), schedulerReport().contains("switches=2 gameTid=3577 scheduled=1"))
+        assertEquals(0, Phone.heapStarts)
+        assertEquals(1, Phone.schedulerStarts)
+        assertEquals(1, Phone.roomsOpened)
     }
 
     @Test fun detailedRecordingCanBeSelectedForTheClearRamButton() {

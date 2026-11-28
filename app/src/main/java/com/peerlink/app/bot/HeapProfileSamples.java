@@ -54,7 +54,7 @@ final class HeapProfileSamples {
         try {
             for (int tag; (tag = in.read()) != -1;) {
                 if (tag != 10) throw new IOException("Invalid Perfetto trace packet");
-                int length = packetLength(in);
+                int length = ProtoFields.packetLength(in);
                 if (length > buffer.length) buffer = new byte[length];
                 in.readFully(buffer, 0, length);
                 ProtoFields packet = new ProtoFields(buffer, 0, length);
@@ -90,17 +90,6 @@ final class HeapProfileSamples {
         }
         for (Sequence writer : writers.values()) if (writer.hasMappedAllocation()) result.hasStack = true;
         return result;
-    }
-
-    private static int packetLength(DataInputStream input) throws IOException {
-        long size = 0;
-        for (int shift = 0; shift <= 28; shift += 7) {
-            int part = input.readUnsignedByte();
-            size |= (long)(part & 127) << shift;
-            if ((part & 128) == 0 && size <= 4L * 1024 * 1024) return (int)size;
-            if ((part & 128) == 0) break;
-        }
-        throw new IOException("Oversized Perfetto packet");
     }
 
     private static void recordFrame(ProtoFields frame, Sequence writer) throws IOException {
