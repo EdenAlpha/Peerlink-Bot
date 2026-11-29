@@ -6,8 +6,14 @@ import android.os.HandlerThread
 import android.os.Messenger
 import android.os.Process
 import com.peerlink.app.core.AppState
+import com.peerlink.app.godmode.PrimeAuth
+import com.peerlink.app.godmode.PrimeClient
+import com.peerlink.app.godmode.PrimeServer
 import java.io.File
+import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.util.Collections
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -17,27 +23,11 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.ConscryptMode
-import org.robolectric.annotation.Implementation
-import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowProcess
 import org.robolectric.util.ReflectionHelpers
 
-@Implements(className = "com.peerlink.app.godmode.PrimeClient", isInAndroidSdk = false)
-class CpuWaitPrimeConnectionShadow {
-    companion object {
-        val requests = Collections.synchronizedList(mutableListOf<String>())
-    }
-
-    @Implementation(methodName = "executeQuiet\$app_debug")
-    fun execute(command: String, timeoutMs: Int): String? {
-        requests.add(command)
-        return "CPU_SAMPLE phase=interval bootSeconds=500.90\nCPU_TOP_SAMPLES=3\n__PEERLINK_EXIT__=0"
-    }
-}
-
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = Application::class, instrumentedPackages = ["com.peerlink.app.godmode"],
-    shadows = [CpuWaitPrimeConnectionShadow::class])
+@Config(sdk = [35], application = Application::class)
 @ConscryptMode(ConscryptMode.Mode.OFF)
 class CpuWaitPipelineTest {
     @Test fun botSignalReachesExportWhenPrimeIsConnectedWithoutTheModeSwitch() {
@@ -47,7 +37,30 @@ class CpuWaitPipelineTest {
         val started = 1700000002000L
         val report = File(context.filesDir, "bot-scheduler/cpu-$started-$pid.txt")
         report.delete()
-        CpuWaitPrimeConnectionShadow.requests.clear()
+        PrimeClient.init(context)
+        val expectedToken = PrimeAuth.token(context)
+        val requests = Collections.synchronizedList(mutableListOf<JSONObject>())
+        val server = ServerSocket().apply {
+            reuseAddress = true
+            bind(InetSocketAddress(PrimeServer.HOST, PrimeServer.PORT))
+        }
+        val serverThread = Thread {
+            try {
+                repeat(2) {
+                    server.accept().use { client ->
+                        val input = client.getInputStream().bufferedReader().readLine()
+                        requests.add(JSONObject(input))
+                        val reply = JSONObject().put("ok", true).put("output",
+                            "CPU_SAMPLE phase=interval bootSeconds=500.90\nCPU_TOP_SAMPLES=3\n__PEERLINK_EXIT__=0")
+                        client.getOutputStream().write((reply.toString() + "\n").toByteArray())
+                        client.getOutputStream().flush()
+                    }
+                }
+            } catch (_: java.io.IOException) { }
+        }.apply {
+            isDaemon = true
+            start()
+        }
         AppState.isGodModeActive.set(false)
         ReflectionHelpers.setStaticField(EngineHost::class.java, "context", context)
         ReflectionHelpers.setStaticField(EngineHost::class.java, "enginePid", pid)
@@ -60,21 +73,30 @@ class CpuWaitPipelineTest {
         val service = BotEngineService()
         ReflectionHelpers.setField(service, "observer", recipient)
 
-        service.publishCpuWait(3577, "sampledBootMs=496001 waitedMs=648")
-        shadowOf(replyThread.looper).idle()
-        val deadline = System.nanoTime() + 5_000_000_000L
-        while (System.nanoTime() < deadline) {
-            if (report.isFile && Regex("CPU_TOP_SAMPLES=3").findAll(report.readText()).count() == 2) break
-            Thread.sleep(20)
-        }
+        try {
+            service.publishCpuWait(3577, "sampledBootMs=496001 waitedMs=648")
+            shadowOf(replyThread.looper).idle()
+            val deadline = System.nanoTime() + 5_000_000_000L
+            while (System.nanoTime() < deadline) {
+                if (report.isFile && Regex("CPU_TOP_SAMPLES=3").findAll(report.readText()).count() == 2) break
+                Thread.sleep(20)
+            }
 
-        val exported = BotMatchDiagnostics.export(context).files
-        assertTrue("CPU recording missing. pid=$pid files=$exported commands=${CpuWaitPrimeConnectionShadow.requests.size}",
-            exported.any { it.name == report.name })
-        val text = exported.single { it.name == report.name }.readText()
-        assertTrue(text, text.contains("sampledBootMs=496001 waitedMs=648"))
-        assertEquals(text, 2, Regex("CPU_TOP_SAMPLES=3").findAll(text).count())
-        assertEquals(2, CpuWaitPrimeConnectionShadow.requests.size)
-        assertTrue(CpuWaitPrimeConnectionShadow.requests.all { it.contains("set -- $pid 3577") })
+            val exported = BotMatchDiagnostics.export(context).files
+            assertTrue("CPU recording missing. pid=$pid files=$exported requests=${requests.size}",
+                exported.any { it.name == report.name })
+            val text = exported.single { it.name == report.name }.readText()
+            assertTrue(text, text.contains("sampledBootMs=496001 waitedMs=648"))
+            assertEquals(text, 2, Regex("CPU_TOP_SAMPLES=3").findAll(text).count())
+            assertEquals(2, requests.size)
+            assertTrue(requests.all { it.getString("token") == expectedToken })
+            assertTrue(requests.all { it.getString("cmd").contains("set -- $pid 3577") })
+        } finally {
+            server.close()
+            serverThread.join(1000)
+            ReflectionHelpers.setStaticField(EngineHost::class.java, "isReady", false)
+            ReflectionHelpers.setStaticField(EngineHost::class.java, "enginePid", 0)
+            ReflectionHelpers.setStaticField(EngineHost::class.java, "context", null)
+        }
     }
 }
