@@ -52,6 +52,18 @@ class EngineSnapshotTest {
         fields[34] = 1
         assertFalse(EngineSnapshot(fields).needsMatchCpu(true, false))
     }
+    @Test fun simulationKeepsItsSchedulingPriorityAcrossTheRecordedRestart() {
+        val fields = state().copyOf(35)
+        // On the phone the engine stayed connected through frames 2140 and 2151.
+        for ((outer, core) in listOf(17L to 54L, 20L to 54L, 17L to 108L, 17L to 54L)) {
+            fields[8] = outer
+            fields[9] = core
+            assertTrue(EngineSnapshot(fields).needsMatchCpu(played = true, terminal = false))
+        }
+        fields[9] = 108
+        assertFalse(EngineSnapshot(fields).needsMatchCpu(played = false, terminal = false))
+        assertFalse(EngineSnapshot(fields).needsMatchCpu(played = true, terminal = true))
+    }
     @Test fun recordedLoadedPitchStillWaitingAtFrameZeroCannotAuthorizePass() {
         // Physical 5.0.23: outer17/core54, 22 players, ball at centre and
         // controllers enabled, but commandFrame0/missingMask2/tickGate0.

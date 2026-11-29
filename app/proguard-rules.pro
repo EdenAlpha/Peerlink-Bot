@@ -147,6 +147,7 @@
 -keep class com.peerlink.app.tunnel.NativePeerLinkBackend { *; }
 -keep class com.peerlink.app.bot.EngineHost { *; }
 -keep class com.peerlink.app.bot.EngineRuntime { *; }
+-keep class com.peerlink.app.bot.FerrySocket { native <methods>; }
 -keep class com.peerlink.app.bot.SoftwareGamepadEvents { *; }
 -keep class com.peerlink.app.bot.GameAndroidRuntime { public *; }
 -keep class com.peerlink.app.bot.FrameworkActivityCalls { *; }

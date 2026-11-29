@@ -61,9 +61,12 @@ class BotEngineService : Service() {
     private var memorySample: Future<*>? = null
     private var nextMemorySample = 0L
     private val setupMemorySamples = SetupMemorySamples()
-    private var priorityTid = 0
-    private var originalNice: Int? = null
+    private val matchPriority = MatchThreadPriority(
+        Process.THREAD_PRIORITY_DISPLAY, Process::getThreadPriority, Process::setThreadPriority,
+        { tid -> File("/proc/self/task/$tid").isDirectory }, EngineRuntime::journal,
+    )
     private var nextSchedulerSample = 0L
+    private var checkedExclusiveCores = false // Only read and written on the memory worker.
     private val gameThreadWait = GameThreadWait()
     private var nextNativeSample = 0L
     private var nextNetworkSample = 0L
@@ -210,6 +213,7 @@ class BotEngineService : Service() {
                     diagnosticTask?.cancel(false)
                     automaticPlay = false
                     pollTask?.cancel(false)
+                    matchPriority.update(0, SystemClock.elapsedRealtime())
                     stopPlaying()
                     EngineRuntime.stopPreview()
                     EngineRuntime.neutral()
@@ -245,6 +249,7 @@ class BotEngineService : Service() {
             data = Bundle().apply { putInt("pid", Process.myPid()); putString("end", end.name) }
         }) }.onSuccess {
             reportedRoundEnd = end
+            matchPriority.update(0, SystemClock.elapsedRealtime())
             automaticPlay = false
             stopPlaying()
         }
@@ -267,8 +272,8 @@ class BotEngineService : Service() {
         val state = EngineSnapshot(values)
         val playing = enteredGameplay || state.matchConstructed
         val tid = values.getOrNull(33) ?: 0L
-        val needsMatchCpu = state.needsMatchCpu(enteredGameplay, reportedRoundEnd != null)
-        setMatchThreadPriority(if (needsMatchCpu) tid.toInt() else 0)
+        val needsMatchCpu = state.needsMatchCpu(enteredGameplay, reportedRoundEnd != null || pollTask?.isCancelled == true)
+        matchPriority.update(if (needsMatchCpu) tid.toInt() else 0, now)
         val sampleMemory = now >= nextMemorySample
         val sampleScheduler = needsMatchCpu && tid > 0 && now >= nextSchedulerSample
         if ((sampleMemory || sampleScheduler) && memorySample?.isDone != false) {
@@ -279,6 +284,12 @@ class BotEngineService : Service() {
                 val started = SystemClock.elapsedRealtime()
                 if (sampleMemory && inSetup && !playing && !enteredGameplay) EngineRuntime.reclaimMatchPool()
                 if (sampleScheduler) {
+                    if (enteredGameplay && !checkedExclusiveCores) {
+                        val cores = runCatching { Process.getExclusiveCores().joinToString(",").ifEmpty { "none" } }
+                            .getOrDefault("unavailable")
+                        EngineRuntime.journal("BOT_CPU_CAPABILITY exclusiveCores=$cores frame=${state.commandFrame}")
+                        checkedExclusiveCores = true
+                    }
                     val counters = runCatching {
                         File("/proc/self/task/$tid/schedstat").bufferedReader().use { it.readLine() }
                     }.getOrNull()
@@ -347,31 +358,6 @@ class BotEngineService : Service() {
         values[18] = if (playing) -1 else pss
         return state
     }
-    // Called on the service worker. Target only the TID observed inside this process.
-    private fun setMatchThreadPriority(tid: Int) {
-        if (tid == priorityTid) return
-        val target = Process.THREAD_PRIORITY_FOREGROUND
-        originalNice?.let { original ->
-            runCatching {
-                if (Process.getThreadPriority(priorityTid) == target)
-                    Process.setThreadPriority(priorityTid, original)
-            }
-        }
-        originalNice = null
-        priorityTid = tid
-        if (tid <= 0 || !File("/proc/self/task/$tid").isDirectory) return
-        try {
-            val before = Process.getThreadPriority(tid)
-            if (before > target) {
-                Process.setThreadPriority(tid, target)
-                originalNice = before
-            }
-            EngineRuntime.journal("BOT_CPU_PRIORITY tid=$tid beforeNice=$before actualNice=${Process.getThreadPriority(tid)} requestedNice=$target")
-        } catch (error: RuntimeException) {
-            EngineRuntime.journal("BOT_CPU_PRIORITY tid=$tid requestedNice=$target result=${error.javaClass.simpleName}")
-        }
-    }
-
     private fun observeHostStall(operation: String, startedAt: Long) {
         val now = SystemClock.elapsedRealtime()
         if (enteredGameplay && now - startedAt >= 37 && now >= nextHostStall) {

@@ -64,7 +64,6 @@ object PeerSlot {
     /** NativeBackendConfig.localPort -- the backend's bound peer socket. */
     const val BACKEND_PORT = 17024
 
-    private val DatagramChannel.localPort: Int get() = socket().localPort
     private const val UDP_RECEIVE_CAPACITY = 65535
     private const val DIAG_MAGIC = 0x504C4447
     private const val DIAG_VERSION = 2
@@ -100,7 +99,7 @@ object PeerSlot {
     private var gameTargetPort = 0
     @Volatile private var directGamePeer: InetSocketAddress? = null
 
-    @Volatile private var socket: DatagramChannel? = null
+    @Volatile private var socket: FerrySocket? = null
     private val acceptedLocalSources = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private var worker: Thread? = null
     private val loggedClasses = java.util.Collections.synchronizedSet(HashSet<Int>())
@@ -145,14 +144,15 @@ object PeerSlot {
 
     // A direct host datagram goes from the receive buffer to the socket before
     // allocating its diagnostic copy. Each receiver owns its buffer until this returns.
-    private fun forward(socket: DatagramChannel, destination: InetSocketAddress, wire: ByteBuffer,
+    private fun forward(socket: FerrySocket, destination: InetSocketAddress, wire: ByteBuffer,
                         point: Point, reflexive: Boolean, receipt: FerryReceipt, errorPrefix: String,
                         capturedPayload: ByteArray? = null, senderTid: Int = 0): ByteArray {
         val start = wire.position()
         val length = wire.remaining()
         val sendStart = System.nanoTime()
         try {
-            if (socket.send(wire, destination) != length) throw IOException("Incomplete UDP send")
+            val count = if (reflexive) socket.channel.send(wire, destination) else socket.sendDirect(wire, destination)
+            if (count != length) throw IOException("Incomplete UDP send")
         } catch (error: Exception) {
             wire.position(start)
             val payload = capturedPayload ?: wire.captureBytes()
@@ -276,7 +276,7 @@ object PeerSlot {
      * answers nothing: if the engine is not attached the frame is logged and
      * dropped, honestly.
      */
-    private fun receiveLoop(s: DatagramChannel) {
+    private fun receiveLoop(s: FerrySocket) {
         prioritizeForwarder()
         val senderTid = Process.myTid()
         val buf = ByteBuffer.allocateDirect(UDP_RECEIVE_CAPACITY)
@@ -287,7 +287,7 @@ object PeerSlot {
             buf.clear()
             val receiveCall = System.nanoTime()
             val source = try {
-                s.receive(buf) as InetSocketAddress
+                s.channel.receive(buf) as InetSocketAddress
             } catch (error: Exception) {
                 if (armed && s.isOpen) noteDrop("game_receive_${error.javaClass.simpleName}")
                 continue
@@ -335,7 +335,7 @@ object PeerSlot {
                     0xFC -> runCatching {
                         // the native backend's own probe -- transport, not the
                         // game's P2P; acknowledged like any local socket.
-                        s.send(ByteBuffer.wrap(byteArrayOf(0xFDu.toByte())), source)
+                        s.channel.send(ByteBuffer.wrap(byteArrayOf(0xFDu.toByte())), source)
                     }
                     0xFF -> Unit // native keepalive -- nothing to answer
                 }
@@ -391,12 +391,12 @@ object PeerSlot {
      * transport is translated to the appropriate game route.
      */
     @Volatile
-    private var engineSock4: DatagramChannel? = null
-    @Volatile private var engineReflexiveSock4: DatagramChannel? = null
+    private var engineSock4: FerrySocket? = null
+    @Volatile private var engineReflexiveSock4: FerrySocket? = null
     @Volatile private var engineReflexivePeer4: InetSocketAddress? = null
 
     @Volatile
-    private var engineSock6: DatagramChannel? = null
+    private var engineSock6: FerrySocket? = null
 
     /**
      * Where the engine's own packets come from: the engine binds its own UDP
@@ -413,12 +413,12 @@ object PeerSlot {
     @Volatile
     private var engineRxThread: Thread? = null
 
-    private fun boundSocket(address: String, port: Int, reuse: Boolean): DatagramChannel {
+    private fun boundSocket(address: String, port: Int, reuse: Boolean, direct: Boolean = true): FerrySocket {
         val opened = DatagramChannel.open()
         try {
             opened.socket().reuseAddress = reuse
             opened.bind(InetSocketAddress(address, port))
-            return opened
+            return FerrySocket(opened, direct)
         } catch (error: Exception) {
             opened.close()
             throw error
@@ -428,7 +428,7 @@ object PeerSlot {
     private fun armEngineSockets() {
         val s4 = boundSocket(LOOPBACK_PEER_IP, 0, true)
         engineSock4 = s4
-        val reflexive = boundSocket(REFLEXIVE_PEER_IP, 0, false)
+        val reflexive = boundSocket(REFLEXIVE_PEER_IP, 0, false, direct = false)
         engineReflexiveSock4 = reflexive
         val s6 = try {
             boundSocket("::1", s4.localPort, true)
@@ -439,7 +439,8 @@ object PeerSlot {
         engineSock6 = s6
         AppState.appendLog("[BOT-SLOT  ] the engine's peer is $LOOPBACK_PEER_IP:$ENGINE_PORT" +
             " (host), $REFLEXIVE_PEER_IP:$ENGINE_REFLEXIVE_PORT (reflexive)" +
-            (if (s6 != null) " and [::1]:$ENGINE_PORT" else " (IPv4 only)"))
+            (if (s6 != null) " and [::1]:$ENGINE_PORT" else " (IPv4 only)") +
+            " directSendAvailable=${socket?.hasDirectSender() == true && s4.hasDirectSender()}")
         armed = true
         startEngineReplyLoop(s4, reflexive, s6)
     }
@@ -483,10 +484,10 @@ object PeerSlot {
      * the VPN carrier and fabricated peer address. The originating candidate
      * selects its route; traffic on the other candidate cannot change it.
      */
-    private fun startEngineReplyLoop(s4: DatagramChannel, reflexive4: DatagramChannel, s6: DatagramChannel?) {
+    private fun startEngineReplyLoop(s4: FerrySocket, reflexive4: FerrySocket, s6: FerrySocket?) {
         engineRxThread?.interrupt()
         engineRxThread = thread(name = "bot-engine-rx") {
-            fun pump(s: DatagramChannel, isV6: Boolean, reflexive: Boolean) {
+            fun pump(s: FerrySocket, isV6: Boolean, reflexive: Boolean) {
                 prioritizeForwarder()
                 val senderTid = if (reflexive) 0 else Process.myTid()
                 val buf = ByteBuffer.allocateDirect(UDP_RECEIVE_CAPACITY)
@@ -494,7 +495,7 @@ object PeerSlot {
                     buf.clear()
                     val receiveCall = System.nanoTime()
                     val from = try {
-                        s.receive(buf) as InetSocketAddress
+                        s.channel.receive(buf) as InetSocketAddress
                     } catch (error: Exception) {
                         if (armed && s.isOpen) noteDrop("engine_receive_${error.javaClass.simpleName}")
                         continue

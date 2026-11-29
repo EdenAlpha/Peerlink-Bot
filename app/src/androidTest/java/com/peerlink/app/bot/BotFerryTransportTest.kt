@@ -5,6 +5,8 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.net.*
+import java.nio.ByteBuffer
+import java.nio.channels.DatagramChannel
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -17,6 +19,28 @@ class BotFerryTransportTest {
     private fun DatagramSocket.receiveBytes(): ByteArray {
         val packet = DatagramPacket(ByteArray(4096), 4096); receive(packet)
         return packet.data.copyOf(packet.length)
+    }
+    @Test fun directAndFallbackSendsKeepBufferSliceAndRetargetTheSameSocket() {
+        for (useDirect in listOf(false, true)) {
+            val channel = DatagramChannel.open().bind(InetSocketAddress("127.0.0.1", 0))
+            FerrySocket(channel, useDirect).use { sender ->
+                socket().use { first -> socket().use { second ->
+                    for ((index, destination) in listOf(first, second, first).withIndex()) {
+                        val bytes = byteArrayOf(99, index.toByte(), 2, 3, 98)
+                        val wire = ByteBuffer.allocateDirect(bytes.size).put(bytes)
+                        wire.position(1)
+                        wire.limit(4)
+                        assertEquals(3, sender.sendDirect(wire, destination.localSocketAddress as InetSocketAddress))
+                        assertEquals(4, wire.position())
+                        val received = DatagramPacket(ByteArray(32), 32)
+                        destination.receive(received)
+                        assertEquals(sender.localPort, received.port)
+                        assertArrayEquals(bytes.copyOfRange(1, 4), received.data.copyOf(received.length))
+                    }
+                } }
+            }
+            assertFalse(channel.isOpen)
+        }
     }
     @Test fun liveNativeVpnFollowsTwoReplacementRoomPortsAndCarriesBothDirections() {
         BotMode.ensurePair()

@@ -41,6 +41,7 @@ endif ()
 
 add_library(peerlinkbackend SHARED
         peerlink_backend.cpp
+        ferry_send.cpp
         engine_host.cpp
         game/squad_input.c
         game/database_input.c
@@ -65,7 +66,7 @@ target_link_libraries(peerlinkbackend c++_shared log android dl)
 
 # The diagnostic APK needs run-as and symbols. Its packet transport still
 # handles live traffic on the phone and should use optimized machine code.
-set_property(SOURCE peerlink_backend.cpp APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
+set_property(SOURCE peerlink_backend.cpp ferry_send.cpp APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
 
 add_executable(libpeerlinkstarter.so
         starter.cpp

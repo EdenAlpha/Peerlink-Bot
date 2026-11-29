@@ -45,15 +45,12 @@ class BotRematchSocketTest {
 
     @Test fun secondRoundKeepsTheRoomsLocalPortAndForgetsThePreviousOpponent() {
         val port = PeerSlot.reserveEndpoint()
-        val socketField = PeerSlot::class.java.getDeclaredField("socket").apply { isAccessible = true }
-        val listener = socketField.get(PeerSlot) as java.nio.channels.DatagramChannel
         try {
             PeerSlot.arm(31L, 30L, "", "127.0.0.1", 42232)
             PeerSlot.engineAttached = true
             assertTrue(PeerSlot.ownsListener(port))
             PeerSlot.finishRound()
-            assertSame(listener, socketField.get(PeerSlot))
-            assertTrue(listener.isOpen)
+            assertThrows(java.net.BindException::class.java) { DatagramSocket(port).use { } }
             assertFalse(PeerSlot.engineAttached)
             assertFalse(PeerSlot.ownsListener(port))
             assertEquals(port, PeerSlot.reserveEndpoint())
@@ -62,6 +59,16 @@ class BotRematchSocketTest {
             assertEquals(52L, PeerSlot.gameUid)
             assertTrue(PeerSlot.ENGINE_PORT > 0 && PeerSlot.ENGINE_REFLEXIVE_PORT > 0)
         } finally { PeerSlot.disarm("test_end") }
-        assertFalse(listener.isOpen)
+        // A blocking channel can complete its native close on the receiving thread.
+        val deadline = System.nanoTime() + 3_000_000_000L
+        while (true) {
+            try {
+                DatagramSocket(port).use { assertEquals(port, it.localPort) }
+                break
+            } catch (busy: java.net.BindException) {
+                if (System.nanoTime() >= deadline) throw busy
+                Thread.sleep(10)
+            }
+        }
     }
 }
