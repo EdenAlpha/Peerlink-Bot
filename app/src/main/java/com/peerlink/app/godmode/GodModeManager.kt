@@ -1058,6 +1058,9 @@ object GodModeManager {
     internal fun runRoomMemoryGuard(command: String): PrimeExecResult =
         runLoggedShell(command, 15_000, "Reclaim eligible cached apps for the bot room")
 
+    internal fun readRoomCpuUsage(command: String): PrimeExecResult =
+        executePrimeShellChecked(command, 9_000, quiet = true)
+
     internal fun lastRamReport(): String = prefs().getString("prime_last_ram_report", "").orEmpty()
     internal fun lastSystemReclaim(): String = prefs().getString("prime_last_system_reclaim", "").orEmpty()
     private val systemReclaimRunning = AtomicBoolean(false)
@@ -1107,9 +1110,10 @@ object GodModeManager {
         return executePrimeShellChecked(trimmed, timeoutMs)
     }
 
-    private fun executePrimeShellChecked(command: String, timeoutMs: Int = PrimeClient.CMD_TIMEOUT_MS): PrimeExecResult {
+    private fun executePrimeShellChecked(command: String, timeoutMs: Int = PrimeClient.CMD_TIMEOUT_MS,
+                                         quiet: Boolean = false): PrimeExecResult {
         val wrapped = "( $command ); __pl_rc=\$?; printf '\\n${primeExitMarker}%s\\n' \"${'$'}__pl_rc\""
-        val raw = PrimeClient.execute(wrapped, timeoutMs)
+        val raw = (if (quiet) PrimeClient.executeQuiet(wrapped, timeoutMs) else PrimeClient.execute(wrapped, timeoutMs))
             ?: return PrimeExecResult("", -1, false)
         val idx = raw.lastIndexOf(primeExitMarker)
         if (idx < 0) return PrimeExecResult(raw.trim(), -1, false)

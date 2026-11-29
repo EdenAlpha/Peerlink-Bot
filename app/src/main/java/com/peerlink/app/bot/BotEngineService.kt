@@ -326,7 +326,17 @@ class BotEngineService : Service() {
                             "intervalMs=${stall.intervalMs} allowedCpus=${allowed ?: "unknown"} " +
                             "lastCpu=${lastCpu ?: "unknown"} thermalStatus=${thermal ?: "unknown"} " +
                             "threadMinorFaults=${minorFaults ?: "unknown"} threadMajorFaults=${majorFaults ?: "unknown"}"
-                        EngineRuntime.journal("BOT_CPU_WAIT $detail sustained=${stall.sustained}")
+                        val trigger = "$detail sustained=${stall.sustained}"
+                        EngineRuntime.journal("BOT_CPU_WAIT $trigger")
+                        if (enteredGameplay) runCatching {
+                            observer?.send(Message.obtain(null, EngineProtocol.CPU_WAIT).apply {
+                                data = Bundle().apply {
+                                    putInt("pid", Process.myPid())
+                                    putLong("tid", tid)
+                                    putString("trigger", trigger)
+                                }
+                            })
+                        }
                     }
                 }
                 if (sampleMemory) {

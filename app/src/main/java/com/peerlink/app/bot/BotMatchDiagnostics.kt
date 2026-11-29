@@ -22,6 +22,8 @@ internal object BotMatchDiagnostics {
     private const val DIRECTORY = "bot-scheduler"
     private const val TRACE_LIMIT_BYTES = 48L * 1024 * 1024
     private val validId = Regex("[0-9]{13}-[a-f0-9]{12}")
+    private val cpuReportName = Regex("cpu-[0-9]{13}-[0-9]+\\.txt")
+    private val cpuWaitRecording = AtomicBoolean(false)
 
     private class Recording(val id: String, val pid: Int, val heapVerified: Boolean, val shortWindow: Boolean) {
         val ending = AtomicBoolean(false)
@@ -130,6 +132,39 @@ internal object BotMatchDiagnostics {
             record(ctx, id, "RAM cleanup failed: ${it.message ?: it.javaClass.simpleName}")
             RamCleanup.INCOMPLETE
         }
+    }
+
+    fun captureCpuWait(ctx: Context, pid: Int, tid: Long, engineStartedAt: Long, trigger: String) {
+        if (tid <= 0 || !cpuWaitRecording.compareAndSet(false, true)) return
+        Thread({
+            try {
+                if (EngineHost.roundEnd(pid) != null) return@Thread
+                val dir = directory(ctx)
+                check(dir.isDirectory || dir.mkdirs())
+                val report = File(dir, "cpu-$engineStartedAt-$pid.txt")
+                report.appendText("${System.currentTimeMillis()} BOT_CPU_WAIT pid=$pid $trigger\n")
+                cpuReports(dir).drop(4).forEach { it.delete() }
+                val script = ctx.assets.open("prime-room-cpu.sh").bufferedReader().use { it.readText() }
+                // Save the first window before attempting the next one. A disconnect
+                // or an export in between still leaves its CPU activity on disk.
+                for (window in 1..2) {
+                    if (EngineHost.roundEnd(pid) != null) break
+                    val started = SystemClock.elapsedRealtime()
+                    val result = GodModeManager.readRoomCpuUsage("set -- $pid $tid\n$script")
+                    report.appendText("${System.currentTimeMillis()} CPU_WINDOW window=$window " +
+                        "requestedBootMs=$started exit=${result.exitCode}\n" +
+                        result.output.ifBlank { "Prime returned no CPU samples." } + "\n")
+                    if (!result.ok) break
+                }
+            } catch (error: Exception) {
+                AppState.appendFileOnly("[BOT-DIAGNOSTICS] CPU activity recording failed pid=$pid: ${error.javaClass.simpleName}")
+            } finally {
+                cpuWaitRecording.set(false)
+            }
+        }, "bot-cpu-activity").apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY
+        }.start()
     }
 
     fun captureLateForwards(ctx: Context, pid: Int, tid: Long, detail: String, onStartFailed: () -> Unit = {}) {
@@ -295,8 +330,11 @@ internal object BotMatchDiagnostics {
         val traces = reports.asReversed().map { File(dir, "${it.nameWithoutExtension}.pftrace") }
             .filter { it.isFile && it.length() > 0 }.take(2)
             .filterIndexed { index, file -> index == 0 || file.length() <= 4L * 1024 * 1024 }
-        return Export(reports + traces, pendingIds(dir).isNotEmpty())
+        return Export(reports + traces + cpuReports(dir).take(4), pendingIds(dir).isNotEmpty())
     }
+
+    private fun cpuReports(dir: File) = dir.listFiles().orEmpty()
+        .filter { it.isFile && cpuReportName.matches(it.name) }.sortedByDescending { it.name }
 
     private fun pendingIds(dir: File) = dir.listFiles().orEmpty().filter {
         it.isFile && it.extension == "pending" && validId.matches(it.nameWithoutExtension)

@@ -479,7 +479,7 @@ class MainActivity : AppCompatActivity(), NsdDiscovery.NsdCallback {
                                             if (restartLogs.isNotEmpty()) appendLine("- restart_events/ : decoded command kinds and local state for each recent synchronized frame leading up to the first mismatch")
                                             if (heap.files.isNotEmpty() || heap.pending) appendLine("- bot_memory/ : requested bot allocation profiles and recording status")
                                             if (matchDiagnostics.files.isNotEmpty() || matchDiagnostics.pending)
-                                                appendLine("- scheduler_trace/ : RAM cleanup reports and scheduler trace for the latest recording attempt")
+                                                appendLine("- scheduler_trace/ : RAM cleanup, CPU activity during stalls, and scheduler recordings")
                                             appendLine("- game_file_audit.txt : last startup file audit, retained across session-log resets")
                                             if (!javaCrash.isNullOrBlank()) appendLine("- java_crash_report.txt : latest Java exception report")
                                             if (udpTrace.isNotBlank()) {

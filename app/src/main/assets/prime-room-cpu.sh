@@ -1,0 +1,81 @@
+# One short, read-only CPU recording through Prime. Never needs a tracing slot.
+bot_pid=$1
+game_tid=$2
+case "$bot_pid" in ''|0|*[!0-9]*) exit 2 ;; esac
+case "$game_tid" in ''|0|*[!0-9]*) exit 2 ;; esac
+
+export LC_ALL=C COLUMNS=160
+report=$(
+  nice -n 10 top -b -n 3 -d 2 -m 16 -s 3 -o PID,UID,%CPU,NAME 2>&1 |
+    nice -n 10 awk -v task="/proc/$bot_pid/task/$game_tid" '
+      function sample(label,    line, path, count, fields) {
+        if ((getline line < "/proc/uptime") > 0) {
+          split(line, fields)
+          printf "CPU_SAMPLE phase=%s bootSeconds=%s\n", label, fields[1]
+        }
+        close("/proc/uptime")
+        while ((getline line < "/proc/stat") > 0 && line ~ /^cpu/) {
+          split(line, fields)
+          printf "CPU_CORE %s user=%s nice=%s system=%s idle=%s iowait=%s irq=%s softirq=%s steal=%s\n", \
+            fields[1], fields[2], fields[3], fields[4], fields[5], fields[6], fields[7], fields[8], fields[9]
+        }
+        close("/proc/stat")
+        while ((getline line < "/proc/vmstat") > 0) {
+          if (line ~ /^(pswpin|pswpout|pgmajfault|pgscan_direct[^ ]*|allocstall[^ ]*) /) print "CPU_VM " line
+        }
+        close("/proc/vmstat")
+        while ((getline line < "/proc/meminfo") > 0) {
+          if (line ~ /^(MemAvailable|SwapFree):/) print "CPU_MEMORY " line
+        }
+        close("/proc/meminfo")
+        path = "/proc/pressure/cpu"
+        if ((getline line < path) > 0) print "CPU_PRESSURE cpu " line
+        close(path)
+        path = "/proc/pressure/memory"
+        while ((getline line < path) > 0) print "CPU_PRESSURE memory " line
+        close(path)
+        path = task "/schedstat"
+        if ((getline line < path) > 0) print "CPU_SIM_SCHED " line
+        close(path)
+        path = task "/stat"
+        if ((getline line < path) > 0) {
+          sub(/^.*\) /, "", line)
+          count = split(line, fields)
+          if (count >= 37) printf "CPU_SIM state=%s majorFaults=%s lastCpu=%s\n", fields[1], fields[10], fields[37]
+        }
+        close(path)
+        path = task "/status"
+        while ((getline line < path) > 0) {
+          if (line ~ /^Cpus_allowed_list:/) print "CPU_SIM " line
+        }
+        close(path)
+      }
+
+      BEGIN { sample("baseline") }
+      /^[[:space:]]*Tasks:/ {
+        if (rows > 0) measured++
+        rows = 0
+        sample(++snapshots == 1 ? "opening" : "interval")
+      }
+      snapshots && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+([.][0-9]+)?$/ { rows++ }
+      { print }
+      END {
+        if (rows > 0) measured++
+        printf "CPU_TOP_SAMPLES=%d\n", measured
+      }
+    '
+)
+printf '%s\n' "$report"
+case "$report" in
+  *CPU_TOP_SAMPLES=2|*CPU_TOP_SAMPLES=3) exit 0 ;;
+esac
+
+# Some OEM builds restrict process data or use a different top format.
+# Android's rolling CPU report gives its own measurement interval.
+printf 'CPU_TOP_FALLBACK Android rolling CPU report\n'
+fallback=$(nice -n 10 dumpsys -t 2 cpuinfo 2>&1)
+printf '%s\n' "$fallback" | head -30
+case "$fallback" in
+  *'CPU usage from '*) exit 0 ;;
+esac
+exit 1

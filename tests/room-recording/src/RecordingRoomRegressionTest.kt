@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.SystemClock
 import com.peerlink.app.bot.BotHeapRecording
 import com.peerlink.app.bot.BotMatchDiagnostics
+import com.peerlink.app.bot.RoomRoundEnd
 import com.peerlink.app.godmode.PrimeExecResult
 import com.peerlink.app.play.BotRoomBackend
 import com.peerlink.app.play.PlayRoomController
@@ -122,6 +123,12 @@ private fun sampleTrace(timestampNs: Long): ByteArray {
 @Implements(className = "com.peerlink.app.godmode.PrimeClient", isInAndroidSdk = false)
 class RoomPrimeShadow {
     @Implementation fun isAlive(timeoutMs: Int) = Phone.scenario != Scenario.PRIME_OFF
+
+    @Implementation(methodName = "executeQuiet\$app_debug")
+    fun cpuActivity(command: String, timeoutMs: Int): String? =
+        if (command.contains("set -- 1171 3577") && command.contains("pswpin") && Phone.scenario == Scenario.SLOTS_FULL) {
+            "CPU_SAMPLE phase=interval bootSeconds=500.90\nCPU_TOP_SAMPLES=3\n__PEERLINK_EXIT__=0"
+        } else null
 }
 
 @Implements(className = "com.peerlink.app.bot.EngineHost", isInAndroidSdk = false)
@@ -129,6 +136,9 @@ class RoomEngineProcessShadow {
     @Implementation fun isReady() = Phone.scenario != Scenario.ENGINE_DIED
     @Implementation fun getEnginePid() = 1171
     @Implementation fun getLastError() = "Bot engine stopped"
+    @Implementation(methodName = "roundEnd\$app_debug")
+    protected fun roundEnd(pid: Int): RoomRoundEnd? =
+        if (pid == 1171 && isReady()) null else RoomRoundEnd.ENGINE_STOPPED
     @Implementation(methodName = "probeHeapRecording\$app_debug") fun probe(pid: Int): Boolean {
         Phone.probes++
         return true
@@ -342,6 +352,24 @@ class RecordingRoomRegressionTest {
         while (!schedulerReport().contains("twelve_second_late_forwards") && System.nanoTime() < deadline) Thread.sleep(20)
         assertTrue(schedulerReport(), schedulerReport().contains("twelve_second_late_forwards"))
         assertEquals(2, Phone.schedulerStarts)
+    }
+
+    @Test fun cpuWaitSavesBothWindowsWhenPerfettoHasNoFreeSlots() {
+        Phone.scenario = Scenario.SLOTS_FULL
+        assertFalse(BotMatchDiagnostics.startScheduler(context, "1700000001000-0123456789ab", 1171, false))
+        BotMatchDiagnostics.captureCpuWait(context, 1171, 3577, 1700000002000L, "sampledBootMs=496001 waitedMs=648")
+        val fileName = "cpu-1700000002000-1171.txt"
+        val file = File(context.filesDir, "bot-scheduler/$fileName")
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while (System.nanoTime() < deadline) {
+            if (file.isFile && Regex("CPU_TOP_SAMPLES=3").findAll(file.readText()).count() == 2) break
+            Thread.sleep(20)
+        }
+        val report = BotMatchDiagnostics.export(context).files.single { it.name == fileName }.readText()
+        assertTrue(report, report.contains("sampledBootMs=496001 waitedMs=648"))
+        assertEquals(report, 2, Regex("CPU_TOP_SAMPLES=3").findAll(report).count())
+        assertTrue(report, report.contains("CPU_WINDOW window=2"))
+        assertEquals(1, Phone.schedulerStarts)
     }
 
     @Test fun detailedRecordingCanBeSelectedForTheClearRamButton() {

@@ -66,6 +66,14 @@ object EngineHost {
                         context?.let { BotHeapRecording.completed(it, pid, "pitch_loaded") }
                     }
                 }
+            } else if (message.what == EngineProtocol.CPU_WAIT) {
+                val pid = data.getInt("pid")
+                if (pid <= 0 || stopRequestedAt != 0L || roundEnd(pid) != null ||
+                    !AppState.isGodModeActive.get()) return
+                context?.let {
+                    BotMatchDiagnostics.captureCpuWait(it, pid, data.getLong("tid"), engineStartedAt,
+                        data.getString("trigger").orEmpty())
+                }
             } else if (message.what == EngineProtocol.DIAGNOSTIC) {
                 val line = data.getString("line").orEmpty()
                 if (line.startsWith("[BOT-FILES]")) {
@@ -348,6 +356,7 @@ internal object EngineProtocol {
     const val NATIVE_STATE = 101
     const val DIAGNOSTIC = 102
     const val ROUND_ENDED = 103
+    const val CPU_WAIT = 104
 }
 
 data class EngineSnapshot(val values: LongArray) {
