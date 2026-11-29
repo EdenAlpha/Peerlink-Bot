@@ -1,0 +1,131 @@
+# Runs under the authenticated Prime shell. Android can thaw a process when it needs it.
+mode=$1
+lease_id=$2
+engine_pid=$3
+case "$lease_id" in ''|*[!0-9a-f-]*) exit 2 ;; esac
+[ "$#" = 3 ] && [ "${#lease_id}" = 26 ] || exit 2
+case "$engine_pid" in ''|0|1|*[!0-9]*) exit 2 ;; esac
+work=/data/local/tmp/peerlink-room-quiet-$lease_id
+umask 077
+
+start_ticks() {
+  local row
+  IFS= read -r row 2>/dev/null < "/proc/$1/stat" || return 1
+  # The comm field can contain spaces. Field 22 is the twentieth field after it.
+  set -- ${row##*) }
+  case "${20:-}" in ''|*[!0-9]*) return 1 ;; esac
+  process_start=${20}
+}
+
+renew() {
+  local up rest
+  read -r up rest < /proc/uptime || return 1
+  up=${up%.*}
+  printf '%s\n' "$((up + 30))" > "$work/until.new" &&
+    mv -f "$work/until.new" "$work/until"
+}
+
+active() {
+  local until up rest
+  [ ! -e "$work/stop" ] || return 1
+  IFS= read -r until 2>/dev/null < "$work/until" || return 1
+  read -r up rest < /proc/uptime || return 1
+  [ "${up%.*}" -lt "$until" ] && start_ticks "$engine_pid" && [ "$process_start" = "$engine_start" ]
+}
+
+remove_files() {
+  rm -f "$work/plan" "$work/until" "$work/until.new" "$work/stop" "$work/done" \
+    "$work/ledger" "$work/report" "$work/candidates"
+  rmdir "$work"
+}
+
+watch() {
+  local uid pid name ticks frozen state key
+  while active; do
+    nice -n 10 ps -A -n -o UID,PID,NAME | awk '
+      FILENAME != "-" { eligible[$1, $2] = 1; next }
+      $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ {
+        pkg = $3
+        sub(/:.*/, "", pkg)
+        if (eligible[$1, pkg]) print $1, $2, $3
+      }
+    ' "$work/plan" - > "$work/candidates"
+    while read -r uid pid name; do
+      active || break
+      start_ticks "$pid" || continue
+      ticks=$process_start
+      if ! IFS= read -r frozen 2>/dev/null < "/sys/fs/cgroup/uid_$uid/pid_$pid/cgroup.freeze"; then
+        continue
+      fi
+      [ "$frozen" = 0 ] || continue
+      state=$(timeout 2 am get-uid-state "$uid") || continue
+      # Leave foreground tasks, active foreground services, backup and Home runnable.
+      case "${state%% *}" in 7|8|10|11|13|15|16|17|18|19) ;; *) continue ;; esac
+      active || break
+      start_ticks "$pid" && [ "$process_start" = "$ticks" ] || continue
+      key="$pid $ticks $name"
+      grep -Fxq "$key" "$work/ledger" || printf '%s\n' "$key" >> "$work/ledger" || continue
+      if timeout 2 am freeze "$pid"; then
+        printf 'Match pause requested for %s (PID %s)\n' "$name" "$pid"
+      else
+        printf 'Android rejected the pause request for %s (PID %s)\n' "$name" "$pid"
+      fi
+    done < "$work/candidates"
+    for interval in 1 2 3 4 5 6; do
+      active || break
+      sleep 1
+    done
+  done
+}
+
+release() {
+  local pid ticks name failed=0
+  while read -r pid ticks name; do
+    start_ticks "$pid" && [ "$process_start" = "$ticks" ] || continue
+    if timeout 2 am unfreeze "$pid"; then
+      printf 'Match pause released for %s (PID %s)\n' "$name" "$pid"
+    else
+      failed=1
+    fi
+  done < "$work/ledger"
+  printf 'Match app hold finished processRequests=%s releaseErrors=%s\n' \
+    "$(awk 'END { print NR+0 }' "$work/ledger")" "$failed"
+  if [ -e "$work/stop" ]; then
+    : > "$work/done"
+  else
+    remove_files
+  fi
+}
+
+case "$mode" in
+  start)
+    start_ticks "$engine_pid" || exit 1
+    engine_start=$process_start
+    mkdir "$work" || exit 1
+    if ! match_quiet_candidates > "$work/plan" || ! renew || ! : > "$work/ledger"; then
+      remove_files
+      exit 1
+    fi
+    (
+      trap '' HUP
+      trap release EXIT
+      watch
+    ) </dev/null >> "$work/report" 2>&1 &
+    printf 'Match app hold started with %s eligible packages\n' "$(awk 'NF { n++ } END { print n+0 }' "$work/plan")"
+    ;;
+  renew)
+    [ -d "$work" ] && [ ! -e "$work/stop" ] && renew || exit 1
+    ;;
+  stop)
+    [ -d "$work" ] || exit 0
+    : > "$work/stop" || exit 1
+    for interval in 1 2 3 4 5 6 7; do
+      [ ! -d "$work" ] && exit 0
+      [ -e "$work/done" ] && break
+      sleep 1
+    done
+    tail -30 "$work/report"
+    if [ -e "$work/done" ]; then remove_files; else echo 'Match app hold release requested'; fi
+    ;;
+  *) exit 2 ;;
+esac

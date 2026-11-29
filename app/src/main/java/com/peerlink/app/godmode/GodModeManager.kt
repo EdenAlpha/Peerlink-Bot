@@ -1058,6 +1058,9 @@ object GodModeManager {
     internal fun runRoomMemoryGuard(command: String): PrimeExecResult =
         runLoggedShell(command, 15_000, "Reclaim eligible cached apps for the bot room")
 
+    internal fun runRoomAppHold(command: String): PrimeExecResult =
+        executePrimeShellChecked(command, 12_000, quiet = true)
+
     internal fun readRoomCpuUsage(command: String): PrimeExecResult =
         executePrimeShellChecked(command, 12_000, quiet = true)
 

@@ -14,9 +14,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal object BotMatchDiagnostics {
     private const val DIRECTORY = "bot-scheduler"
@@ -30,10 +32,11 @@ internal object BotMatchDiagnostics {
         var waitingForHeap = false
     }
     @Volatile private var active: Recording? = null
+    private class CleanupRoom(val context: Context, val reportId: String, val scope: CoroutineScope)
     private var lastHeapRelease: Pair<String, Int>? = null
     private var memoryGuard: Job? = null
     private val guardLock = Any()
-    @Volatile private var cleanupRoomId: String? = null
+    @Volatile private var cleanupRoom: CleanupRoom? = null
 
     private fun directory(ctx: Context) = File(ctx.filesDir, DIRECTORY)
     private fun key(id: String) = "peerlink-scheduler-$id"
@@ -63,7 +66,7 @@ internal object BotMatchDiagnostics {
     fun startMemoryGuard(ctx: Context, id: String, scope: CoroutineScope) = synchronized(guardLock) {
         require(validId.matches(id))
         memoryGuard?.cancel()
-        cleanupRoomId = id
+        cleanupRoom = CleanupRoom(ctx.applicationContext, id, scope)
         memoryGuard = scope.launch {
             try {
                 val manager = ctx.getSystemService(ActivityManager::class.java)
@@ -106,9 +109,42 @@ internal object BotMatchDiagnostics {
     }
 
     fun stopMemoryGuard() = synchronized(guardLock) {
-        cleanupRoomId = null
+        cleanupRoom = null
         memoryGuard?.cancel()
         memoryGuard = null
+    }
+
+    /** A new lease for each game, including rematches in the same cleared room. */
+    fun keepOtherAppsQuiet(pid: Int): Job? {
+        val room = cleanupRoom ?: return null
+        return room.scope.launch {
+            if (cleanupRoom !== room || EngineHost.roundEnd(pid) != null) return@launch
+            val ctx = room.context
+            val id = BotHeapRecording.newId()
+            val script = ctx.assets.open("prime-room-quiet.sh").bufferedReader().use { it.readText() }
+            val selection = ctx.assets.open("prime-room-cleanup.sh").bufferedReader().use { it.readText() }
+            fun command(mode: String, prefix: String = "") =
+                GodModeManager.runRoomAppHold("${prefix}set -- $mode $id $pid\n$script")
+
+            try {
+                val started = command("start", "match_quiet_candidates() (\nset -- quiet-plan\n$selection\n)\n")
+                record(ctx, room.reportId, "Match app hold start pid=$pid exit=${started.exitCode} ${started.output.take(1000)}")
+                if (!started.ok) return@launch
+                while (isActive && cleanupRoom === room && EngineHost.roundEnd(pid) == null) {
+                    delay(8_000)
+                    if (cleanupRoom !== room || EngineHost.roundEnd(pid) != null) break
+                    if (!command("renew").ok) {
+                        record(ctx, room.reportId, "Match app hold lease renewal failed pid=$pid")
+                        break
+                    }
+                }
+            } finally {
+                withContext(NonCancellable) {
+                    val finished = command("stop")
+                    record(ctx, room.reportId, "Match app hold stop pid=$pid exit=${finished.exitCode}\n${finished.output.take(3200)}")
+                }
+            }
+        }
     }
 
     @Synchronized fun reclaimBeforeRoom(ctx: Context, id: String): RamCleanup {
@@ -190,7 +226,7 @@ internal object BotMatchDiagnostics {
                     return@Thread
                 }
                 val dir = directory(ctx)
-                val id = cleanupRoomId?.takeUnless {
+                val id = cleanupRoom?.reportId?.takeUnless {
                     File(dir, "$it.pending").exists() || File(dir, "$it.pftrace").exists()
                 } ?: BotHeapRecording.newId()
                 record(ctx, id, "Repeated late forwards pid=$pid gameTid=$tid $detail")

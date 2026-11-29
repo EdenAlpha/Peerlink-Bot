@@ -1,4 +1,5 @@
-case "${1:-prepare}" in
+mode=${1:-prepare}
+case "$mode" in
   guard)
     # Android rechecks cached process priority when it executes kill-all.
     # Only request it while the game and PeerLink both have active UIDs.
@@ -14,7 +15,7 @@ case "${1:-prepare}" in
     echo 'Android cached-app sweep requested'
     exit 0
     ;;
-  prepare) ;;
+  prepare|quiet-plan) ;;
   *) exit 2 ;;
 esac
 
@@ -42,7 +43,7 @@ optional='com.google.android.youtube com.android.chrome com.google.android.apps.
 
 targets=$(
   printf '%s\n' '#downloaded' "$downloaded" '#keep' "$protected" '#installed' "$installed" |
-  awk -v optional="$optional" '
+  awk -v optional="$optional" -v mode="$mode" '
     BEGIN {
       n = split(optional, names, " ")
       for (i = 1; i <= n; i++) optional_app[names[i]] = 1
@@ -59,11 +60,18 @@ targets=$(
       }
       for (pkg in uid) {
         if ((pkg in keep) || (uid[pkg] in protected_uid)) continue
-        if ((pkg in downloaded) || (pkg in optional_app)) print pkg
+        if (!(pkg in downloaded) && !(pkg in optional_app)) continue
+        if (mode == "prepare") print pkg
+        else if (uid[pkg] % 100000 >= 10000 && pkg ~ /^[A-Za-z0-9_.]+$/) print uid[pkg], pkg
       }
     }
   '
 ) || exit $?
+
+if [ "$mode" = quiet-plan ]; then
+  printf '%s\n' "$targets"
+  exit 0
+fi
 
 before=$(ram) || exit $?
 printf 'Before %s MiB available\n' "$before"

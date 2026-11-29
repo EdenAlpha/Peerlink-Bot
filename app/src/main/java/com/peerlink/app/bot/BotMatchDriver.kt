@@ -2,6 +2,7 @@ package com.peerlink.app.bot
 
 import com.peerlink.app.core.AppState
 import com.peerlink.app.service.PeerBotService
+import kotlinx.coroutines.Job
 import kotlin.concurrent.thread
 
 /**
@@ -129,6 +130,7 @@ object BotMatchDriver {
         val self = gate.uid
         val pid = EngineHost.enginePid
         var connectingStart = 0L
+        var appHold: Job? = null
         fun lostEngine(): CompletedRoomMatch? =
             if (running && EngineHost.roundEnd(pid) == RoomRoundEnd.ENGINE_STOPPED)
                 CompletedRoomMatch(RoomRoundEnd.ENGINE_STOPPED, connectingStart.takeIf { it > 0 } ?: previous?.sessionStart ?: 0L)
@@ -254,6 +256,7 @@ object BotMatchDriver {
             // slot live NOW (reactive) and fill its target once the session
             // reply carries the game's address (arm is idempotent).
             PeerSlot.arm(opp, gate.uid, "", "", 0)
+            appHold = BotMatchDiagnostics.keepOtherAppsQuiet(pid)
             runCatching { onMatchStarting?.invoke() }
                 .onFailure { log("Scheduler start request failed: ${it.javaClass.simpleName}") }
 
@@ -416,6 +419,8 @@ object BotMatchDriver {
                 EngineHost.roundEnd(pid)?.let { return CompletedRoomMatch(it, connectingStart) }
             }
             throw error
+        } finally {
+            appHold?.cancel()
         }
         return null
     }

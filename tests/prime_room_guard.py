@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 
@@ -57,6 +58,108 @@ esac
         self.assertEqual(rejected.returncode, 13)
         self.assertIn("kill-all", calls)
         self.assertNotIn("sweep requested", rejected.stdout)
+
+
+class PrimeRoomQuietTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.id = "1795981361637-0123456789ab"
+        self.work = self.root / f"peerlink-room-quiet-{self.id}"
+        self.calls = self.root / "calls"
+        self.calls.touch()
+        self.env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}")
+        for pid in (110, 201, 202, 203, 204, 205):
+            self.stat(pid, pid)
+        (self.root / "proc/uptime").write_text("100.00 0\n")
+        for uid, pid in ((10253, 201), (10400, 202), (10401, 203), (10111, 204), (10253, 205)):
+            group = self.root / f"cgroup/uid_{uid}/pid_{pid}"
+            group.mkdir(parents=True)
+            (group / "cgroup.freeze").write_text("1\n" if pid == 205 else "0\n")
+        self.command("ps", """cat <<'LIST'
+UID PID NAME
+10253 201 com.zhiliaoapp.musically.go:worker
+10400 202 com.example.quiet
+10401 203 com.example.top
+10111 204 com.google.android.gms
+10253 205 com.zhiliaoapp.musically.go:cached
+LIST
+""")
+        self.command("am", """printf '%s\n' "$*" >> calls
+case "$*" in
+  "get-uid-state 10401") echo '2 (TOP)' ;;
+  "get-uid-state "*) echo '10 (SERVICE)' ;;
+  "freeze 201") echo 1 > cgroup/uid_10253/pid_201/cgroup.freeze ;;
+  "freeze 202") echo 1 > cgroup/uid_10400/pid_202/cgroup.freeze ;;
+  "unfreeze 201") echo 0 > cgroup/uid_10253/pid_201/cgroup.freeze ;;
+  "unfreeze 202") echo 0 > cgroup/uid_10400/pid_202/cgroup.freeze ;;
+  *) exit 1 ;;
+esac
+""")
+        self.command("sleep", "exec /bin/sleep 0.03\n")
+        script = ASSET.with_name("prime-room-quiet.sh").read_text()
+        for original, target in (("/proc/", "proc/"), ("/sys/fs/cgroup/", "cgroup/"),
+                                 ("/data/local/tmp/", "")):
+            script = script.replace(original, f"{self.root}/{target}")
+        self.script = self.root / "hold.sh"
+        self.script.write_text("""match_quiet_candidates() {
+  printf '%s\n' '10253 com.zhiliaoapp.musically.go' '10400 com.example.quiet' '10401 com.example.top'
+}
+""" + script)
+        self.addCleanup(self.run_hold, "stop")
+
+    def command(self, name, script):
+        path = self.root / name
+        path.write_text("#!/bin/sh\n" + script)
+        path.chmod(0o700)
+
+    def stat(self, pid, start):
+        path = self.root / "proc" / str(pid) / "stat"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"{pid} (app name) S {'0 ' * 18}{start} 0\n")
+
+    def run_hold(self, mode):
+        return subprocess.run(["sh", str(self.script), mode, self.id, "110"],
+                              cwd=self.root, env=self.env, capture_output=True,
+                              text=True, timeout=5, check=True)
+
+    def wait_for(self, condition):
+        deadline = time.monotonic() + 4
+        while not condition():
+            if time.monotonic() >= deadline:
+                self.fail(self.calls.read_text())
+            time.sleep(0.03)
+
+    def start_hold(self):
+        self.assertIn("3 eligible packages", self.run_hold("start").stdout)
+        self.wait_for(lambda: "freeze 202" in self.calls.read_text().splitlines())
+
+    def test_thaws_only_held_processes_with_the_same_identity(self):
+        self.start_hold()
+        self.stat(202, 20000)
+        self.run_hold("stop")
+        calls = self.calls.read_text().splitlines()
+        self.assertEqual([row for row in calls if row.startswith("freeze ")],
+                         ["freeze 201", "freeze 202"])
+        self.assertEqual([row for row in calls if row.startswith("unfreeze ")],
+                         ["unfreeze 201"])
+        self.assertFalse(self.work.exists())
+
+    def test_releases_apps_when_the_lease_expires(self):
+        self.start_hold()
+        self.run_hold("renew")
+        (self.root / "proc/uptime").write_text("131.00 0\n")
+        self.wait_for(lambda: not self.work.exists())
+        self.assertIn("unfreeze 201", self.calls.read_text().splitlines())
+        self.assertIn("unfreeze 202", self.calls.read_text().splitlines())
+
+    def test_releases_apps_when_the_bot_process_exits(self):
+        self.start_hold()
+        (self.root / "proc/110/stat").unlink()
+        self.wait_for(lambda: not self.work.exists())
+        self.assertIn("unfreeze 201", self.calls.read_text().splitlines())
+        self.assertIn("unfreeze 202", self.calls.read_text().splitlines())
 
 
 class SystemReclaimTest(unittest.TestCase):
