@@ -29,7 +29,8 @@ class PrimeRoomCleanupTest {
         }
     }
 
-    private fun runCleanup(failingPackage: String = "", remainingProcess: String = ""): Triple<Int, Set<String>, String> {
+    private fun runCleanup(failingPackage: String = "", remainingProcess: String = "",
+                           mode: String = "prepare"): Triple<Int, Set<String>, String> {
         val context: Context = RuntimeEnvironment.getApplication()
         val root = temporary.newFolder()
         val bin = File(root, "bin").apply { mkdirs() }
@@ -91,7 +92,7 @@ class PrimeRoomCleanupTest {
         command(bin, "sleep", "exit 0")
         command(bin, "dumpsys", "printf 'Packages:\\n  User 0: stopped=true\\n'")
 
-        val process = ProcessBuilder("sh", script.absolutePath).redirectErrorStream(true).apply {
+        val process = ProcessBuilder("sh", script.absolutePath, mode).redirectErrorStream(true).apply {
             environment()["PATH"] = "${bin.absolutePath}:${System.getenv("PATH")}"
             environment()["STOP_LOG"] = stopped.absolutePath
             environment()["FAIL_PACKAGE"] = failingPackage
@@ -100,7 +101,7 @@ class PrimeRoomCleanupTest {
         val output = process.inputStream.bufferedReader().use { it.readText() }
         assertTrue("Cleanup timed out", process.waitFor(10, TimeUnit.SECONDS))
         val stoppedApps = if (stopped.exists()) stopped.readLines().toSet() else emptySet()
-        assertTrue(output, output.contains("Final "))
+        if (mode == "prepare") assertTrue(output, output.contains("Final "))
         return Triple(process.exitValue(), stoppedApps, output)
     }
 
@@ -126,5 +127,14 @@ class PrimeRoomCleanupTest {
         assertEquals(1, exit)
         assertTrue(output, output.contains("Selected app processes still running:"))
         assertTrue(output, output.contains("com.example.sleeping:worker pid 123 uid 10020"))
+    }
+
+    @Test fun selectsGoogleOnlyForTheMatchHoldAndKeepsOtherProtectedUidsOut() {
+        val (exit, stopped, plan) = runCleanup(mode = "quiet-plan")
+        assertEquals(0, exit)
+        assertTrue(stopped.isEmpty())
+        assertEquals(setOf("10253 com.zhiliaoapp.musically.go", "10020 com.example.sleeping",
+            "10023 com.transsnet.store", "10024 com.google.android.youtube",
+            "10111 com.google.android.gms"), plan.trim().lineSequence().toSet())
     }
 }

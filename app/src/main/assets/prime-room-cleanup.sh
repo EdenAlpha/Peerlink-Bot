@@ -59,6 +59,12 @@ targets=$(
         if (pkg in uid) protected_uid[uid[pkg]] = 1
       }
       for (pkg in uid) {
+        # Google Play services are available during room setup. The live match
+        # check can pause its background processes when the game has no binding.
+        if (mode == "quiet-plan" && pkg == "com.google.android.gms" && uid[pkg] % 100000 >= 10000) {
+          print uid[pkg], pkg
+          continue
+        }
         if ((pkg in keep) || (uid[pkg] in protected_uid)) continue
         if (!(pkg in downloaded) && !(pkg in optional_app)) continue
         if (mode == "prepare") print pkg

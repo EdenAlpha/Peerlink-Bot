@@ -39,9 +39,24 @@ remove_files() {
   rmdir "$work"
 }
 
+google_services_state() {
+  local services
+  services=$(dumpsys -t 2 activity services com.google.android.gms 2>&1) || {
+    echo unavailable
+    return
+  }
+  case "$services" in
+    *"DUMP TIMEOUT"*|*"Permission Denial"*) echo unavailable ;;
+    *"jp.konami.pesam"*|*"com.peerlink.app"*) echo match_connected ;;
+    *"ACTIVITY MANAGER SERVICES"*) echo background ;;
+    *) echo unavailable ;;
+  esac
+}
+
 watch() {
-  local uid pid name ticks frozen state key
+  local uid pid name ticks frozen state key google previous_google=''
   while active; do
+    google=''
     nice -n 10 ps -A -n -o UID,PID,NAME | awk '
       FILENAME != "-" { eligible[$1, $2] = 1; next }
       $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ {
@@ -61,6 +76,18 @@ watch() {
       state=$(timeout 2 am get-uid-state "$uid") || continue
       # Leave foreground tasks, active foreground services, backup and Home runnable.
       case "${state%% *}" in 7|8|10|11|13|15|16|17|18|19) ;; *) continue ;; esac
+      case "$name" in
+        com.google.android.gms|com.google.android.gms:*)
+          if [ -z "$google" ]; then
+            google=$(google_services_state)
+            if [ "$google" != "$previous_google" ]; then
+              printf 'Google Play services pause check: %s\n' "$google"
+              previous_google=$google
+            fi
+          fi
+          [ "$google" = background ] || continue
+          ;;
+      esac
       active || break
       start_ticks "$pid" && [ "$process_start" = "$ticks" ] || continue
       key="$pid $ticks $name"

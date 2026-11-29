@@ -69,7 +69,7 @@ class PrimeRoomQuietTest(unittest.TestCase):
         self.work = self.root / f"peerlink-room-quiet-{self.id}"
         self.calls = self.root / "calls"
         self.calls.touch()
-        self.env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}")
+        self.env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}", GOOGLE_CLIENT="jp.konami.pesam")
         for pid in (110, 201, 202, 203, 204, 205):
             self.stat(pid, pid)
         (self.root / "proc/uptime").write_text("100.00 0\n")
@@ -92,10 +92,17 @@ case "$*" in
   "get-uid-state "*) echo '10 (SERVICE)' ;;
   "freeze 201") echo 1 > cgroup/uid_10253/pid_201/cgroup.freeze ;;
   "freeze 202") echo 1 > cgroup/uid_10400/pid_202/cgroup.freeze ;;
+  "freeze 204") echo 1 > cgroup/uid_10111/pid_204/cgroup.freeze ;;
   "unfreeze 201") echo 0 > cgroup/uid_10253/pid_201/cgroup.freeze ;;
   "unfreeze 202") echo 0 > cgroup/uid_10400/pid_202/cgroup.freeze ;;
+  "unfreeze 204") echo 0 > cgroup/uid_10111/pid_204/cgroup.freeze ;;
   *) exit 1 ;;
 esac
+""")
+        self.command("dumpsys", """echo 'ACTIVITY MANAGER SERVICES (dumpsys activity services)'
+if [ -n "$GOOGLE_CLIENT" ]; then
+  echo "    example binding -> ProcessRecord{0 110:$GOOGLE_CLIENT/u0a69}"
+fi
 """)
         self.command("sleep", "exec /bin/sleep 0.03\n")
         script = ASSET.with_name("prime-room-quiet.sh").read_text()
@@ -104,7 +111,8 @@ esac
             script = script.replace(original, f"{self.root}/{target}")
         self.script = self.root / "hold.sh"
         self.script.write_text("""match_quiet_candidates() {
-  printf '%s\n' '10253 com.zhiliaoapp.musically.go' '10400 com.example.quiet' '10401 com.example.top'
+  printf '%s\n' '10253 com.zhiliaoapp.musically.go' '10400 com.example.quiet' \
+    '10401 com.example.top' '10111 com.google.android.gms'
 }
 """ + script)
         self.addCleanup(self.run_hold, "stop")
@@ -132,11 +140,12 @@ esac
             time.sleep(0.03)
 
     def start_hold(self):
-        self.assertIn("3 eligible packages", self.run_hold("start").stdout)
+        self.assertIn("4 eligible packages", self.run_hold("start").stdout)
         self.wait_for(lambda: "freeze 202" in self.calls.read_text().splitlines())
 
     def test_thaws_only_held_processes_with_the_same_identity(self):
         self.start_hold()
+        self.wait_for(lambda: "pause check: match_connected" in (self.work / "report").read_text())
         self.stat(202, 20000)
         self.run_hold("stop")
         calls = self.calls.read_text().splitlines()
@@ -145,6 +154,13 @@ esac
         self.assertEqual([row for row in calls if row.startswith("unfreeze ")],
                          ["unfreeze 201"])
         self.assertFalse(self.work.exists())
+
+    def test_pauses_google_when_it_has_no_match_connection_and_thaws_it(self):
+        self.env["GOOGLE_CLIENT"] = ""
+        self.start_hold()
+        self.wait_for(lambda: "freeze 204" in self.calls.read_text().splitlines())
+        self.assertIn("pause check: background", self.run_hold("stop").stdout)
+        self.assertIn("unfreeze 204", self.calls.read_text().splitlines())
 
     def test_releases_apps_when_the_lease_expires(self):
         self.start_hold()
