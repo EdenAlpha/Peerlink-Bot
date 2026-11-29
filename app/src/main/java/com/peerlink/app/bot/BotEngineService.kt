@@ -29,7 +29,7 @@ class BotEngineService : Service() {
     private val memoryWorker = Executors.newSingleThreadExecutor {
         Thread(it, "bot-memory-sampler").apply { priority = Thread.MIN_PRIORITY }
     }
-    private var observer: Messenger? = null
+    @Volatile private var observer: Messenger? = null
     private var controllerAllowed = false
     private var automaticPlay = false
     private var tacticalReadFailed = false
@@ -328,15 +328,7 @@ class BotEngineService : Service() {
                             "threadMinorFaults=${minorFaults ?: "unknown"} threadMajorFaults=${majorFaults ?: "unknown"}"
                         val trigger = "$detail sustained=${stall.sustained}"
                         EngineRuntime.journal("BOT_CPU_WAIT $trigger")
-                        if (enteredGameplay) runCatching {
-                            observer?.send(Message.obtain(null, EngineProtocol.CPU_WAIT).apply {
-                                data = Bundle().apply {
-                                    putInt("pid", Process.myPid())
-                                    putLong("tid", tid)
-                                    putString("trigger", trigger)
-                                }
-                            })
-                        }
+                        if (enteredGameplay) publishCpuWait(tid, trigger)
                     }
                 }
                 if (sampleMemory) {
@@ -385,6 +377,26 @@ class BotEngineService : Service() {
         if (enteredGameplay && now - startedAt >= 37 && now >= nextHostStall) {
             nextHostStall = now + 1000
             EngineRuntime.journal("BOT_HOST_STALL operation=$operation startedAtMs=$startedAt durationMs=${now - startedAt}")
+        }
+    }
+
+    internal fun publishCpuWait(tid: Long, trigger: String) {
+        val recipient = observer
+        if (recipient == null) {
+            EngineRuntime.journal("BOT_CPU_CAPTURE signal=unavailable reason=no_observer tid=$tid")
+            return
+        }
+        try {
+            recipient.send(Message.obtain(null, EngineProtocol.CPU_WAIT).apply {
+                data = Bundle().apply {
+                    putInt("pid", Process.myPid())
+                    putLong("tid", tid)
+                    putString("trigger", trigger)
+                }
+            })
+            EngineRuntime.journal("BOT_CPU_CAPTURE signal=sent tid=$tid")
+        } catch (error: Exception) {
+            EngineRuntime.journal("BOT_CPU_CAPTURE signal=failed tid=$tid error=${error.javaClass.simpleName}")
         }
     }
     private fun diagnostic(line: String, firstFailure: Boolean = false) {

@@ -68,10 +68,14 @@ object EngineHost {
                 }
             } else if (message.what == EngineProtocol.CPU_WAIT) {
                 val pid = data.getInt("pid")
-                if (pid <= 0 || stopRequestedAt != 0L || roundEnd(pid) != null ||
-                    !AppState.isGodModeActive.get()) return
-                context?.let {
-                    BotMatchDiagnostics.captureCpuWait(it, pid, data.getLong("tid"), engineStartedAt,
+                val tid = data.getLong("tid")
+                val owner = context
+                val accepted = pid > 0 && stopRequestedAt == 0L && roundEnd(pid) == null && owner != null
+                AppState.appendFileOnly("[BOT-DIAG] CPU_WAIT_SIGNAL pid=$pid tid=$tid accepted=$accepted " +
+                    "enginePid=$enginePid ready=$isReady stopRequestedAtMs=$stopRequestedAt " +
+                    "primeModeActive=${AppState.isGodModeActive.get()}")
+                if (accepted && owner != null) {
+                    BotMatchDiagnostics.captureCpuWait(owner, pid, tid, engineStartedAt,
                         data.getString("trigger").orEmpty())
                 }
             } else if (message.what == EngineProtocol.DIAGNOSTIC) {

@@ -135,7 +135,14 @@ internal object BotMatchDiagnostics {
     }
 
     fun captureCpuWait(ctx: Context, pid: Int, tid: Long, engineStartedAt: Long, trigger: String) {
-        if (tid <= 0 || !cpuWaitRecording.compareAndSet(false, true)) return
+        if (tid <= 0) {
+            AppState.appendFileOnly("[BOT-DIAGNOSTICS] CPU recording skipped pid=$pid reason=invalid_thread")
+            return
+        }
+        if (!cpuWaitRecording.compareAndSet(false, true)) {
+            AppState.appendFileOnly("[BOT-DIAGNOSTICS] CPU recording skipped pid=$pid reason=recording_in_progress")
+            return
+        }
         Thread({
             try {
                 if (EngineHost.roundEnd(pid) != null) return@Thread
@@ -143,6 +150,7 @@ internal object BotMatchDiagnostics {
                 check(dir.isDirectory || dir.mkdirs())
                 val report = File(dir, "cpu-$engineStartedAt-$pid.txt")
                 report.appendText("${System.currentTimeMillis()} BOT_CPU_WAIT pid=$pid $trigger\n")
+                AppState.appendFileOnly("[BOT-DIAGNOSTICS] CPU recording started pid=$pid tid=$tid")
                 cpuReports(dir).drop(4).forEach { it.delete() }
                 val script = ctx.assets.open("prime-room-cpu.sh").bufferedReader().use { it.readText() }
                 // Save the first window before attempting the next one. A disconnect
@@ -154,6 +162,7 @@ internal object BotMatchDiagnostics {
                     report.appendText("${System.currentTimeMillis()} CPU_WINDOW window=$window " +
                         "requestedBootMs=$started exit=${result.exitCode}\n" +
                         result.output.ifBlank { "Prime returned no CPU samples." } + "\n")
+                    AppState.appendFileOnly("[BOT-DIAGNOSTICS] CPU recording window=$window pid=$pid exit=${result.exitCode}")
                     if (!result.ok) break
                 }
             } catch (error: Exception) {
