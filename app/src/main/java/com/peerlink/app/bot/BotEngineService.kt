@@ -284,7 +284,8 @@ class BotEngineService : Service() {
                 val started = SystemClock.elapsedRealtime()
                 if (sampleMemory && inSetup && !playing && !enteredGameplay) EngineRuntime.reclaimMatchPool()
                 if (sampleScheduler) {
-                    if (enteredGameplay && !checkedExclusiveCores) {
+                    val firstPlaySample = enteredGameplay && !checkedExclusiveCores
+                    if (firstPlaySample) {
                         val cores = runCatching { Process.getExclusiveCores().joinToString(",").ifEmpty { "none" } }
                             .getOrDefault("unavailable")
                         EngineRuntime.journal("BOT_CPU_CAPABILITY exclusiveCores=$cores frame=${state.commandFrame}")
@@ -296,7 +297,18 @@ class BotEngineService : Service() {
                     EngineRuntime.journal("BOT_GAME_THREAD tid=$tid requestedAtMs=$now sampledAtMs=$started " +
                         "frame=${state.commandFrame} schedstat=${counters?.trim()?.replace(' ', ',') ?: "unavailable"}")
                     val waitNs = counters?.trim()?.split(SCHEDSTAT_FIELDS, limit = 3)?.getOrNull(1)?.toLongOrNull()
-                    gameThreadWait.sample(tid, started, waitNs, state.commandFrame)?.let { stall ->
+                    val stall = gameThreadWait.sample(tid, started, waitNs, state.commandFrame)
+                    if (firstPlaySample || sampleMemory || stall != null) {
+                        val task = File("/proc/self/task/$tid")
+                        fun field(file: File) = runCatching { file.readText().trim().replace('\n', '|') }
+                            .getOrNull()?.takeIf { it.isNotEmpty() } ?: "unavailable"
+                        val nice = runCatching { Process.getThreadPriority(tid.toInt()).toString() }
+                            .getOrDefault("unavailable")
+                        EngineRuntime.journal("BOT_CPU_POLICY tid=$tid sampledBootMs=$started frame=${state.commandFrame} " +
+                            "nice=$nice oomAdj=${field(File("/proc/self/oom_score_adj"))} " +
+                            "cpuset=${field(File(task, "cpuset"))} cgroups=${field(File(task, "cgroup"))}")
+                    }
+                    if (stall != null) {
                         val task = File("/proc/self/task/$tid")
                         val allowed = runCatching { File(task, "status").useLines { lines ->
                             lines.firstOrNull { it.startsWith("Cpus_allowed_list:") }?.substringAfter(':')?.trim()
