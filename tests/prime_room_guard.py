@@ -69,7 +69,8 @@ class PrimeRoomQuietTest(unittest.TestCase):
         self.work = self.root / f"peerlink-room-quiet-{self.id}"
         self.calls = self.root / "calls"
         self.calls.touch()
-        self.env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}", GOOGLE_CLIENT="jp.konami.pesam")
+        self.env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}", GOOGLE_CLIENT="jp.konami.pesam",
+                        WAIT_FOR_PLAN="0")
         for pid in (110, 201, 202, 203, 204, 205):
             self.stat(pid, pid)
         (self.root / "proc/uptime").write_text("100.00 0\n")
@@ -77,6 +78,7 @@ class PrimeRoomQuietTest(unittest.TestCase):
             group = self.root / f"cgroup/uid_{uid}/pid_{pid}"
             group.mkdir(parents=True)
             (group / "cgroup.freeze").write_text("1\n" if pid == 205 else "0\n")
+            (group / "cgroup.events").write_text("populated 1\nfrozen 0\n")
         self.command("ps", """cat <<'LIST'
 UID PID NAME
 10253 201 com.zhiliaoapp.musically.go:worker
@@ -92,7 +94,10 @@ case "$*" in
   "get-uid-state "*) echo '10 (SERVICE)' ;;
   "freeze 201") echo 1 > cgroup/uid_10253/pid_201/cgroup.freeze ;;
   "freeze 202") echo 1 > cgroup/uid_10400/pid_202/cgroup.freeze ;;
-  "freeze 204") echo 1 > cgroup/uid_10111/pid_204/cgroup.freeze ;;
+  "freeze 204")
+    echo 1 > cgroup/uid_10111/pid_204/cgroup.freeze
+    printf 'populated 1\nfrozen 1\n' > cgroup/uid_10111/pid_204/cgroup.events
+    ;;
   "unfreeze 201") echo 0 > cgroup/uid_10253/pid_201/cgroup.freeze ;;
   "unfreeze 202") echo 0 > cgroup/uid_10400/pid_202/cgroup.freeze ;;
   "unfreeze 204") echo 0 > cgroup/uid_10111/pid_204/cgroup.freeze ;;
@@ -111,6 +116,10 @@ fi
             script = script.replace(original, f"{self.root}/{target}")
         self.script = self.root / "hold.sh"
         self.script.write_text("""match_quiet_candidates() {
+  if [ "$WAIT_FOR_PLAN" = 1 ]; then
+    : > scan_started
+    while [ ! -e resume_scan ]; do /bin/sleep 0.03; done
+  fi
   printf '%s\n' '10253 com.zhiliaoapp.musically.go' '10400 com.example.quiet' \
     '10401 com.example.top' '10111 com.google.android.gms'
 }
@@ -128,9 +137,10 @@ fi
         path.write_text(f"{pid} (app name) S {'0 ' * 18}{start} 0\n")
 
     def run_hold(self, mode):
-        return subprocess.run(["sh", str(self.script), mode, self.id, "110"],
-                              cwd=self.root, env=self.env, capture_output=True,
-                              text=True, timeout=5, check=True)
+        command = (f"( set -- {mode} {self.id} 110\n" + self.script.read_text()
+                   + '\n); result=$?; printf "\\n__PEERLINK_EXIT__=%s\\n" "$result"; exit "$result"')
+        return subprocess.run(["sh", "-c", command], cwd=self.root, env=self.env,
+                              capture_output=True, text=True, timeout=5, check=True)
 
     def wait_for(self, condition):
         deadline = time.monotonic() + 4
@@ -140,7 +150,7 @@ fi
             time.sleep(0.03)
 
     def start_hold(self):
-        self.assertIn("4 eligible packages", self.run_hold("start").stdout)
+        self.assertIn("worker launched", self.run_hold("start").stdout)
         self.wait_for(lambda: "freeze 202" in self.calls.read_text().splitlines())
 
     def test_thaws_only_held_processes_with_the_same_identity(self):
@@ -158,9 +168,61 @@ fi
     def test_pauses_google_when_it_has_no_match_connection_and_thaws_it(self):
         self.env["GOOGLE_CLIENT"] = ""
         self.start_hold()
-        self.wait_for(lambda: "freeze 204" in self.calls.read_text().splitlines())
-        self.assertIn("pause check: background", self.run_hold("stop").stdout)
+        self.wait_for(lambda: "pause confirmed for com.google.android.gms" in (self.work / "report").read_text())
+        audit = self.run_hold("stop").stdout
+        self.assertIn("pause check: background", audit)
+        self.assertIn("pause confirmed for com.google.android.gms", audit)
         self.assertIn("unfreeze 204", self.calls.read_text().splitlines())
+
+    def test_start_acknowledges_even_while_android_package_lookup_is_blocked(self):
+        self.env["WAIT_FOR_PLAN"] = "1"
+        gate = self.root / "resume_scan"
+        try:
+            start = self.run_hold("start")
+            self.assertIn("__PEERLINK_EXIT__=0", start.stdout)
+            self.wait_for((self.root / "scan_started").exists)
+            self.assertEqual(self.calls.read_text(), "")
+            self.run_hold("renew")
+        finally:
+            gate.touch()
+        self.wait_for(lambda: "freeze 202" in self.calls.read_text().splitlines())
+
+    def test_stopping_while_a_package_lookup_is_blocked_prevents_any_pause(self):
+        self.env["WAIT_FOR_PLAN"] = "1"
+        gate = self.root / "resume_scan"
+        try:
+            self.run_hold("start")
+            self.wait_for((self.root / "scan_started").exists)
+            self.assertIn("release requested", self.run_hold("stop").stdout)
+        finally:
+            gate.touch()
+        self.wait_for(lambda: not self.work.exists())
+        self.assertEqual(self.calls.read_text(), "")
+
+    def test_quiet_plan_includes_preinstalled_instagram_unless_its_uid_is_protected(self):
+        self.command("am", '[ "$*" = "get-current-user" ] && echo 0\n')
+        self.command("pm", """case "$3" in
+  -3) echo 'package:com.example.other' ;;
+  -U)
+    echo "package:com.peerlink.app uid:$PEERLINK_UID"
+    echo 'package:jp.konami.pesam uid:10569'
+    echo 'package:com.instagram.android uid:10240'
+    echo 'package:com.google.android.gms uid:10111'
+    echo 'package:com.example.other uid:10717'
+    ;;
+  *) exit 1 ;;
+esac
+""")
+        self.command("cmd", "echo 'No components found'\n")
+        self.command("settings", "echo null\n")
+        expected = {"10111 com.google.android.gms", "10717 com.example.other"}
+        for peerlink_uid, candidates in (("10319", expected | {"10240 com.instagram.android"}),
+                                         ("10240", expected)):
+            with self.subTest(peerlink_uid=peerlink_uid):
+                plan = subprocess.run(["sh", str(ASSET), "quiet-plan"], cwd=self.root,
+                                      env=dict(self.env, PEERLINK_UID=peerlink_uid),
+                                      capture_output=True, text=True, timeout=5, check=True)
+                self.assertEqual(set(plan.stdout.splitlines()), candidates)
 
     def test_releases_apps_when_the_lease_expires(self):
         self.start_hold()

@@ -20,18 +20,25 @@ case "$mode" in
 esac
 
 ram() { awk '/^MemAvailable:/ {printf "%.0f\n", $2/1024}' /proc/meminfo; }
-user_id=$(am get-current-user) || exit $?
-downloaded=$(pm list packages -3 --user "$user_id") || exit $?
-installed=$(pm list packages -U --user "$user_id") || exit $?
+query() {
+  if [ "$mode" = quiet-plan ]; then
+    timeout -k 1 5 "$@"
+  else
+    "$@"
+  fi
+}
+user_id=$(query am get-current-user) || exit $?
+downloaded=$(query pm list packages -3 --user "$user_id") || exit $?
+installed=$(query pm list packages -U --user "$user_id") || exit $?
 
-resolve() { cmd package resolve-activity --components --user "$user_id" "$@"; }
+resolve() { query cmd package resolve-activity --components --user "$user_id" "$@"; }
 home=$(resolve -a android.intent.action.MAIN -c android.intent.category.HOME) || exit $?
 dialer=$(resolve -a android.intent.action.DIAL -d tel:) || exit $?
 sms=$(resolve -a android.intent.action.SENDTO -d smsto:) || exit $?
-keyboard=$(settings --user "$user_id" get secure default_input_method) || exit $?
-accessibility=$(settings --user "$user_id" get secure enabled_accessibility_services) || exit $?
-always_on_vpn=$(settings --user "$user_id" get secure always_on_vpn_app) || exit $?
-vpn_services=$(cmd package query-services --components --user "$user_id" -a android.net.VpnService) || exit $?
+keyboard=$(query settings --user "$user_id" get secure default_input_method) || exit $?
+accessibility=$(query settings --user "$user_id" get secure enabled_accessibility_services) || exit $?
+always_on_vpn=$(query settings --user "$user_id" get secure always_on_vpn_app) || exit $?
+vpn_services=$(query cmd package query-services --components --user "$user_id" -a android.net.VpnService) || exit $?
 protected=$(
   printf '%s\n' com.peerlink.app jp.konami.pesam moe.shizuku.privileged.api \
     com.android.vending com.google.android.gms com.google.android.play.games
@@ -39,7 +46,7 @@ protected=$(
     tr ':' '\n' | awk -F/ 'NF > 1 { sub(/^[[:space:]]+/, "", $1); print $1 }'
 )
 
-optional='com.google.android.youtube com.android.chrome com.google.android.apps.photos com.google.android.apps.maps com.google.android.gm com.google.android.apps.docs com.google.android.apps.youtube.music com.transsion.aivoiceassistant com.transsnet.store com.facebook.services com.facebook.appmanager com.facebook.system com.zhiliaoapp.musically com.zhiliaoapp.musically.go com.ss.android.ugc.trill'
+optional='com.google.android.youtube com.android.chrome com.google.android.apps.photos com.google.android.apps.maps com.google.android.gm com.google.android.apps.docs com.google.android.apps.youtube.music com.transsion.aivoiceassistant com.transsnet.store com.facebook.services com.facebook.appmanager com.facebook.system com.instagram.android com.zhiliaoapp.musically com.zhiliaoapp.musically.go com.ss.android.ugc.trill'
 
 targets=$(
   printf '%s\n' '#downloaded' "$downloaded" '#keep' "$protected" '#installed' "$installed" |

@@ -35,8 +35,16 @@ active() {
 
 remove_files() {
   rm -f "$work/plan" "$work/until" "$work/until.new" "$work/stop" "$work/done" \
-    "$work/ledger" "$work/report" "$work/candidates"
+    "$work/ledger" "$work/report" "$work/candidates" "$work/confirmed"
   rmdir "$work"
+}
+
+wait_for_next_sweep() {
+  local second
+  for second in 1 2 3 4 5 6; do
+    active || return 1
+    sleep 1
+  done
 }
 
 google_services_state() {
@@ -54,7 +62,7 @@ google_services_state() {
 }
 
 watch() {
-  local uid pid name ticks frozen state key google previous_google=''
+  local uid pid name ticks group frozen state key google previous_google=''
   while active; do
     google=''
     nice -n 10 ps -A -n -o UID,PID,NAME | awk '
@@ -69,10 +77,20 @@ watch() {
       active || break
       start_ticks "$pid" || continue
       ticks=$process_start
-      if ! IFS= read -r frozen 2>/dev/null < "/sys/fs/cgroup/uid_$uid/pid_$pid/cgroup.freeze"; then
+      key="$pid $ticks $name"
+      group="/sys/fs/cgroup/uid_$uid/pid_$pid"
+      if ! IFS= read -r frozen 2>/dev/null < "$group/cgroup.freeze"; then
         continue
       fi
-      [ "$frozen" = 0 ] || continue
+      if [ "$frozen" != 0 ]; then
+        if [ "$frozen" = 1 ] && grep -Fxq "$key" "$work/ledger" &&
+           ! grep -Fxq "$key" "$work/confirmed" &&
+           grep -Fxq 'frozen 1' "$group/cgroup.events" 2>/dev/null; then
+          printf '%s\n' "$key" >> "$work/confirmed"
+          printf 'Match pause confirmed for %s (PID %s)\n' "$name" "$pid"
+        fi
+        continue
+      fi
       state=$(timeout 2 am get-uid-state "$uid") || continue
       # Leave foreground tasks, active foreground services, backup and Home runnable.
       case "${state%% *}" in 7|8|10|11|13|15|16|17|18|19) ;; *) continue ;; esac
@@ -90,7 +108,6 @@ watch() {
       esac
       active || break
       start_ticks "$pid" && [ "$process_start" = "$ticks" ] || continue
-      key="$pid $ticks $name"
       grep -Fxq "$key" "$work/ledger" || printf '%s\n' "$key" >> "$work/ledger" || continue
       if timeout 2 am freeze "$pid"; then
         printf 'Match pause requested for %s (PID %s)\n' "$name" "$pid"
@@ -98,15 +115,12 @@ watch() {
         printf 'Android rejected the pause request for %s (PID %s)\n' "$name" "$pid"
       fi
     done < "$work/candidates"
-    for interval in 1 2 3 4 5 6; do
-      active || break
-      sleep 1
-    done
+    wait_for_next_sweep || break
   done
 }
 
 release() {
-  local pid ticks name failed=0
+  local pid ticks name second failed=0
   while read -r pid ticks name; do
     start_ticks "$pid" && [ "$process_start" = "$ticks" ] || continue
     if timeout 2 am unfreeze "$pid"; then
@@ -119,9 +133,14 @@ release() {
     "$(awk 'END { print NR+0 }' "$work/ledger")" "$failed"
   if [ -e "$work/stop" ]; then
     : > "$work/done"
-  else
-    remove_files
+    # Let the stop command read the audit. An overdue scan can finish after it
+    # returns, so the worker also cleans its files when no reader remains.
+    for second in 1 2 3 4 5 6 7 8 9 10; do
+      [ -d "$work" ] || return 0
+      sleep 1
+    done
   fi
+  [ ! -d "$work" ] || remove_files
 }
 
 case "$mode" in
@@ -129,16 +148,26 @@ case "$mode" in
     start_ticks "$engine_pid" || exit 1
     engine_start=$process_start
     mkdir "$work" || exit 1
-    if ! match_quiet_candidates > "$work/plan" || ! renew || ! : > "$work/ledger"; then
+    if ! renew || ! : > "$work/ledger" || ! : > "$work/confirmed"; then
       remove_files
       exit 1
     fi
     (
       trap '' HUP
       trap release EXIT
-      watch
+      # Android package queries can stall while the game is loading. Keep the
+      # scan inside the leased worker so the Prime request can return immediately.
+      while active; do
+        if match_quiet_candidates > "$work/plan"; then
+          printf 'Match app hold found %s eligible packages\n' "$(awk 'NF { n++ } END { print n+0 }' "$work/plan")"
+          watch
+          break
+        fi
+        echo 'Match app hold package scan failed. Retrying while the lease is active.'
+        wait_for_next_sweep || break
+      done
     ) </dev/null >> "$work/report" 2>&1 &
-    printf 'Match app hold started with %s eligible packages\n' "$(awk 'NF { n++ } END { print n+0 }' "$work/plan")"
+    echo 'Match app hold worker launched'
     ;;
   renew)
     [ -d "$work" ] && [ ! -e "$work/stop" ] && renew || exit 1
