@@ -120,7 +120,7 @@ internal object BotMatchDiagnostics {
         return runCatching {
             val dir = directory(ctx)
             val script = ctx.assets.open("prime-room-cleanup.sh").bufferedReader().use { it.readText() }
-            val result = BotPerfetto.shell(script, 30_000)
+            val result = BotPerfetto.shell(script, 90_000)
             record(ctx, id, "RAM cleanup exit=${result.exitCode}\n${result.output}")
             prune(dir)
             when {

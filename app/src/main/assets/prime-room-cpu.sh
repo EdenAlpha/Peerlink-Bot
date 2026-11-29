@@ -6,7 +6,7 @@ case "$game_tid" in ''|0|*[!0-9]*) exit 2 ;; esac
 
 export LC_ALL=C COLUMNS=160
 report=$(
-  nice -n 10 top -b -n 3 -d 2 -m 16 -s 3 -o PID,UID,%CPU,NAME 2>&1 |
+  nice -n 10 top -b -n 2 -d 2 -m 16 -s 3 -o PID,UID,%CPU,NAME 2>&1 |
     nice -n 10 awk -v task="/proc/$bot_pid/task/$game_tid" '
       function sample(label,    line, path, count, fields) {
         if ((getline line < "/proc/uptime") > 0) {

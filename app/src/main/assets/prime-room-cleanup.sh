@@ -20,7 +20,6 @@ esac
 
 ram() { awk '/^MemAvailable:/ {printf "%.0f\n", $2/1024}' /proc/meminfo; }
 user_id=$(am get-current-user) || exit $?
-live_uids=$(ps -A -n -o UID,RSS) || exit $?
 downloaded=$(pm list packages -3 --user "$user_id") || exit $?
 installed=$(pm list packages -U --user "$user_id") || exit $?
 
@@ -39,20 +38,16 @@ protected=$(
     tr ':' '\n' | awk -F/ 'NF > 1 { sub(/^[[:space:]]+/, "", $1); print $1 }'
 )
 
-quiet='com.instagram.android com.openai.chatgpt com.twitter.android com.google.android.youtube'
-optional='com.snapchat.android com.whatsapp com.whatsapp.w4b com.zhiliaoapp.musically com.ss.android.ugc.trill com.facebook.katana com.facebook.orca com.facebook.lite com.google.android.apps.photos com.google.android.apps.maps com.google.android.gm com.google.android.apps.docs com.google.android.apps.youtube.music com.transsion.aivoiceassistant'
+optional='com.google.android.youtube com.android.chrome com.google.android.apps.photos com.google.android.apps.maps com.google.android.gm com.google.android.apps.docs com.google.android.apps.youtube.music com.transsion.aivoiceassistant com.transsnet.store com.facebook.services com.facebook.appmanager com.facebook.system com.zhiliaoapp.musically com.zhiliaoapp.musically.go com.ss.android.ugc.trill'
 
 targets=$(
-  printf '%s\n' "$live_uids" '#downloaded' "$downloaded" '#keep' "$protected" '#installed' "$installed" |
-  awk -v optional="$optional" -v quiet="$quiet" '
+  printf '%s\n' '#downloaded' "$downloaded" '#keep' "$protected" '#installed' "$installed" |
+  awk -v optional="$optional" '
     BEGIN {
       n = split(optional, names, " ")
       for (i = 1; i <= n; i++) optional_app[names[i]] = 1
-      n = split(quiet, names, " ")
-      for (i = 1; i <= n; i++) always_stop[names[i]] = 1
     }
     /^#/ { section = $0; next }
-    section == "" && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ { live[$1] += $2; next }
     section == "#downloaded" && /^package:/ { downloaded[substr($1, 9)] = 1; next }
     section == "#keep" && NF == 1 { keep[$1] = 1; next }
     section == "#installed" && /^package:/ && $2 ~ /^uid:[0-9]+$/ {
@@ -64,8 +59,7 @@ targets=$(
       }
       for (pkg in uid) {
         if ((pkg in keep) || (uid[pkg] in protected_uid)) continue
-        if ((pkg in always_stop) ||
-            ((uid[pkg] in live) && ((pkg in downloaded) || (pkg in optional_app)))) print pkg
+        if ((pkg in downloaded) || (pkg in optional_app)) print pkg
       }
     }
   '
@@ -74,10 +68,25 @@ targets=$(
 before=$(ram) || exit $?
 printf 'Before %s MiB available\n' "$before"
 result=0
+batch=''
+batch_size=0
 for app in $targets; do
   printf 'Force-stop %s\n' "$app"
-  am force-stop --user "$user_id" "$app" || result=1
+  (
+    am force-stop --user "$user_id" "$app" || {
+      printf 'Failed to stop %s\n' "$app"
+      exit 1
+    }
+  ) &
+  batch="$batch $!"
+  batch_size=$((batch_size + 1))
+  if [ "$batch_size" -eq 4 ]; then
+    for job in $batch; do wait "$job" || result=1; done
+    batch=''
+    batch_size=0
+  fi
 done
+for job in $batch; do wait "$job" || result=1; done
 printf 'After force-stops %s MiB available\n' "$(ram)"
 am kill-all || result=1
 sleep 2
@@ -87,9 +96,31 @@ printf 'Final %s MiB available (%+d MiB)\n' "$after" "$((after - before))"
 # Capture the system while the reclaimed apps are still stopped and before the bot loads.
 printf 'Post-cleanup memory from /proc/meminfo (categories overlap)\n'
 awk '/^(MemTotal|MemFree|MemAvailable|Cached|Shmem|SReclaimable|SUnreclaim|SwapTotal|SwapFree):/ {print}' /proc/meminfo
+processes=$(ps -A -n -o UID,PID,RSS,NAME) || {
+  echo 'Could not verify the remaining processes'
+  result=1
+}
 printf 'Largest remaining processes by RSS in KiB (includes shared pages)\n'
-ps -A -n -o UID,PID,RSS,NAME | awk '$2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ {print $3, $4, "pid", $2, "uid", $1}' |
+printf '%s\n' "$processes" | awk '$2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ {print $3, $4, "pid", $2, "uid", $1}' |
   sort -nr | head -15
+printf '%s\n' '#targets' "$targets" '#processes' "$processes" | awk '
+  /^#targets$/ { section = "targets"; next }
+  /^#processes$/ { section = "processes"; next }
+  section == "targets" && NF == 1 { selected[$1] = 1; next }
+  section == "processes" && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ {
+    name = $4
+    sub(/:.*/, "", name)
+    if (name in selected) {
+      if (!found) print "Selected app processes still running:"
+      print $4, "pid", $2, "uid", $1
+      found = 1
+    }
+  }
+  END {
+    if (!found) print "No selected app process found in the post-cleanup check."
+    exit found
+  }
+' || result=1
 
 if printf '%s\n' "$targets" | grep -Fxq com.google.android.youtube; then
   dumpsys -t 5 package com.google.android.youtube | awk -v user="$user_id" '

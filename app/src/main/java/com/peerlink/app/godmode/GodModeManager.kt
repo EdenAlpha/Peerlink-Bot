@@ -1059,7 +1059,7 @@ object GodModeManager {
         runLoggedShell(command, 15_000, "Reclaim eligible cached apps for the bot room")
 
     internal fun readRoomCpuUsage(command: String): PrimeExecResult =
-        executePrimeShellChecked(command, 9_000, quiet = true)
+        executePrimeShellChecked(command, 12_000, quiet = true)
 
     internal fun lastRamReport(): String = prefs().getString("prime_last_ram_report", "").orEmpty()
     internal fun lastSystemReclaim(): String = prefs().getString("prime_last_system_reclaim", "").orEmpty()
