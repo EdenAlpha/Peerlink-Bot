@@ -137,7 +137,7 @@ class RoomEngineProcessShadow {
     @Implementation fun getEnginePid() = 1171
     @Implementation fun getLastError() = "Bot engine stopped"
     @Implementation(methodName = "roundEnd\$app_debug")
-    protected fun roundEnd(pid: Int): RoomRoundEnd? =
+    internal fun roundEnd(pid: Int): RoomRoundEnd? =
         if (pid == 1171 && isReady()) null else RoomRoundEnd.ENGINE_STOPPED
     @Implementation(methodName = "probeHeapRecording\$app_debug") fun probe(pid: Int): Boolean {
         Phone.probes++
