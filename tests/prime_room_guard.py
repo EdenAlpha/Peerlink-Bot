@@ -299,6 +299,8 @@ case "$1" in
   freeze|unfreeze)
     pid=$2; [ "$pid" != --sticky ] || pid=$3
     if [ "$pid" = 204 ]; then
+      # The phone acknowledged its request while this process kept running.
+      if [ "$1" = freeze ] && [ ! -f google_can_pause ]; then exit 0; fi
       state=false; [ "$1" != freeze ] || state=true
       sed -i "s/isFrozen=[a-z]*/isFrozen=$state/" owner-com.google.android.gms
       exit 0
@@ -306,6 +308,11 @@ case "$1" in
     for g in cgroup/uid_*/pid_"$pid" cgroup/apps/uid_*/pid_"$pid"; do
       [ -d "$g" ] || continue
       value=0; [ "$1" != freeze ] || value=1
+      # This process wakes during promotion. Check that PeerLink clears
+      # the sticky flag and verifies a fresh ordinary pause afterward.
+      if [ "$pid" = 209 ] && [ "$2" = --sticky ] && [ ! -f raced ]; then
+        touch raced; value=0
+      fi
       echo "$value" > "$g/cgroup.freeze"
       echo "frozen $value" > "$g/cgroup.events"
     done ;;
@@ -335,6 +342,19 @@ esac''')
         self.wait_for((self.work / "prepared").exists)
         self.assertFalse(any(line.startswith("freeze") for line in self.calls.read_text().splitlines()))
         self.run_hold("playing")
+        self.wait_for(lambda: "com.google.android.gms pid=204 oomAdj=100 result=unconfirmed" in
+                      (self.work / "report").read_text())
+        self.assertNotIn("freeze --sticky 204", self.calls.read_text().splitlines())
+        self.wait_for(lambda: "pid=209 oomAdj=0 result=sticky_unconfirmed" in (self.work / "report").read_text())
+        calls = self.calls.read_text().splitlines()
+        raced = calls.index("freeze --sticky 209")
+        self.assertIn("freeze 209", calls[raced + 1:])
+        # A first refusal is retried early, even before the old 15-second delay.
+        (self.root / "google_can_pause").touch()
+        (self.root / "proc/uptime").write_text("104.00 0\n")
+        self.wait_for(lambda: "204 204 com.google.android.gms" in (self.work / "confirmed").read_text())
+        self.assertEqual(self.calls.read_text().splitlines().count("freeze --sticky 209"), 1)
+        (self.root / "proc/uptime").write_text("116.00 0\n")
         self.wait_for(lambda: len((self.work / "confirmed").read_text().splitlines()) == 3)
         # The main Google process can also restart in the middle of play.
         self.new_process(10111, 212, "com.google.android.gms", adj=0)
@@ -344,6 +364,8 @@ esac''')
         calls = self.calls.read_text().splitlines()
         held = {"204", "208", "209", "212"}
         self.assertEqual({c.split()[-1] for c in calls if c.startswith("freeze --sticky")}, held)
+        for pid in held:
+            self.assertLess(calls.index("freeze " + pid), calls.index("freeze --sticky " + pid))
         self.assertEqual({c.split()[-1] for c in calls if c.startswith("unfreeze")}, held)
         self.assertIn("isFrozen=false", (self.root / "owner-com.google.android.gms").read_text())
         self.assertFalse(list(store.glob("pid.*")))

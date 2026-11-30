@@ -287,8 +287,10 @@ class BotEngineService : Service() {
                 val kernelMemory = if (sampleMemory || (sampleScheduler && EngineRuntime.reusingFreedMemory))
                     KernelMemoryHeadroom.read() else null
                 val reserve = memoryReserveKiB
-                if (EngineRuntime.reusingFreedMemory && kernelMemory?.belowReserve(reserve) == true) {
-                    EngineRuntime.finishMemoryReuse("kernel_memory_pressure availableKiB=${kernelMemory.availableKiB} reserveKiB=$reserve")
+                if (EngineRuntime.reusingFreedMemory && kernelMemory != null) {
+                    kernelMemory.reuseBlockReason(reserve)?.let { reason ->
+                        EngineRuntime.finishMemoryReuse("$reason ${kernelMemory.diagnostic(reserve)}")
+                    }
                 }
                 if (sampleMemory && inSetup && !playing && !enteredGameplay) EngineRuntime.reclaimMatchPool()
                 if (sampleScheduler) {
@@ -499,9 +501,9 @@ class BotEngineService : Service() {
                 if (reportedRoundEnd == null) {
                     val reserve = memoryReserveKiB
                     val kernelMemory = KernelMemoryHeadroom.read()
-                    if (kernelMemory?.belowReserve(reserve) == true) {
-                        EngineRuntime.journal("BOT_ALLOCATOR phase=match_start reuse=false reason=kernel_memory_pressure " +
-                            "availableKiB=${kernelMemory.availableKiB} reserveKiB=$reserve")
+                    val reason = kernelMemory?.reuseBlockReason(reserve)
+                    if (reason != null) {
+                        EngineRuntime.journal("BOT_ALLOCATOR phase=match_start reuse=false reason=$reason ${kernelMemory.diagnostic(reserve)}")
                     } else {
                         EngineRuntime.reuseFreedMemoryDuringPlay()
                     }

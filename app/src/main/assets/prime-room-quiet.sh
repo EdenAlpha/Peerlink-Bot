@@ -170,6 +170,41 @@ pause_confirmed() {
   fi
 }
 
+# AOSP sets the sticky flag before trying to freeze. If Android declines that
+# request, a running process can become sticky-unfrozen and skip normal freezes.
+# Acquire an ordinary pause first, then verify again after making it sticky.
+confirm_owned_pause() {
+  local result=confirmed
+  [ "$frozen" = 1 ] || return 1
+  pause_confirmed "$uid" "$pid" "$name" "$strict" || return 1
+  start_ticks "$pid" && [ "$process_start" = "$ticks" ] || return 1
+  if [ "$pin" = 1 ]; then
+    # The ordinary pause is already in effect. Allow a raced promotion to
+    # settle before sending another request to ActivityManager.
+    if [ "$old_decision" = sticky_unconfirmed ] && [ $((now - last_try)) -lt 15 ]; then return 0; fi
+    active && start_ticks "$pid" && [ "$process_start" = "$ticks" ] || return 1
+    last_try=$now
+    if timeout 2 am freeze --sticky "$pid" &&
+        start_ticks "$pid" && [ "$process_start" = "$ticks" ] &&
+        read_freezer "$uid" "$pid" "$name" "$strict" && [ "$frozen" = 1 ] && pause_confirmed "$uid" "$pid" "$name" "$strict"; then
+      result=sticky_confirmed
+    else
+      # The process can wake between the two requests. An ordinary request
+      # clears the sticky flag. The recovery ledger still owns the release.
+      if active && start_ticks "$pid" && [ "$process_start" = "$ticks" ]; then
+        timeout 2 am freeze "$pid" || echo "Could not clear sticky pause for $name (PID $pid)"
+      fi
+      record_decision sticky_unconfirmed
+      return 0
+    fi
+  fi
+  if ! grep -Fxq "$key" "$work/confirmed"; then
+    printf '%s\n' "$key" >> "$work/confirmed"
+    printf 'Match pause confirmed for %s (PID %s)\n' "$name" "$pid"
+  fi
+  record_decision "$result"
+}
+
 may_pause() {
   local kind=$1 uid=$2 pid=$3 name=$4 state=$5 adj=$6 pkg=${4%%:*}
   if [ "$state" = unknown ]; then
@@ -228,7 +263,7 @@ may_pause() {
 }
 
 freeze_processes() {
-  local uid pid name ticks group frozen state kind key identity tier adj option google=''
+  local uid pid name ticks group frozen state kind key identity tier adj pin retry_delay request_state google=''
   local checked_shared_states=0 playing=0 strict now rest previous_ticks old_decision previous_try last_try
   local previous_seen="$seen"
   active || return 0
@@ -302,7 +337,7 @@ freeze_processes() {
       case "$tier" in protected|persistent) continue ;; esac
       # Bindings can end without an importance change. Spread the rechecks
       # across four sweeps so one process cannot trigger repeated Binder scans.
-      [ $(((scan + pid) % 4)) = 0 ] || continue ;;
+      [ "$strict" = 1 ] || [ $(((scan + pid) % 4)) = 0 ] || continue ;;
     esac
     old_decision=''; previous_try=0
     if [ -f "$work/check.$pid" ]; then
@@ -317,20 +352,26 @@ freeze_processes() {
     fi
     case "$tier" in persistent|unreadable) record_decision "$tier"; continue ;; esac
     key="$pid $ticks $name"
+    pin=0
+    if [ "$owns_store" = 1 ] && [ -n "$boot_id" ] && [ "$sticky" = 1 ] &&
+       { [ "$strict" = 1 ] || { [ "$kind" = app ] && [ "$adj" -ge 900 ]; }; }; then pin=1; fi
     if ! read_freezer "$uid" "$pid" "$name" "$strict"; then
       record_decision freezer_unavailable
       continue
     fi
     if [ "$frozen" = 1 ]; then
-      if [ "$last_try" != 0 ] && [ "$old_decision" != confirmed ] &&
-         pause_confirmed "$uid" "$pid" "$name" "$strict"; then
-        grep -Fxq "$key" "$work/confirmed" || printf '%s\n' "$key" >> "$work/confirmed"
-        record_decision confirmed
-      fi
+      if [ "$last_try" != 0 ] && [ "$old_decision" != sticky_confirmed ] &&
+         { [ "$old_decision" != confirmed ] || [ "$pin" = 1 ]; }; then confirm_owned_pause; fi
       continue
     fi
     [ "$frozen" = 0 ] || continue
-    if [ "$last_try" != 0 ] && [ $((now - last_try)) -lt 15 ]; then continue; fi
+    retry_delay=15; request_state=requested
+    if [ "$strict" = 1 ] && [ "$last_try" != 0 ]; then
+      # One early retry while the match is live. Continued refusals back off.
+      case "$old_decision" in requested|unconfirmed|confirmed|sticky_confirmed) retry_delay=3 ;; esac
+      request_state=retried
+    fi
+    if [ "$last_try" != 0 ] && [ $((now - last_try)) -lt "$retry_delay" ]; then continue; fi
     if [ "$strict" = 1 ]; then
       if [ "$owns_store" != 1 ] || [ -z "$boot_id" ]; then record_decision recovery_unavailable; continue; fi
       # The plan already proves a dedicated Google UID. For the assistant or
@@ -345,18 +386,16 @@ freeze_processes() {
     fi
     active || break
     start_ticks "$pid" && [ "$process_start" = "$ticks" ] || continue
-    option=''
     if [ "$owns_store" = 1 ] && [ -n "$boot_id" ]; then
       printf '%s %s %s\n' "$boot_id" "$pid" "$ticks" > "$freeze_store/new" &&
         mv -f "$freeze_store/new" "$freeze_store/pid.$pid" || continue
-      if [ "$sticky" = 1 ] && { [ "$strict" = 1 ] || { [ "$kind" = app ] && [ "$adj" -ge 900 ]; }; }; then option=--sticky; fi
     fi
     if ! grep -Fxq "$key" "$work/ledger"; then printf '%s\n' "$key" >> "$work/ledger" || continue; fi
     last_try=$now
-    if timeout 2 am freeze ${option:+"$option"} "$pid"; then
-      printf '%s %s %s %s\n' "$uid" "$key" "$adj" "$strict" >> "$work/pending"
-      printf 'Match pause requested for %s (PID %s) gameplayOverride=%s option=%s\n' "$name" "$pid" "$strict" "${option:-normal}"
-      record_decision requested
+    if timeout 2 am freeze "$pid"; then
+      printf '%s %s %s %s %s %s\n' "$uid" "$key" "$adj" "$strict" "$pin" "$request_state" >> "$work/pending"
+      printf 'Match pause requested for %s (PID %s) gameplayOverride=%s\n' "$name" "$pid" "$strict"
+      record_decision "$request_state"
     else
       printf 'Android rejected the pause request for %s (PID %s)\n' "$name" "$pid"
       record_decision rejected
@@ -365,14 +404,12 @@ freeze_processes() {
   [ -s "$work/pending" ] || return 0
   # Freeze requests are asynchronous. Confirm only the processes just requested.
   sleep 0.2
-  while read -r uid pid ticks name adj strict; do
+  while read -r uid pid ticks name adj strict pin request_state; do
     start_ticks "$pid" && [ "$process_start" = "$ticks" ] || continue
-    if read_freezer "$uid" "$pid" "$name" "$strict" && pause_confirmed "$uid" "$pid" "$name" "$strict"; then
-      key="$pid $ticks $name"
-      grep -Fxq "$key" "$work/confirmed" || printf '%s\n' "$key" >> "$work/confirmed"
-      printf '%s confirmed %s\n' "$ticks" "$now" > "$work/check.$pid"
-      printf 'Match pause confirmed for %s (PID %s)\n' "$name" "$pid"
-    fi
+    key="$pid $ticks $name"
+    previous_try=$now; last_try=$now; old_decision=$request_state
+    if read_freezer "$uid" "$pid" "$name" "$strict" && confirm_owned_pause; then continue; fi
+    if [ "$request_state" = retried ]; then record_decision still_unconfirmed; else record_decision unconfirmed; fi
   done < "$work/pending"
 }
 
