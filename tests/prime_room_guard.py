@@ -73,6 +73,7 @@ class PrimeRoomQuietTest(unittest.TestCase):
                         WAIT_FOR_PLAN="0")
         for pid in (110, 201, 202, 203, 204, 205):
             self.stat(pid, pid)
+            (self.root / f"proc/{pid}/oom_score_adj").write_text("500\n")
         (self.root / "proc/uptime").write_text("100.00 0\n")
         for uid, pid in ((10253, 201), (10400, 202), (10401, 203), (10111, 204), (10253, 205)):
             group = self.root / f"cgroup/uid_{uid}/pid_{pid}"
@@ -104,10 +105,19 @@ case "$*" in
   *) exit 1 ;;
 esac
 """)
-        self.command("dumpsys", """echo 'ACTIVITY MANAGER SERVICES (dumpsys activity services)'
-if [ -n "$GOOGLE_CLIENT" ]; then
-  echo "    example binding -> ProcessRecord{0 110:$GOOGLE_CLIENT/u0a69}"
-fi
+        self.command("dumpsys", """case "$4" in
+  lru) [ ! -f lru ] || cat lru ;;
+  processes) [ ! -f "owner-$5" ] || cat "owner-$5" ;;
+  providers)
+    echo 'ACTIVITY MANAGER CONTENT PROVIDERS (dumpsys activity providers)'
+    [ ! -f "providers-$5" ] || cat "providers-$5" ;;
+  services)
+    echo 'ACTIVITY MANAGER SERVICES (dumpsys activity services)'
+    if [ "$5" = com.google.android.gms ] && [ -n "$GOOGLE_CLIENT" ]; then
+      echo "    example binding -> ProcessRecord{0 110:$GOOGLE_CLIENT/u0a69}"
+    fi
+    [ ! -f "bindings-$5" ] || cat "bindings-$5" ;;
+esac
 """)
         self.command("sleep", "exec /bin/sleep 0.03\n")
         script = ASSET.with_name("prime-room-quiet.sh").read_text()
@@ -115,13 +125,14 @@ fi
                                  ("/data/local/tmp/", "")):
             script = script.replace(original, f"{self.root}/{target}")
         self.script = self.root / "hold.sh"
-        self.script.write_text("""match_quiet_candidates() {
+        self.script.write_text("""room_packages() {
   if [ "$WAIT_FOR_PLAN" = 1 ]; then
     : > scan_started
     while [ ! -e resume_scan ]; do /bin/sleep 0.03; done
   fi
-  printf '%s\n' '10253 com.zhiliaoapp.musically.go' '10400 com.example.quiet' \
-    '10401 com.example.top' '10111 com.google.android.gms'
+  printf '%s\n' '10253 com.zhiliaoapp.musically.go app' '10400 com.example.quiet app' \
+    '10401 com.example.top app' '10111 com.google.android.gms google'
+  if [ -f extra-plan ]; then cat extra-plan; fi
 }
 """ + script)
         self.addCleanup(self.run_hold, "stop")
@@ -174,6 +185,63 @@ fi
         self.assertIn("pause confirmed for com.google.android.gms", audit)
         self.assertIn("unfreeze 204", self.calls.read_text().splitlines())
 
+    def test_checks_live_system_processes_and_proves_ownership_for_system_uid(self):
+        packages = [
+            (10812, 211, "com.vendor.cache", "CEM", 900, "system"),
+            (10813, 212, "com.vendor.unbound", "SVC", 500, "system"),
+            (10814, 213, "com.vendor.bound", "SVC", 500, "system"),
+            (10815, 214, "com.vendor.provider", "SVC", 500, "system"),
+            (1000, 215, "com.vendor.voice:helper", "CEM", 950, "shared"),
+            (1000, 216, "com.vendor.mixed", "CEM", 950, "shared"),
+            (1000, 217, "com.vendor.persistent", "CEM", 950, "shared"),
+            (10816, 218, "com.vendor.visible", "TOP", 0, "system"),
+            (10817, 219, "com.vendor.noaccess", "CEM", 950, "system"),
+        ]
+        lru = self.root / "lru"
+        lru.write_text("  # 0: vis TOP LCMNF 110:com.peerlink.app:botengine/u0a319\n")
+        with (self.root / "extra-plan").open("w") as plan:
+            for uid, pid, name, state, adj, kind in packages:
+                pkg = name.split(":")[0]
+                plan.write(f"{uid} {pkg} {kind}\n")
+                self.stat(pid, pid)
+                if pid != 219:
+                    (self.root / f"proc/{pid}/oom_score_adj").write_text(f"{adj}\n")
+                group = self.root / f"cgroup/uid_{uid}/pid_{pid}"
+                group.mkdir(parents=True)
+                (group / "cgroup.freeze").write_text("0\n")
+                (group / "cgroup.events").write_text("populated 1\nfrozen 0\n")
+                previous = ", android" if pid == 216 else ""
+                label = "*PERS*" if pid == 217 else "*APP*"
+                (self.root / f"owner-{pkg}").write_text(
+                    f"  {label} UID {uid} ProcessRecord{{abc {pid}:{name}/{uid}}}\n"
+                    f"    packageList={{{pkg}{previous}}}\n")
+        (self.root / "bindings-com.vendor.bound").write_text("ConnectionRecord{abc}\n")
+        (self.root / "providers-com.vendor.provider").write_text("  -> ProcessRecord{a}\n")
+        self.command("am", """printf '%s\\n' "$*" >> calls
+case "$1" in
+  freeze|unfreeze)
+    for group in cgroup/uid_*/pid_"$2"; do
+      [ "$1" = unfreeze ] && value=0 || value=1
+      echo "$value" > "$group/cgroup.freeze"
+      printf 'populated 1\\nfrozen %s\\n' "$value" > "$group/cgroup.events"
+    done ;;
+  *) exit 1 ;;
+esac
+""")
+        self.run_hold("start")
+        self.wait_for((self.work / "candidates").exists)
+        with lru.open("a") as table:
+            for uid, pid, name, state, _, _ in packages:
+                printed_uid = str(uid) if uid < 10000 else f"u0a{uid-10000}"
+                table.write(f"  #{pid}: cch {state} ------ {pid}:{name}/{printed_uid}\n")
+        self.wait_for(lambda: "pause confirmed for com.vendor.voice:helper" in (self.work / "report").read_text())
+        self.run_hold("stop")
+        calls = self.calls.read_text().splitlines()
+        expected = {"211", "212", "215"}
+        self.assertEqual({line.split()[1] for line in calls if line.startswith("freeze ")}, expected)
+        self.assertEqual({line.split()[1] for line in calls if line.startswith("unfreeze ")}, expected)
+        self.assertFalse(any(line.startswith("get-uid-state") for line in calls))
+
     def test_start_acknowledges_even_while_android_package_lookup_is_blocked(self):
         self.env["WAIT_FOR_PLAN"] = "1"
         gate = self.root / "resume_scan"
@@ -209,14 +277,20 @@ fi
     echo 'package:com.instagram.android uid:10240'
     echo 'package:com.google.android.gms uid:10111'
     echo 'package:com.example.other uid:10717'
+    echo 'package:com.vendor.unlisted uid:10812'
+    echo 'package:com.transsion.aivoiceassistant uid:1000'
+    echo 'package:android uid:1000'
+    echo 'package:com.vendor.daemon uid:1001'
+    echo 'package:com.otherprofile.tool uid:110812'
     ;;
   *) exit 1 ;;
 esac
 """)
         self.command("cmd", "echo 'No components found'\n")
         self.command("settings", "echo null\n")
-        expected = {"10111 com.google.android.gms", "10717 com.example.other"}
-        for peerlink_uid, candidates in (("10319", expected | {"10240 com.instagram.android"}),
+        expected = {"10111 com.google.android.gms google", "10717 com.example.other app",
+                    "10812 com.vendor.unlisted system", "1000 com.transsion.aivoiceassistant shared"}
+        for peerlink_uid, candidates in (("10319", expected | {"10240 com.instagram.android app"}),
                                          ("10240", expected)):
             with self.subTest(peerlink_uid=peerlink_uid):
                 plan = subprocess.run(["sh", str(ASSET), "quiet-plan"], cwd=self.root,

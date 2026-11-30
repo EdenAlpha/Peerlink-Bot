@@ -6,11 +6,12 @@ case "$game_tid" in ''|0|*[!0-9]*) exit 2 ;; esac
 
 export LC_ALL=C COLUMNS=160
 report=$(
-  nice -n 10 top -b -n 2 -d 2 -m 16 -s 3 -o PID,UID,%CPU,NAME 2>&1 |
+  nice -n 10 top -b -n 2 -d 2 -s 3 -o PID,UID,%CPU,NAME 2>&1 |
     nice -n 10 awk -v task="/proc/$bot_pid/task/$game_tid" '
-      function sample(label,    line, path, count, fields) {
+      function sample(label,    line, path, count, fields, boot, wall, run, wait) {
         if ((getline line < "/proc/uptime") > 0) {
           split(line, fields)
+          boot = fields[1]
           printf "CPU_SAMPLE phase=%s bootSeconds=%s\n", label, fields[1]
         }
         close("/proc/uptime")
@@ -35,7 +36,21 @@ report=$(
         while ((getline line < path) > 0) print "CPU_PRESSURE memory " line
         close(path)
         path = task "/schedstat"
-        if ((getline line < path) > 0) print "CPU_SIM_SCHED " line
+        if ((getline line < path) > 0) {
+          print "CPU_SIM_SCHED " line
+          if (boot > 0 && split(line, fields) >= 2) {
+            if (label == "opening") {
+              opened = boot; ranAtOpen = fields[1]; waitedAtOpen = fields[2]
+            } else if (label == "interval" && opened && boot > opened) {
+              wall = (boot - opened) * 1000
+              run = (fields[1] - ranAtOpen) / 1000000
+              wait = (fields[2] - waitedAtOpen) / 1000000
+              if (run >= 0 && wait >= 0)
+                printf "CPU_SIM_INTERVAL elapsedMs=%.0f runningMs=%.1f runnableWaitMs=%.1f otherApproxMs=%.1f\n", \
+                  wall, run, wait, (wall > run+wait ? wall-run-wait : 0)
+            }
+          }
+        }
         close(path)
         path = task "/stat"
         if ((getline line < path) > 0) {
@@ -57,7 +72,10 @@ report=$(
         rows = 0
         sample(++snapshots == 1 ? "opening" : "interval")
       }
-      snapshots && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+([.][0-9]+)?$/ { rows++ }
+      snapshots && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+([.][0-9]+)?$/ {
+        rows++
+        if ($3+0 == 0) next
+      }
       { print }
       END {
         if (rows > 0) measured++

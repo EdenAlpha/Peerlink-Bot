@@ -39,6 +39,9 @@ class PrimeRoomCleanupTest {
         context.assets.open("prime-room-cleanup.sh").use { input ->
             script.outputStream().use { input.copyTo(it) }
         }
+        context.assets.open("prime-room-packages.sh").use { input ->
+            File(root, "prime-room-packages.sh").outputStream().use { input.copyTo(it) }
+        }
         command(bin, "am", """
             case "${'$'}1" in
               get-current-user) echo 0 ;;
@@ -74,6 +77,7 @@ class PrimeRoomCleanupTest {
               *android.intent.action.DIAL*) echo com.dialer/.Dial ;;
               *android.intent.action.SENDTO*) echo com.sms/.Sms ;;
               *query-services*) echo com.vpn/.Service ;;
+              *query-receivers*) echo 'No receivers found' ;;
               *) exit 1 ;;
             esac
         """.trimIndent())
@@ -133,8 +137,8 @@ class PrimeRoomCleanupTest {
         val (exit, stopped, plan) = runCleanup(mode = "quiet-plan")
         assertEquals(0, exit)
         assertTrue(stopped.isEmpty())
-        assertEquals(setOf("10253 com.zhiliaoapp.musically.go", "10020 com.example.sleeping",
-            "10023 com.transsnet.store", "10024 com.google.android.youtube",
-            "10111 com.google.android.gms"), plan.trim().lineSequence().toSet())
+        assertEquals(setOf("10253 com.zhiliaoapp.musically.go app", "10020 com.example.sleeping app",
+            "10023 com.transsnet.store app", "10024 com.google.android.youtube app",
+            "10111 com.google.android.gms google-shared"), plan.trim().lineSequence().toSet())
     }
 }

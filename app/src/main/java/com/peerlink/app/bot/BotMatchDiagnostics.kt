@@ -11,6 +11,7 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -26,8 +27,10 @@ internal object BotMatchDiagnostics {
     private val validId = Regex("[0-9]{13}-[a-f0-9]{12}")
     private val cpuReportName = Regex("cpu-[0-9]{13}-[0-9]+\\.txt")
     private val cpuWaitRecording = AtomicBoolean(false)
+    private val lastCpuTrace = AtomicReference<Pair<Int, Long>?>(null)
 
-    private class Recording(val id: String, val pid: Int, val heapVerified: Boolean, val shortWindow: Boolean) {
+    private class Recording(val id: String, val pid: Int, val heapVerified: Boolean, val mode: String) {
+        val shortWindow get() = mode != "detailed"
         val ending = AtomicBoolean(false)
         var waitingForHeap = false
     }
@@ -122,12 +125,12 @@ internal object BotMatchDiagnostics {
             val ctx = room.context
             val id = BotHeapRecording.newId()
             val script = ctx.assets.open("prime-room-quiet.sh").bufferedReader().use { it.readText() }
-            val selection = ctx.assets.open("prime-room-cleanup.sh").bufferedReader().use { it.readText() }
+            val selection = ctx.assets.open("prime-room-packages.sh").bufferedReader().use { it.readText() }
             fun command(mode: String, prefix: String = "") =
                 GodModeManager.runRoomAppHold("${prefix}set -- $mode $id $pid\n$script")
 
             try {
-                val started = command("start", "match_quiet_candidates() (\nset -- quiet-plan\n$selection\n)\n")
+                val started = command("start", "$selection\n")
                 record(ctx, room.reportId, "Match app hold start pid=$pid exit=${started.exitCode} ${started.output.take(1000)}")
                 if (!started.ok) return@launch
                 while (isActive && cleanupRoom === room && EngineHost.roundEnd(pid) == null) {
@@ -141,7 +144,7 @@ internal object BotMatchDiagnostics {
             } finally {
                 withContext(NonCancellable) {
                     val finished = command("stop")
-                    record(ctx, room.reportId, "Match app hold stop pid=$pid exit=${finished.exitCode}\n${finished.output.take(3200)}")
+                    record(ctx, room.reportId, "Match app hold stop pid=$pid exit=${finished.exitCode}\n${finished.output}")
                 }
             }
         }
@@ -156,7 +159,8 @@ internal object BotMatchDiagnostics {
         return runCatching {
             val dir = directory(ctx)
             val script = ctx.assets.open("prime-room-cleanup.sh").bufferedReader().use { it.readText() }
-            val result = BotPerfetto.shell(script, 90_000)
+            val selection = ctx.assets.open("prime-room-packages.sh").bufferedReader().use { it.readText() }
+            val result = BotPerfetto.shell("$selection\n$script", 90_000)
             record(ctx, id, "RAM cleanup exit=${result.exitCode}\n${result.output}")
             prune(dir)
             when {
@@ -174,6 +178,10 @@ internal object BotMatchDiagnostics {
         if (tid <= 0) {
             AppState.appendFileOnly("[BOT-DIAGNOSTICS] CPU recording skipped pid=$pid reason=invalid_thread")
             return
+        }
+        if (trigger.endsWith(" sustained=true") && EngineHost.roundEnd(pid) == null) {
+            val engine = pid to engineStartedAt
+            if (lastCpuTrace.getAndSet(engine) != engine) captureShortTrace(ctx, pid, tid, "cpu_wait", trigger) {}
         }
         if (!cpuWaitRecording.compareAndSet(false, true)) {
             AppState.appendFileOnly("[BOT-DIAGNOSTICS] CPU recording skipped pid=$pid reason=recording_in_progress")
@@ -213,6 +221,11 @@ internal object BotMatchDiagnostics {
     }
 
     fun captureLateForwards(ctx: Context, pid: Int, tid: Long, detail: String, onStartFailed: () -> Unit = {}) {
+        captureShortTrace(ctx, pid, tid, "late_forwards", detail, onStartFailed)
+    }
+
+    private fun captureShortTrace(ctx: Context, pid: Int, tid: Long, cause: String, detail: String,
+                                  onStartFailed: () -> Unit) {
         if (tid <= 0) return
         Thread({
             if (!PrimeClient.isAlive(timeoutMs = 500)) {
@@ -220,7 +233,7 @@ internal object BotMatchDiagnostics {
                 return@Thread
             }
             val id = synchronized(this) {
-                if (!EngineHost.isReady || pid != EngineHost.enginePid || active?.pid == pid) return@Thread
+                if (EngineHost.roundEnd(pid) != null || active?.pid == pid) return@Thread
                 if (BotHeapRecording.observing(pid)) {
                     onStartFailed()
                     return@Thread
@@ -229,9 +242,9 @@ internal object BotMatchDiagnostics {
                 val id = cleanupRoom?.reportId?.takeUnless {
                     File(dir, "$it.pending").exists() || File(dir, "$it.pftrace").exists()
                 } ?: BotHeapRecording.newId()
-                record(ctx, id, "Repeated late forwards pid=$pid gameTid=$tid $detail")
-                if (!startScheduler(ctx, id, pid, false, waitTid = tid)) {
-                    runCatching { finish(ctx, id, "late_forward_start_failed") }
+                record(ctx, id, "Scheduler trigger=$cause pid=$pid gameTid=$tid $detail")
+                if (!startScheduler(ctx, id, pid, false, waitTid = tid, mode = "twelve_second_$cause")) {
+                    runCatching { finish(ctx, id, "${cause}_start_failed") }
                     onStartFailed()
                     return@Thread
                 }
@@ -241,14 +254,14 @@ internal object BotMatchDiagnostics {
             // pending marker if Android kills PeerLink before the copy.
             SystemClock.sleep(12_500)
             synchronized(this) {
-                runCatching { finish(ctx, id, "late_forward_window") }
+                runCatching { finish(ctx, id, "${cause}_window") }
                 prune(directory(ctx))
             }
-        }, "bot-forward-trace").start()
+        }, "bot-scheduler-trace").start()
     }
 
     @Synchronized fun startScheduler(ctx: Context, id: String, pid: Int, heapVerified: Boolean,
-                                     waitTid: Long = 0): Boolean {
+                                     waitTid: Long = 0, mode: String = "detailed"): Boolean {
         val shortWindow = waitTid > 0
         require(validId.matches(id))
         if (pid <= 0) return false
@@ -261,7 +274,7 @@ internal object BotMatchDiagnostics {
             val marker = File(dir, "$id.pending")
             check(marker.createNewFile()) { "Scheduler recording already exists" }
             if (shortWindow) marker.writeText(waitTid.toString())
-            val recording = Recording(id, pid, heapVerified, shortWindow)
+            val recording = Recording(id, pid, heapVerified, mode)
             check(shortWindow || BotPerfetto.shell("perfetto --query | grep -q 'linux.ftrace'").ok) {
                 "Android scheduler tracing is unavailable"
             }
@@ -299,8 +312,7 @@ internal object BotMatchDiagnostics {
                         "Perfetto verification exit=${confirmation.exitCode} ${confirmation.output.take(350)}"
                     }
                 }
-                record(ctx, id, "Scheduler recording started pid=${recording.pid} " +
-                    "mode=${if (recording.shortWindow) "twelve_second_late_forwards" else "detailed"}")
+                record(ctx, id, "Scheduler recording started pid=${recording.pid} mode=${recording.mode}")
             }
             true
         }.getOrElse {

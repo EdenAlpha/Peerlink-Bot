@@ -35,45 +35,135 @@ active() {
 
 remove_files() {
   rm -f "$work/plan" "$work/until" "$work/until.new" "$work/stop" "$work/done" \
-    "$work/ledger" "$work/report" "$work/candidates" "$work/confirmed"
+    "$work/ledger" "$work/report" "$work/candidates" "$work/confirmed" "$work/lru"
   rmdir "$work"
 }
 
 wait_for_next_sweep() {
   local second
-  for second in 1 2 3 4 5 6; do
+  for second in 1 2 3; do
     active || return 1
     sleep 1
   done
 }
 
-google_services_state() {
+service_clients() {
   local services
-  services=$(dumpsys -t 2 activity services com.google.android.gms 2>&1) || {
+  services=$(dumpsys -t 2 activity services "$1" 2>&1) || {
     echo unavailable
     return
   }
   case "$services" in
     *"DUMP TIMEOUT"*|*"Permission Denial"*) echo unavailable ;;
     *"jp.konami.pesam"*|*"com.peerlink.app"*) echo match_connected ;;
+    *"ConnectionRecord{"*) echo bound ;;
     *"ACTIVITY MANAGER SERVICES"*) echo background ;;
     *) echo unavailable ;;
   esac
 }
 
+managed_processes() {
+  # ActivityManager already maintains this list. It omits kernel threads and
+  # native daemons, and gives each app PID its own current process state.
+  if nice -n 10 dumpsys -t 2 activity lru > "$work/lru" 2>/dev/null &&
+     awk -v engine="$engine_pid" '
+      /^[[:space:]]*#[[:space:]]*[0-9]+:/ {
+        for (i = 3; i <= NF; i++) {
+          if ($i !~ /^[0-9]+:[^/]+\/(u[0-9]+a[0-9]+|[0-9]+)$/) continue
+          split($i, pair, "/")
+          pid = pair[1]; sub(/:.*/, "", pid)
+          name = substr(pair[1], length(pid) + 2)
+          user = pair[2]
+          if (user ~ /^u/) {
+            split(substr(user, 2), parts, "a")
+            uid = parts[1] * 100000 + 10000 + parts[2]
+          } else uid = user
+          rows[++n] = uid " " pid " " name " " $(i-2)
+          if (pid == engine && name == "com.peerlink.app:botengine") seen = 1
+          break
+        }
+      }
+      END { if (!seen) exit 1; for (i=1; i<=n; i++) print rows[i] }
+    ' "$work/lru"; then return 0; fi
+  nice -n 10 ps -A -n -o UID,PID,NAME | awk '$1 ~ /^[0-9]+$/ {print $1,$2,$3,"unknown"}'
+}
+
+private_app_process() {
+  local details
+  details=$(dumpsys -t 2 activity processes "$1" 2>/dev/null) || return 1
+  case "$details" in *"DUMP TIMEOUT"*|*"Permission Denial"*) return 1 ;; esac
+  printf '%s\n' "$details" | awk -v uid="$2" -v thread="$3:$4/" -v pkg="$1" '
+    $1 == "*APP*" || $1 == "*PERS*" {
+      selected = ($1 == "*APP*" && $2 == "UID" && $3 == uid && index($0, " " thread) > 0)
+    }
+    selected && $1 ~ /^packageList=/ { owned = ($0 ~ /^[[:space:]]*packageList=/ && $1 == "packageList={" pkg "}"); selected=0 }
+    END { exit !owned }
+  '
+}
+
+may_pause() {
+  local kind=$1 uid=$2 pid=$3 name=$4 state=$5 pkg=${4%%:*} adj clients providers
+  if ! IFS= read -r adj 2>/dev/null < "/proc/$pid/oom_score_adj"; then
+    case "$kind" in app|google) adj=200 ;; *) return 1 ;; esac
+  fi
+  case "$adj" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$adj" -le 999 ] || return 1
+  if [ "$kind" = shared ]; then
+    [ "$adj" -ge 900 ] || return 1
+    case "$state" in CAC|CACC|CRE|CEM|unknown) ;; *) return 1 ;; esac
+    private_app_process "$pkg" "$uid" "$pid" "$name"
+    return
+  fi
+  if [ "$state" = unknown ]; then
+    state=$(timeout 2 am get-uid-state "$uid") || return 1
+    state=${state%% *}
+  fi
+  case "$state" in
+    FGS|4) [ "$kind" = app ] && [ "$adj" -ge 200 ] && [ "$(service_clients "$pkg")" = background ] || return 1 ;;
+    IMPB|TRNB|SVC|RCVR|HVY|LAST|CAC|CACC|CRE|CEM|7|8|10|11|13|15|16|17|18|19) [ "$adj" -ge 200 ] || return 1 ;;
+    *) return 1 ;;
+  esac
+  case "$kind" in
+    app) return 0 ;;
+    google|google-shared)
+      if [ "$kind" = google-shared ]; then private_app_process "$pkg" "$uid" "$pid" "$name" || return 1; fi
+      if [ -z "$google" ]; then
+        google=$(service_clients "$pkg")
+        if [ "$google" != "$previous_google" ]; then
+          printf 'Google Play services pause check: %s\n' "$google"
+          previous_google=$google
+        fi
+      fi
+      # Other apps may have idle service bindings to Play services.
+      [ "$google" = background ] || [ "$google" = bound ] ;;
+    system)
+      [ "$adj" -ge 500 ] || return 1
+      [ "$adj" -lt 900 ] || return 0
+      case "$state" in SVC|10) ;; *) return 1 ;; esac
+      [ "$(service_clients "$pkg")" = background ] || return 1
+      providers=$(dumpsys -t 2 activity providers "$pkg" 2>/dev/null) || return 1
+      case "$providers" in
+        *"DUMP TIMEOUT"*|*"Permission Denial"*|*"->"*|*"externals:"*|*"externals="*) return 1 ;;
+        *"ACTIVITY MANAGER CONTENT PROVIDERS"*) return 0 ;;
+        *) return 1 ;;
+      esac ;;
+    *) return 1 ;;
+  esac
+}
+
 watch() {
-  local uid pid name ticks group frozen state key google previous_google=''
+  local uid pid name ticks group frozen state kind key google previous_google=''
   while active; do
     google=''
-    nice -n 10 ps -A -n -o UID,PID,NAME | awk '
-      FILENAME != "-" { eligible[$1, $2] = 1; next }
+    managed_processes | awk '
+      FILENAME != "-" { eligible[$1, $2] = $3; next }
       $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ {
         pkg = $3
         sub(/:.*/, "", pkg)
-        if (eligible[$1, pkg]) print $1, $2, $3
+        if (eligible[$1, pkg]) print $1, $2, $3, $4, eligible[$1, pkg]
       }
     ' "$work/plan" - > "$work/candidates"
-    while read -r uid pid name; do
+    while read -r uid pid name state kind; do
       active || break
       start_ticks "$pid" || continue
       ticks=$process_start
@@ -91,25 +181,11 @@ watch() {
         fi
         continue
       fi
-      state=$(timeout 2 am get-uid-state "$uid") || continue
-      # Leave foreground tasks, active foreground services, backup and Home runnable.
-      case "${state%% *}" in 7|8|10|11|13|15|16|17|18|19) ;; *) continue ;; esac
-      case "$name" in
-        com.google.android.gms|com.google.android.gms:*)
-          if [ -z "$google" ]; then
-            google=$(google_services_state)
-            if [ "$google" != "$previous_google" ]; then
-              printf 'Google Play services pause check: %s\n' "$google"
-              previous_google=$google
-            fi
-          fi
-          [ "$google" = background ] || continue
-          ;;
-      esac
+      may_pause "$kind" "$uid" "$pid" "$name" "$state" || continue
       active || break
       start_ticks "$pid" && [ "$process_start" = "$ticks" ] || continue
-      grep -Fxq "$key" "$work/ledger" || printf '%s\n' "$key" >> "$work/ledger" || continue
       if timeout 2 am freeze "$pid"; then
+        grep -Fxq "$key" "$work/ledger" || printf '%s\n' "$key" >> "$work/ledger"
         printf 'Match pause requested for %s (PID %s)\n' "$name" "$pid"
       else
         printf 'Android rejected the pause request for %s (PID %s)\n' "$name" "$pid"
@@ -158,8 +234,8 @@ case "$mode" in
       # Android package queries can stall while the game is loading. Keep the
       # scan inside the leased worker so the Prime request can return immediately.
       while active; do
-        if match_quiet_candidates > "$work/plan"; then
-          printf 'Match app hold found %s eligible packages\n' "$(awk 'NF { n++ } END { print n+0 }' "$work/plan")"
+        if room_packages quiet-plan > "$work/plan"; then
+          awk 'NF == 3 {n[$3]++} END {printf "Match app checks cover apps=%d system=%d shared=%d google=%d\n", n["app"], n["system"], n["shared"], n["google"]+n["google-shared"]}' "$work/plan"
           watch
           break
         fi
@@ -180,6 +256,9 @@ case "$mode" in
       [ -e "$work/done" ] && break
       sleep 1
     done
+    if [ -s "$work/confirmed" ]; then
+      awk '{print "Android confirmed paused", $3, "(PID " $1 ")"}' "$work/confirmed"
+    fi
     tail -30 "$work/report"
     if [ -e "$work/done" ]; then remove_files; else echo 'Match app hold release requested'; fi
     ;;

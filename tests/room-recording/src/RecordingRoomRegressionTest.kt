@@ -343,6 +343,22 @@ class RecordingRoomRegressionTest {
         assertEquals(ids.take(2).toSet(), exported.map { it.nameWithoutExtension }.toSet())
     }
 
+    @Test fun sustainedSimulationWaitStartsOneShortTraceWithNoLateForward() {
+        Phone.scenario = Scenario.CPU_WAIT
+        PlayRoomController.createRoomForPlay(clearRam = true)
+        assertTrue(awaitRoom() is RoomState.Ready)
+        val trigger = "tid=3577 waitedMs=801 sustained=true"
+        repeat(3) { BotMatchDiagnostics.captureCpuWait(context, 1171, 3577, 1700000003000L, trigger) }
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while (!schedulerReport().contains("twelve_second_cpu_wait") && System.nanoTime() < deadline) Thread.sleep(20)
+        assertTrue(schedulerReport(), schedulerReport().contains("twelve_second_cpu_wait"))
+        val export = BotMatchDiagnostics.export(context)
+        assertTrue(schedulerFixture.contentEquals(export.files.single { it.extension == "pftrace" }.readBytes()))
+        assertTrue(schedulerReport(), schedulerReport().contains("gameTid=3577 scheduled=1"))
+        assertEquals(1, Phone.schedulerStarts)
+        assertEquals(0, Phone.heapStarts)
+    }
+
     @Test fun deniedSchedulerStartLeavesTheSlotAvailableForALaterForwardBurst() {
         Phone.scenario = Scenario.SLOTS_FULL
         assertFalse(BotMatchDiagnostics.startScheduler(context, "1700000001000-0123456789ab", 1171, false))
