@@ -4,6 +4,8 @@ import android.content.*
 import android.os.*
 import com.peerlink.app.core.AppState
 import com.peerlink.app.service.PeerBotService
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import java.util.concurrent.*
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -22,6 +24,7 @@ object EngineHost {
     @Volatile private var service: Messenger? = null
     @Volatile private var lastRoundEnd: Pair<Int, RoomRoundEnd>? = null
     @Volatile private var pitchLoadedPid = 0
+    private val playingEngine = MutableStateFlow(0)
     @Volatile private var checkResultPid = 0
     private var context: Context? = null
     @Volatile var enginePid = 0
@@ -58,8 +61,10 @@ object EngineHost {
                 data.getLongArray("state")?.let { values ->
                     val state = EngineSnapshot(values)
                     val pitchLoaded = state.matchConstructed
-                    if (data.getBoolean("playing") && lastRoundEnd == null && state.roundEnd == null)
+                    if (data.getBoolean("playing") && lastRoundEnd == null && state.roundEnd == null) {
+                        playingEngine.value = pid
                         lateForwards.arm(pid, values.getOrElse(33) { 0L }, System.nanoTime())
+                    }
                     if (pitchLoaded) pitchLoadedPid = pid
                     AppState.appendLog("[BOT-NATIVE] state=${values.contentToString()} (frame counter at index 20)")
                     if (pitchLoaded && BotHeapRecording.observing(pid)) {
@@ -200,6 +205,7 @@ object EngineHost {
             lateForwards.clear()
             lastRoundEnd = null
             pitchLoadedPid = 0
+            playingEngine.value = 0
             checkResultPid = 0
             engineStartedAt = System.currentTimeMillis()
             bind(owner)
@@ -293,6 +299,7 @@ object EngineHost {
 
     internal fun needsResultCheck(pid: Int) = pid > 0 && checkResultPid == pid
     internal fun isPitchLoaded(pid: Int) = pid > 0 && pitchLoadedPid == pid
+    internal suspend fun awaitGameplay(pid: Int) { playingEngine.first { it == pid && pid > 0 } }
 
     internal fun roundEnd(pid: Int): RoomRoundEnd? = when {
         !isReady || enginePid != pid -> RoomRoundEnd.ENGINE_STOPPED

@@ -8,6 +8,7 @@ import com.peerlink.app.core.PrimeGameplayTracker
 import com.peerlink.app.godmode.GodModeManager
 import com.peerlink.app.godmode.PrimeClient
 import com.peerlink.app.godmode.PrimeExecResult
+import com.peerlink.app.godmode.PrimeMemoryAggression
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -21,6 +22,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal object BotMatchDiagnostics {
     private const val DIRECTORY = "bot-scheduler"
@@ -165,13 +167,25 @@ internal object BotMatchDiagnostics {
                 record(ctx, room.reportId, "Match app hold start pid=$pid exit=${started.exitCode} ${started.output.take(1000)}")
                 if (!started.ok && !command("renew").ok) return@launch
                 var prepared = false
+                val aggressive = GodModeManager.getMemoryAggression() == PrimeMemoryAggression.AGGRESSIVE
+                var gameplayHoldStarted = false
                 while (isActive && cleanupRoom === room && EngineHost.roundEnd(pid) == null) {
-                    delay(if (prepared) 8_000L else 1_000L)
+                    val interval = if (prepared) 8_000L else 1_000L
+                    val startGameplayHold = if (aggressive && !gameplayHoldStarted) {
+                        withTimeoutOrNull(interval) { EngineHost.awaitGameplay(pid); true } == true
+                    } else {
+                        delay(interval)
+                        false
+                    }
                     if (cleanupRoom !== room || EngineHost.roundEnd(pid) != null) break
-                    val lease = command("renew")
+                    val lease = command(if (startGameplayHold) "playing" else "renew")
                     if (!lease.ok) {
                         record(ctx, room.reportId, "Match app hold lease renewal failed pid=$pid")
                         break
+                    }
+                    if (startGameplayHold) {
+                        gameplayHoldStarted = true
+                        record(ctx, room.reportId, "Aggressive process hold activated for playable match pid=$pid")
                     }
                     if (!prepared && lease.output.lineSequence().any { it == "prepared" }) {
                         record(ctx, room.reportId, "Initial match process pause finished pid=$pid")

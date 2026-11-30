@@ -1925,6 +1925,10 @@ fun PrimeSetupScreen(
                             GodModeManager.setMemoryAggression(memoryAggression)
                         }
                     }
+                    if (memoryAggression == PrimeMemoryAggression.AGGRESSIVE) {
+                        Text("During play, Prime also tries to pause the main Google Play services process and the voice assistant. Requests to them may wait until the match ends.",
+                            fontSize = 12.sp, color = PL.muted)
+                    }
                     Spacer(Modifier.height(10.dp))
                     if (capabilities.processCompact) {
                         val memStatus = if (memory.running) {

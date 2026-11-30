@@ -11,6 +11,23 @@ lock_freeze_store() {
   flock -n 0 <&9
 }
 
+# Some stock Android builds expose the boot counter to shell but hide the UUID.
+# Read the same identifier type that was saved when recovering an older hold.
+freeze_boot_id() {
+  local value
+  case "${1:-}" in
+    count-*) ;;
+    *)
+      if IFS= read -r value 2>/dev/null < /proc/sys/kernel/random/boot_id && [ -n "$value" ]; then
+        printf '%s\n' "$value"; return 0
+      fi
+      [ -z "${1:-}" ] || return 1 ;;
+  esac
+  value=$(timeout 2 settings get global boot_count) || return 1
+  case "$value" in ''|*[!0-9]*) return 1 ;; esac
+  printf 'count-%s\n' "$value"
+}
+
 # Read all package states in one pass. Ignore historical settings from system
 # app updates; a disabled-by-default or previously disabled app must stay so.
 package_states() {
@@ -92,12 +109,15 @@ hold_native_jobs() {
 
 restore_freeze_store() {
   local rec user pkg state action current failed=0 observed_user='' restored=0
-  local boot_id='' saved_boot pid ticks row
-  IFS= read -r boot_id 2>/dev/null < /proc/sys/kernel/random/boot_id || :
+  local boot_id boot_uuid='' boot_count='' saved_boot pid ticks row
   for rec in "$freeze_store"/pid.* "$freeze_store"/native.*; do
     [ -f "$rec" ] || continue
     read -r saved_boot pid ticks < "$rec" || { failed=1; continue; }
     case "$pid" in ''|0|1|*[!0-9]*) failed=1; continue ;; esac
+    case "$saved_boot" in
+      count-*) [ -n "$boot_count" ] || boot_count=$(freeze_boot_id "$saved_boot"); boot_id=$boot_count ;;
+      *) [ -n "$boot_uuid" ] || boot_uuid=$(freeze_boot_id "$saved_boot"); boot_id=$boot_uuid ;;
+    esac
     if [ -z "$boot_id" ]; then failed=1; continue; fi
     if [ "$saved_boot" = "$boot_id" ] && [ -d "/proc/$pid" ]; then
       if ! IFS= read -r row 2>/dev/null < "/proc/$pid/stat"; then failed=1; continue; fi
@@ -105,7 +125,9 @@ restore_freeze_store() {
       if [ "${20:-}" = "$ticks" ]; then
         case "${rec##*/}" in
           native.*) kill -CONT "$pid" 2>/dev/null || { failed=1; continue; } ;;
-          pid.*) timeout 2 am unfreeze "$pid" || { failed=1; continue; } ;;
+          pid.*)
+            timeout 2 am unfreeze "$pid" || { failed=1; continue; }
+            echo "Match release requested for PID $pid" ;;
         esac
       fi
     fi

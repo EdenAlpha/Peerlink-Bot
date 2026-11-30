@@ -66,6 +66,7 @@ class PrimeRoomQuietTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
+        (self.root / "sh").symlink_to(shutil.which(SHELL))
         self.id = "1795981361637-0123456789ab"
         self.work = self.root / f"peerlink-room-quiet-{self.id}"
         self.calls = self.root / "calls"
@@ -213,9 +214,9 @@ esac
         self.assertIn("pause confirmed for com.google.android.gms", audit)
         self.assertIn("unfreeze 204", self.calls.read_text().splitlines())
 
-    def new_process(self, uid, pid, name):
+    def new_process(self, uid, pid, name, adj=500):
         self.stat(pid, pid)
-        (self.root / f"proc/{pid}/oom_score_adj").write_text("500\n")
+        (self.root / f"proc/{pid}/oom_score_adj").write_text(f"{adj}\n")
         group = self.root / f"cgroup/uid_{uid}/pid_{pid}"
         group.mkdir(parents=True)
         (group / "cgroup.freeze").write_text("0\n")
@@ -244,6 +245,108 @@ esac
         self.run_hold("stop")
         self.assertEqual(self.calls.read_text().splitlines().count("freeze 207"), 1)
         self.assertIn("unfreeze 207", self.calls.read_text())
+
+    def test_rechecks_other_services_after_a_binding_ends_at_the_same_priority(self):
+        (self.root / "extra-plan").write_text("10815 com.vendor.calendar system\n")
+        binding = self.root / "bindings-com.vendor.calendar"
+        binding.write_text("ConnectionRecord{client}\n")
+        self.new_process(10815, 208, "com.vendor.calendar")
+        self.start_hold()
+        self.wait_for(lambda: "com.vendor.calendar pid=208 oomAdj=500 result=ineligible" in
+                      (self.work / "report").read_text())
+        self.assertNotIn("freeze 208", self.calls.read_text().splitlines())
+        binding.unlink()
+        self.wait_for(lambda: "pause confirmed for com.vendor.calendar" in (self.work / "report").read_text())
+        self.run_hold("stop")
+        self.assertIn("unfreeze 208", self.calls.read_text().splitlines())
+
+    def test_retries_an_unconfirmed_request_after_backoff(self):
+        self.start_hold()
+        self.wait_for((self.work / "prepared").exists)
+        am = self.root / "am"
+        am.write_text(am.read_text().replace('case "$*" in', '''case "$*" in
+  "freeze 208") if [ ! -e acknowledge ]; then exit 0; fi
+    echo 1 > cgroup/uid_10400/pid_208/cgroup.freeze
+    echo 'frozen 1' > cgroup/uid_10400/pid_208/cgroup.events ;;''', 1))
+        group = self.new_process(10400, 208, "com.example.quiet:helper")
+        self.wait_for(lambda: "freeze 208" in self.calls.read_text().splitlines())
+        self.assertEqual(group.joinpath("cgroup.freeze").read_text(), "0\n")
+        self.assertNotIn("208 208 com.example.quiet:helper", (self.work / "confirmed").read_text())
+        (self.root / "acknowledge").touch()
+        (self.root / "proc/uptime").write_text("116.00 0\n")
+        self.wait_for(lambda: "208 208 com.example.quiet:helper" in (self.work / "confirmed").read_text())
+        self.run_hold("stop")
+        self.assertEqual(self.calls.read_text().splitlines().count("unfreeze 208"), 1)
+
+    def test_aggressive_play_holds_the_observed_processes_and_releases_on_engine_exit(self):
+        pkg = "com.transsion.aivoiceassistant"
+        (self.root / "extra-plan").write_text(f"1000 {pkg} shared\n1000 com.vendor.other shared\n")
+        store = self.root / "package-store"
+        package_script = ASSET.with_name("prime-match-freeze.sh").read_text().replace(
+            "/data/local/tmp/peerlink-match-freeze-v1", str(store)).replace("/proc/", str(self.root / "proc") + "/")
+        (self.root / "package-freeze.sh").write_text(package_script)
+        self.command("settings", '''case "$*" in
+  "get global boot_count") echo 17 ;;
+  "--user 0 get secure voice_interaction_service") echo com.transsion.aivoiceassistant/.Voice ;;
+  *) exit 1 ;;
+esac''')
+        self.command("cmd", "exit 1")
+        self.command("am", '''echo "$*" >> calls
+case "$1" in
+  help) echo 'freeze [--sticky]' ;;
+  get-current-user) echo 0 ;;
+  get-uid-state) echo '2 (TOP)' ;;
+  freeze|unfreeze)
+    pid=$2; [ "$pid" != --sticky ] || pid=$3
+    if [ "$pid" = 204 ]; then
+      state=false; [ "$1" != freeze ] || state=true
+      sed -i "s/isFrozen=[a-z]*/isFrozen=$state/" owner-com.google.android.gms
+      exit 0
+    fi
+    for g in cgroup/uid_*/pid_"$pid" cgroup/apps/uid_*/pid_"$pid"; do
+      [ -d "$g" ] || continue
+      value=0; [ "$1" != freeze ] || value=1
+      echo "$value" > "$g/cgroup.freeze"
+      echo "frozen $value" > "$g/cgroup.events"
+    done ;;
+  *) exit 1 ;;
+esac''')
+        processes = [(10111, 204, "com.google.android.gms", 100), (1000, 208, pkg, 100),
+                     (1000, 209, pkg + ":voiceinteractionservice", 0),
+                     (10111, 210, "com.google.android.gms:persistent", -800),
+                     (1000, 211, "com.vendor.other", 0)]
+        for uid, pid, name, priority in processes:
+            if pid != 204:
+                self.new_process(uid, pid, name)
+            (self.root / f"proc/{pid}/oom_score_adj").write_text(f"{priority}\n")
+            owner = name.split(":")[0]
+            with (self.root / f"owner-{owner}").open("a") as f:
+                f.write(f"  *APP* UID {uid} ProcessRecord{{abc {pid}:{name}/{uid}}}\n    packageList={{{owner}}}\n")
+                if pid == 204:
+                    f.write("    hasPendingCompaction=false isFreezeExempt=false isPendingFreeze=false isFrozen=false\n")
+        # Android's framework reports this state even when the OEM hides the leaf.
+        (self.root / "cgroup/uid_10111/pid_204/cgroup.freeze").unlink()
+        # Exercise a vendor whose per-process freezer is mounted under apps/.
+        alternate = self.root / "cgroup/apps/uid_1000"
+        alternate.mkdir(parents=True)
+        (self.root / "cgroup/uid_1000/pid_209").rename(alternate / "pid_209")
+        (self.root / "proc/209/cgroup").write_text("0::/apps/uid_1000/pid_209\n")
+        self.run_hold("start")
+        self.wait_for((self.work / "prepared").exists)
+        self.assertFalse(any(line.startswith("freeze") for line in self.calls.read_text().splitlines()))
+        self.run_hold("playing")
+        self.wait_for(lambda: len((self.work / "confirmed").read_text().splitlines()) == 3)
+        # The main Google process can also restart in the middle of play.
+        self.new_process(10111, 212, "com.google.android.gms", adj=0)
+        self.wait_for(lambda: "212 212 com.google.android.gms" in (self.work / "confirmed").read_text())
+        (self.root / "proc/110/stat").unlink()
+        self.wait_for(lambda: not self.work.exists())
+        calls = self.calls.read_text().splitlines()
+        held = {"204", "208", "209", "212"}
+        self.assertEqual({c.split()[-1] for c in calls if c.startswith("freeze --sticky")}, held)
+        self.assertEqual({c.split()[-1] for c in calls if c.startswith("unfreeze")}, held)
+        self.assertIn("isFrozen=false", (self.root / "owner-com.google.android.gms").read_text())
+        self.assertFalse(list(store.glob("pid.*")))
 
     def test_checks_individual_service_state_for_new_system_uid_processes(self):
         (self.root / "extra-plan").write_text("1000 com.vendor.late shared\n1000 com.vendor.bound shared\n")

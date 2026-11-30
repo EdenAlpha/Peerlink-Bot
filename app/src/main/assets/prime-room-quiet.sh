@@ -47,7 +47,7 @@ remove_files() {
     "$work/ledger" "$work/report" "$work/candidates" "$work/confirmed" "$work/lru" \
     "$work/worker" "$work/engine-start" "$work/hold.sh"
   rm -f "$work/selection.sh" "$work/package-freeze.sh" "$work/prepared" \
-    "$work/live" "$work/native-jobs" "$work/pending" "$work/shared-states"
+    "$work/live" "$work/native-jobs" "$work/pending" "$work/shared-states" "$work/playing" "$work"/check.*
   rmdir "$work"
 }
 
@@ -78,6 +78,28 @@ providers_idle() {
     *"ACTIVITY MANAGER CONTENT PROVIDERS"*) return 0 ;;
     *) return 1 ;;
   esac
+}
+
+# Android vendors can mount the per-process freezer under an intermediate group.
+# Only inspect a leaf that belongs to this exact UID and PID.
+freezer_group() {
+  local path leaf="/uid_$1/pid_$2"
+  group="/sys/fs/cgroup/${leaf#/}"
+  [ -r "$group/cgroup.freeze" ] && return 0
+  while IFS= read -r path; do
+    case "$path" in 0::/*"$leaf") group="/sys/fs/cgroup/${path#0::/}"; [ -r "$group/cgroup.freeze" ] && return 0 ;; esac
+  done 2>/dev/null < "/proc/$2/cgroup"
+  return 1
+}
+
+record_decision() {
+  if [ "$old_decision" != "$1" ]; then
+    printf 'Match hold decision %s pid=%s oomAdj=%s result=%s bootSeconds=%s\n' "$name" "$pid" "$adj" "$1" "$now"
+  fi
+  if [ "$old_decision" != "$1" ] || [ "$previous_try" != "$last_try" ]; then
+    printf '%s %s %s\n' "$ticks" "$1" "$last_try" > "$work/check.$pid"
+  fi
+  old_decision=$1; previous_try=$last_try
 }
 
 managed_processes() {
@@ -111,17 +133,57 @@ private_app_process() {
   local details
   details=$(dumpsys -t 2 activity processes "$1" 2>/dev/null) || return 1
   case "$details" in *"DUMP TIMEOUT"*|*"Permission Denial"*) return 1 ;; esac
-  printf '%s\n' "$details" | awk -v uid="$2" -v thread="$3:$4/" -v pkg="$1" '
+  printf '%s\n' "$details" | awk -v uid="$2" -v thread="$3:$4/" -v pkg="$1" -v query="${5:-owner}" '
     $1 == "*APP*" || $1 == "*PERS*" {
       selected = ($1 == "*APP*" && $2 == "UID" && $3 == uid && index($0, " " thread) > 0)
     }
-    selected && $1 ~ /^packageList=/ { owned = ($0 ~ /^[[:space:]]*packageList=/ && $1 == "packageList={" pkg "}"); selected=0 }
-    END { exit !owned }
+    selected && $1 ~ /^packageList=/ { owned = ($1 == "packageList={" pkg "}") }
+    selected && / isPendingFreeze=/ {
+      for (i=1; i<=NF; i++) {
+        if ($i == "isPendingFreeze=true") pending=1
+        if ($i == "isFrozen=true" || $i == "isFrozen=false") frozen=$i
+      }
+    }
+    END {
+      if (!owned) exit 1
+      if (query == "freezer") {
+        if (frozen == "") exit 1
+        print (frozen == "isFrozen=true" ? "1" : (pending ? "pending" : "0"))
+      }
+    }
   '
+}
+
+read_freezer() {
+  if freezer_group "$1" "$2" && IFS= read -r frozen 2>/dev/null < "$group/cgroup.freeze"; then return 0; fi
+  group=''
+  [ "$4" = 1 ] && frozen=$(private_app_process "${3%%:*}" "$1" "$2" "$3" freezer)
+}
+
+pause_confirmed() {
+  if [ -n "$group" ] && [ -r "$group/cgroup.events" ]; then
+    grep -Fxq 'frozen 1' "$group/cgroup.events"
+  elif [ "$4" = 1 ] && [ -z "$group" ]; then
+    [ "$frozen" = 1 ]
+  else
+    [ "$4" = 1 ] && [ "$(private_app_process "${3%%:*}" "$1" "$2" "$3" freezer)" = 1 ]
+  fi
 }
 
 may_pause() {
   local kind=$1 uid=$2 pid=$3 name=$4 state=$5 adj=$6 pkg=${4%%:*}
+  if [ "$state" = unknown ]; then
+    # Siblings can have different jobs. The UID state only describes the
+    # most important sibling. Read Android's PID states once per sweep.
+    if [ "$checked_shared_states" = 0 ]; then
+      checked_shared_states=1
+      managed_processes > "$work/shared-states"
+    fi
+    local pid_state
+    pid_state=$(awk -v uid="$uid" -v pid="$pid" -v name="$name" \
+      '$1 == uid && $2 == pid && $3 == name {print $4;exit}' "$work/shared-states")
+    state=${pid_state:-unknown}
+  fi
   if [ "$kind" = shared ]; then
     [ "$adj" -ge 500 ] || return 1
     private_app_process "$pkg" "$uid" "$pid" "$name" || return 1
@@ -130,16 +192,6 @@ may_pause() {
     fi
     # For an active service with its own package process, use the same
     # service and provider dependency checks as a non-shared system app.
-    if [ "$state" = unknown ]; then
-      # The process snapshot has no Android state. Check this PID's state,
-      # since the UID's state also covers system_server and other apps.
-      if [ "$checked_shared_states" = 0 ]; then
-        checked_shared_states=1
-        managed_processes > "$work/shared-states"
-      fi
-      state=$(awk -v uid="$uid" -v pid="$pid" -v name="$name" \
-        '$1 == uid && $2 == pid && $3 == name {print $4;exit}' "$work/shared-states")
-    fi
     [ "$state" = SVC ] || return 1
     kind=system
   fi
@@ -177,9 +229,24 @@ may_pause() {
 
 freeze_processes() {
   local uid pid name ticks group frozen state kind key identity tier adj option google=''
-  local checked_shared_states=0
+  local checked_shared_states=0 playing=0 strict now rest previous_ticks old_decision previous_try last_try
   local previous_seen="$seen"
   active || return 0
+  read -r now rest < /proc/uptime || return 1
+  now=${now%.*}
+  if [ -f "$work/playing" ]; then
+    playing=1
+    if [ "$assistant_checked" = 0 ]; then
+      assistant_checked=1
+      local assistant_user assistant
+      assistant_user=$(timeout 2 am get-current-user) && case "$assistant_user" in
+        ''|*[!0-9]*) ;;
+        *) assistant=$(timeout 2 settings --user "$assistant_user" get secure voice_interaction_service) &&
+             case "$assistant" in */*) assistant_pkg=${assistant%%/*} ;; esac ;;
+      esac
+    fi
+  fi
+  scan=$((scan + 1))
   if [ "$1" = initial ]; then
     managed_processes
   else
@@ -198,58 +265,112 @@ freeze_processes() {
     active || break
     start_ticks "$pid" || continue
     ticks=$process_start
+    strict=0
+    if [ "$playing" = 1 ]; then
+      case "$kind:$name" in
+        google:com.google.android.gms|google-shared:com.google.android.gms|*:com.transsion.aivoiceassistant|*:com.transsion.aivoiceassistant:voiceinteractionservice) strict=1 ;;
+      esac
+      if [ -n "$assistant_pkg" ] && { [ "$name" = "$assistant_pkg" ] || [ "$name" = "$assistant_pkg:voiceinteractionservice" ]; }; then strict=1; fi
+    fi
     if ! IFS= read -r adj 2>/dev/null < "/proc/$pid/oom_score_adj"; then
       # ActivityManager's own process state can still permit a temporary
       # pause on builds that hide per-PID oom_score_adj from shell.
-      case "$kind" in app|google|google-shared) adj=200 ;; *) continue ;; esac
+      if [ "$strict" = 1 ]; then
+        adj=unknown
+      else
+        case "$kind" in app|google|google-shared) adj=200 ;; *) continue ;; esac
+      fi
     fi
-    # Retry a new process or a process that fell into a different importance
-    # tier. Avoid repeating Binder queries every time a stable process is seen.
-    case "${adj#-}" in ''|*[!0-9]*) continue ;; esac
-    if [ "$adj" -lt 200 ] || [ "$adj" -gt 999 ]; then
+    # New identities and priority changes take effect on the next sweep.
+    case "${adj#-}" in ''|*[!0-9]*) adj=unknown ;; esac
+    if [ "$adj" = unknown ]; then
+      tier=unreadable
+    elif [ "$adj" -lt 0 ] || [ "$adj" -gt 999 ]; then
+      tier=persistent
+    elif [ "$adj" -lt 200 ] && [ "$strict" = 0 ]; then
       tier=protected
     elif [ "$adj" -ge 900 ]; then
       tier=cached
+    elif [ "$adj" -ge 500 ]; then
+      tier=service
     else
       tier=background
     fi
-    identity="$pid:$ticks:$tier"
+    identity="$pid:$ticks:$tier:$strict"
     seen="$seen$identity "
-    case " $previous_seen" in *" $identity "*) continue ;; esac
+    case " $previous_seen" in *" $identity "*)
+      case "$tier" in protected|persistent) continue ;; esac
+      # Bindings can end without an importance change. Spread the rechecks
+      # across four sweeps so one process cannot trigger repeated Binder scans.
+      [ $(((scan + pid) % 4)) = 0 ] || continue ;;
+    esac
+    old_decision=''; previous_try=0
+    if [ -f "$work/check.$pid" ]; then
+      read -r previous_ticks old_decision previous_try < "$work/check.$pid"
+      [ "$previous_ticks" = "$ticks" ] || { old_decision=''; previous_try=0; }
+    fi
+    last_try=$previous_try
     if [ "$tier" = protected ]; then
       case "$kind" in google|google-shared) echo "Google Play services kept active (PID $pid, oomAdj $adj)" ;; esac
+      record_decision high_priority
       continue
     fi
+    case "$tier" in persistent|unreadable) record_decision "$tier"; continue ;; esac
     key="$pid $ticks $name"
-    group="/sys/fs/cgroup/uid_$uid/pid_$pid"
-    IFS= read -r frozen 2>/dev/null < "$group/cgroup.freeze" && [ "$frozen" = 0 ] || continue
-    # A non-sticky process that Android already woke stays available.
-    grep -Fxq "$key" "$work/ledger" && continue
-    may_pause "$kind" "$uid" "$pid" "$name" "$state" "$adj" || continue
+    if ! read_freezer "$uid" "$pid" "$name" "$strict"; then
+      record_decision freezer_unavailable
+      continue
+    fi
+    if [ "$frozen" = 1 ]; then
+      if [ "$last_try" != 0 ] && [ "$old_decision" != confirmed ] &&
+         pause_confirmed "$uid" "$pid" "$name" "$strict"; then
+        grep -Fxq "$key" "$work/confirmed" || printf '%s\n' "$key" >> "$work/confirmed"
+        record_decision confirmed
+      fi
+      continue
+    fi
+    [ "$frozen" = 0 ] || continue
+    if [ "$last_try" != 0 ] && [ $((now - last_try)) -lt 15 ]; then continue; fi
+    if [ "$strict" = 1 ]; then
+      if [ "$owns_store" != 1 ] || [ -z "$boot_id" ]; then record_decision recovery_unavailable; continue; fi
+      # The plan already proves a dedicated Google UID. For the assistant or
+      # a shared Google UID, also verify the exact nonpersistent app process.
+      if [ "$kind" != google ] && ! private_app_process "${name%%:*}" "$uid" "$pid" "$name"; then
+        record_decision ownership_unverified
+        continue
+      fi
+    elif ! may_pause "$kind" "$uid" "$pid" "$name" "$state" "$adj"; then
+      record_decision ineligible_state_or_dependency
+      continue
+    fi
     active || break
     start_ticks "$pid" && [ "$process_start" = "$ticks" ] || continue
     option=''
     if [ "$owns_store" = 1 ] && [ -n "$boot_id" ]; then
       printf '%s %s %s\n' "$boot_id" "$pid" "$ticks" > "$freeze_store/new" &&
         mv -f "$freeze_store/new" "$freeze_store/pid.$pid" || continue
-      if [ "$sticky" = 1 ] && [ "$kind" = app ] && [ "$adj" -ge 900 ]; then option=--sticky; fi
+      if [ "$sticky" = 1 ] && { [ "$strict" = 1 ] || { [ "$kind" = app ] && [ "$adj" -ge 900 ]; }; }; then option=--sticky; fi
     fi
-    printf '%s\n' "$key" >> "$work/ledger" || continue
+    if ! grep -Fxq "$key" "$work/ledger"; then printf '%s\n' "$key" >> "$work/ledger" || continue; fi
+    last_try=$now
     if timeout 2 am freeze ${option:+"$option"} "$pid"; then
-      printf '%s %s\n' "$uid" "$key" >> "$work/pending"
-      printf 'Match pause requested for %s (PID %s)\n' "$name" "$pid"
+      printf '%s %s %s %s\n' "$uid" "$key" "$adj" "$strict" >> "$work/pending"
+      printf 'Match pause requested for %s (PID %s) gameplayOverride=%s option=%s\n' "$name" "$pid" "$strict" "${option:-normal}"
+      record_decision requested
     else
       printf 'Android rejected the pause request for %s (PID %s)\n' "$name" "$pid"
+      record_decision rejected
     fi
   done < "$work/candidates"
   [ -s "$work/pending" ] || return 0
   # Freeze requests are asynchronous. Confirm only the processes just requested.
   sleep 0.2
-  while read -r uid pid ticks name; do
+  while read -r uid pid ticks name adj strict; do
     start_ticks "$pid" && [ "$process_start" = "$ticks" ] || continue
-    group="/sys/fs/cgroup/uid_$uid/pid_$pid"
-    if grep -Fxq 'frozen 1' "$group/cgroup.events" 2>/dev/null; then
-      printf '%s %s %s\n' "$pid" "$ticks" "$name" >> "$work/confirmed"
+    if read_freezer "$uid" "$pid" "$name" "$strict" && pause_confirmed "$uid" "$pid" "$name" "$strict"; then
+      key="$pid $ticks $name"
+      grep -Fxq "$key" "$work/confirmed" || printf '%s\n' "$key" >> "$work/confirmed"
+      printf '%s confirmed %s\n' "$ticks" "$now" > "$work/check.$pid"
       printf 'Match pause confirmed for %s (PID %s)\n' "$name" "$pid"
     fi
   done < "$work/pending"
@@ -302,7 +423,7 @@ case "$mode" in
     trap release EXIT
     IFS= read -r engine_start < "$work/engine-start" && active || exit 1
     start_ticks "$$" && printf '%s %s\n' "$$" "$process_start" > "$work/worker" || exit 1
-    owns_store=0; sticky=0; boot_id=''; seen=''; previous_google=''
+    owns_store=0; sticky=0; boot_id=''; seen=''; previous_google=''; scan=0; assistant_pkg=''; assistant_checked=0
     if command -v lock_freeze_store >/dev/null; then
       if command -v flock >/dev/null; then
         for retry in 1 2 3 4 5 6 7 8 9 10; do
@@ -313,7 +434,7 @@ case "$mode" in
       fi
       if [ "$owns_store" = 1 ] && active; then
         if restore_freeze_store; then
-          IFS= read -r boot_id 2>/dev/null < /proc/sys/kernel/random/boot_id || boot_id=''
+          boot_id=$(freeze_boot_id) || boot_id=''
           hold_background_compilation || echo 'Background compilation control unavailable'
           if [ -n "$boot_id" ] && am help 2>/dev/null | grep -F -- 'freeze [--sticky]' >/dev/null; then sticky=1; fi
         else
@@ -345,9 +466,10 @@ case "$mode" in
       fi
     done
     ;;
-  renew)
+  renew|playing)
     IFS= read -r engine_start 2>/dev/null < "$work/engine-start" &&
       worker_alive && active && renew || exit 1
+    if [ "$mode" = playing ]; then : > "$work/playing" || exit 1; fi
     if [ -f "$work/prepared" ]; then echo prepared; fi
     ;;
   stop)

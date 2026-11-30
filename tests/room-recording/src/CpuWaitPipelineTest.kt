@@ -2,7 +2,9 @@ package com.peerlink.app.bot
 
 import android.app.Application
 import android.content.Context
+import android.os.Bundle
 import android.os.HandlerThread
+import android.os.Message
 import android.os.Messenger
 import android.os.Process
 import com.peerlink.app.core.AppState
@@ -13,8 +15,13 @@ import java.io.File
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.util.Collections
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -30,6 +37,38 @@ import org.robolectric.util.ReflectionHelpers
 @Config(sdk = [35], application = Application::class)
 @ConscryptMode(ConscryptMode.Mode.OFF)
 class CpuWaitPipelineTest {
+    @Test fun gameplayHoldWaitsForTheCurrentEngineToReportPlayable() = runBlocking {
+        val pid = 7301
+        val host = EngineHost::class.java
+        ReflectionHelpers.setStaticField(host, "enginePid", pid)
+        val recipient = ReflectionHelpers.getStaticField<Messenger>(host, "replies")
+        val thread = ReflectionHelpers.getStaticField<HandlerThread>(host, "replyThread")
+        fun sendState(from: Int, playing: Boolean, ended: Boolean = false) {
+            recipient.send(Message.obtain(null, EngineProtocol.NATIVE_STATE).apply {
+                data = Bundle().apply {
+                    putInt("pid", from)
+                    putBoolean("playing", playing)
+                    putLongArray("state", LongArray(35).apply { if (ended) this[34] = 1 })
+                }
+            })
+            shadowOf(thread.looper).idle()
+        }
+        val awaiting = launch(start = CoroutineStart.UNDISPATCHED) { EngineHost.awaitGameplay(pid) }
+        try {
+            sendState(pid, false)
+            sendState(pid + 1, true)
+            sendState(pid, true, ended = true)
+            yield()
+            assertFalse(awaiting.isCompleted)
+            sendState(pid, true)
+            yield()
+            assertTrue(awaiting.isCompleted)
+        } finally {
+            awaiting.cancel()
+            ReflectionHelpers.setStaticField(host, "enginePid", 0)
+        }
+    }
+
     @Test fun botSignalReachesExportWhenPrimeIsConnectedWithoutTheModeSwitch() {
         val context: Context = RuntimeEnvironment.getApplication()
         ShadowProcess.setPid(1171)
