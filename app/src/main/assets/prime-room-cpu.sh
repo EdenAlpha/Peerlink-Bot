@@ -5,6 +5,20 @@ case "$bot_pid" in ''|0|*[!0-9]*) exit 2 ;; esac
 case "$game_tid" in ''|0|*[!0-9]*) exit 2 ;; esac
 
 export LC_ALL=C COLUMNS=160
+if [ "${3:-}" = topology ]; then
+  # Report the actual cpuset assignments the OEM exposes to Prime.
+  # Groups may share cores even when they have different masks.
+  masks=0
+  for group in top-app foreground background system-background restricted; do
+    for file in "/dev/cpuset/$group/cpus" "/sys/fs/cgroup/$group/cpuset.cpus.effective"; do
+      if IFS= read -r mask 2>/dev/null < "$file"; then
+        printf 'CPU_SET path=%s cpus=%s\n' "$file" "${mask:-inherited}"
+        masks=$((masks + 1))
+      fi
+    done
+  done
+  printf 'CPU_SET readableMasks=%d\n' "$masks"
+fi
 report=$(
   nice -n 10 top -b -n 2 -d 2 -s 3 -o PID,UID,%CPU,NAME 2>&1 |
     nice -n 10 awk -v task="/proc/$bot_pid/task/$game_tid" '
