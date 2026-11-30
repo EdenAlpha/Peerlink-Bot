@@ -240,7 +240,8 @@ class RecordingRoomRegressionTest {
     }
 
     private fun schedulerReport() = File(context.filesDir, "bot-scheduler").listFiles().orEmpty()
-        .filter { it.extension == "txt" }.maxByOrNull { it.name }?.readText().orEmpty()
+        .filter { it.extension == "txt" && !it.name.startsWith("cpu-") }
+        .maxByOrNull { it.name }?.readText().orEmpty()
 
     @Test fun zeroTraceBytesStillOpenTheRoomAndSaveTheReason() {
         val room = create(Scenario.EMPTY_TRACE)
