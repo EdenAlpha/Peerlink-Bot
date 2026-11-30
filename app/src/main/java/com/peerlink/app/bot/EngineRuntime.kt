@@ -39,7 +39,8 @@ internal object EngineRuntime {
     }
     private var heartbeatStarted = false
     @Volatile private var trimEngineCache = false
-    private var reusingFreedMemory = false // Accessed on the runtime thread.
+    @Volatile var reusingFreedMemory = false
+        private set
 
     private val nativeAvailable = try {
         System.loadLibrary("peerlinkbackend")
@@ -435,8 +436,8 @@ internal object EngineRuntime {
         if (base == 0L) false else nativeInputKey(base, code, if (down) 0 else 1)
     }
     fun halftimeConfirm(): Boolean = onRuntime { base != 0L && nativeHalftimeConfirm(base) }
-    fun playState(): BotPlayState? = BotPlayState.decode(onRuntime {
-        if (base == 0L) null else nativePlayState(base)
+    fun playState(afterFrame: Int = 0): BotPlayState? = BotPlayState.decode(onRuntime {
+        if (base == 0L) null else nativePlayState(base, afterFrame)
     })
     enum class ButtonInput { MOTION_FAILED, AIMED, PRESSED }
 
@@ -537,7 +538,7 @@ internal object EngineRuntime {
     private external fun nativeReleaseVerifiedFileCache(path: String): Long
     private external fun nativeHalftimeConfirm(base: Long): Boolean
     private external fun nativeInputKey(base: Long, code: Int, action: Int): Boolean
-    private external fun nativePlayState(base: Long): IntArray?
+    private external fun nativePlayState(base: Long, afterFrame: Int): IntArray?
     private external fun nativeInputMotion(base: Long, x: Float, y: Float, dash: Float): Boolean
     private external fun nativeNeutralInput(base: Long)
     private external fun nativeProbeController(base: Long): Boolean

@@ -97,7 +97,7 @@ case "$*" in
   "get-uid-state "*) echo '10 (SERVICE)' ;;
   "freeze 201") echo 1 > cgroup/uid_10253/pid_201/cgroup.freeze ;;
   "freeze 202") echo 1 > cgroup/uid_10400/pid_202/cgroup.freeze ;;
-  "freeze 204"|"freeze 206"|"freeze 207")
+  "freeze 204"|"freeze 206"|"freeze 207"|"freeze 208"|"freeze 209")
     for group in cgroup/uid_*/pid_"$2"; do
       echo 1 > "$group/cgroup.freeze"
       printf 'populated 1\nfrozen 1\n' > "$group/cgroup.events"
@@ -105,7 +105,7 @@ case "$*" in
     ;;
   "unfreeze 201") echo 0 > cgroup/uid_10253/pid_201/cgroup.freeze ;;
   "unfreeze 202") echo 0 > cgroup/uid_10400/pid_202/cgroup.freeze ;;
-  "unfreeze 204"|"unfreeze 206"|"unfreeze 207")
+  "unfreeze 204"|"unfreeze 206"|"unfreeze 207"|"unfreeze 208"|"unfreeze 209")
     for group in cgroup/uid_*/pid_"$2"; do echo 0 > "$group/cgroup.freeze"; done ;;
   *) exit 1 ;;
 esac
@@ -217,7 +217,7 @@ esac
         self.stat(pid, pid)
         (self.root / f"proc/{pid}/oom_score_adj").write_text("500\n")
         group = self.root / f"cgroup/uid_{uid}/pid_{pid}"
-        group.mkdir()
+        group.mkdir(parents=True)
         (group / "cgroup.freeze").write_text("0\n")
         with (self.root / "new-processes").open("a") as table:
             table.write(f"{uid} {pid} 1 {name}\n")
@@ -244,6 +244,30 @@ esac
         self.run_hold("stop")
         self.assertEqual(self.calls.read_text().splitlines().count("freeze 207"), 1)
         self.assertIn("unfreeze 207", self.calls.read_text())
+
+    def test_checks_individual_service_state_for_new_system_uid_processes(self):
+        (self.root / "extra-plan").write_text("1000 com.vendor.late shared\n1000 com.vendor.bound shared\n")
+        self.start_hold()
+        self.wait_for((self.work / "prepared").exists)
+        (self.root / "lru").write_text(
+            "  # 0: vis TOP LCMNF 110:com.peerlink.app:botengine/u0a319\n"
+            "  # 1: svc SVC ------ 208:com.vendor.late/1000\n"
+            "  # 2: svc SVC ------ 209:com.vendor.bound/1000\n"
+        )
+        for pid, pkg in ((208, "com.vendor.late"), (209, "com.vendor.bound")):
+            (self.root / f"owner-{pkg}").write_text(
+                f"  *APP* UID 1000 ProcessRecord{{abc {pid}:{pkg}/1000}}\n"
+                f"    packageList={{{pkg}}}\n"
+            )
+        (self.root / "bindings-com.vendor.bound").write_text("ConnectionRecord{abc}\n")
+        self.new_process(1000, 209, "com.vendor.bound")
+        self.new_process(1000, 208, "com.vendor.late")
+        self.wait_for(lambda: "pause confirmed for com.vendor.late" in (self.work / "report").read_text())
+        self.run_hold("stop")
+        calls = self.calls.read_text().splitlines()
+        self.assertIn("unfreeze 208", calls)
+        self.assertNotIn("freeze 209", calls)
+        self.assertNotIn("get-uid-state 1000", calls)
 
     def test_checks_live_system_processes_and_proves_ownership_for_system_uid(self):
         packages = [

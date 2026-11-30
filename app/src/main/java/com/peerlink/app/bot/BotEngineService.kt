@@ -58,6 +58,7 @@ class BotEngineService : Service() {
     private var nextPlaySample = 0L
     private var detailedMemory = false
     @Volatile private var pss = -1L
+    @Volatile private var memoryReserveKiB = 0L
     private var memorySample: Future<*>? = null
     private var nextMemorySample = 0L
     private val setupMemorySamples = SetupMemorySamples()
@@ -283,6 +284,12 @@ class BotEngineService : Service() {
             if (sampleScheduler) nextSchedulerSample = now + 1000
             memorySample = memoryWorker.submit {
                 val started = SystemClock.elapsedRealtime()
+                val kernelMemory = if (sampleMemory || (sampleScheduler && EngineRuntime.reusingFreedMemory))
+                    KernelMemoryHeadroom.read() else null
+                val reserve = memoryReserveKiB
+                if (EngineRuntime.reusingFreedMemory && kernelMemory?.belowReserve(reserve) == true) {
+                    EngineRuntime.finishMemoryReuse("kernel_memory_pressure availableKiB=${kernelMemory.availableKiB} reserveKiB=$reserve")
+                }
                 if (sampleMemory && inSetup && !playing && !enteredGameplay) EngineRuntime.reclaimMatchPool()
                 if (sampleScheduler) {
                     val firstPlaySample = enteredGameplay && !checkedExclusiveCores
@@ -343,6 +350,7 @@ class BotEngineService : Service() {
                     } }.getOrDefault(emptyMap())
                     val memory = ActivityManager.MemoryInfo()
                     getSystemService(ActivityManager::class.java).getMemoryInfo(memory)
+                    memoryReserveKiB = memory.threshold / 1024
                     if (playing && memory.lowMemory) EngineRuntime.finishMemoryReuse("android_low_memory")
                     val phase = when {
                         playing -> "match_play"
@@ -353,6 +361,7 @@ class BotEngineService : Service() {
                     }
                     val line = "BOT_MEMORY phase=$phase availableKiB=${memory.availMem / 1024} " +
                         "thresholdKiB=${memory.threshold / 1024} lowMemory=${memory.lowMemory} " +
+                        "kernelAvailableKiB=${kernelMemory?.availableKiB ?: -1} kernelSwapFreeKiB=${kernelMemory?.swapFreeKiB ?: -1} " +
                         "rssKiB=${usage["VmRSS"] ?: -1} swapKiB=${usage["VmSwap"] ?: -1} " +
                         "residentAnonKiB=${usage["RssAnon"] ?: -1} residentFileKiB=${usage["RssFile"] ?: -1} " +
                         "residentSharedKiB=${usage["RssShmem"] ?: -1} androidPssKiB=${if (playing) -1 else pss} " +
@@ -487,7 +496,16 @@ class BotEngineService : Service() {
             }
             val state = livePoll?.values?.let { observeSnapshot(it, SystemClock.elapsedRealtime()) } ?: snapshot()
             if (!enteredGameplay && state.matchConstructed && state.simulationInputReady) {
-                if (reportedRoundEnd == null) EngineRuntime.reuseFreedMemoryDuringPlay()
+                if (reportedRoundEnd == null) {
+                    val reserve = memoryReserveKiB
+                    val kernelMemory = KernelMemoryHeadroom.read()
+                    if (kernelMemory?.belowReserve(reserve) == true) {
+                        EngineRuntime.journal("BOT_ALLOCATOR phase=match_start reuse=false reason=kernel_memory_pressure " +
+                            "availableKiB=${kernelMemory.availableKiB} reserveKiB=$reserve")
+                    } else {
+                        EngineRuntime.reuseFreedMemoryDuringPlay()
+                    }
+                }
                 enteredGameplay = true
                 nextMemorySample = 0L
                 nextNativeSample = 0L
@@ -569,7 +587,7 @@ class BotEngineService : Service() {
     private fun play() {
         try {
             val readStarted = SystemClock.elapsedRealtime()
-            val state = EngineRuntime.playState()
+            val state = EngineRuntime.playState(afterFrame = lastPlayFrame)
             observeHostStall("play_state", readStarted)
             val now = SystemClock.elapsedRealtime()
             if (state?.defendingFreeKick == true) {
@@ -584,7 +602,7 @@ class BotEngineService : Service() {
                 if (lastPlayAt?.let { now - it >= 250 } != false) setStick(BotStick())
                 if (now >= nextPlaySample) {
                     nextPlaySample = now + 3000
-                    EngineRuntime.journal("BOT_PLAY_WAIT state=${if (state == null) "unavailable" else "no_new_frame"}")
+                    EngineRuntime.journal("BOT_PLAY_WAIT state=no_new_readable_frame")
                 }
                 return
             }

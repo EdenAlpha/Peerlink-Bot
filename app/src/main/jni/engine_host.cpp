@@ -1166,7 +1166,7 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
 }
 
 JNIEXPORT jintArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativePlayState(
-        JNIEnv *env, jobject, jlong base) {
+        JNIEnv *env, jobject, jlong base, jint after_frame) {
     if (!valid(base) || !g_match_stage || !g_settings_sync_complete) return nullptr;
     constexpr unsigned kPlayers = 22;
     constexpr unsigned kHeaderSize = 12;
@@ -1177,6 +1177,9 @@ JNIEXPORT jintArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativePlaySt
         if (!lock.manager || !match || *reinterpret_cast<uint8_t *>(match + 0x138) != 17) return nullptr;
         const auto readiness = input_readiness();
         if (!readiness.ready()) return nullptr;
+        // The bot has already acted on this frame. Avoid reading the players
+        // and ball again while the command controller is waiting to advance.
+        if (readiness.frame == static_cast<uint32_t>(after_frame)) return nullptr;
         auto reject = [&](const char *reason, unsigned detail = 0) -> jintArray {
             static uint64_t next_sample = 0; // EngineRuntime calls this on one thread.
             const uint64_t now = monotonic_ms();

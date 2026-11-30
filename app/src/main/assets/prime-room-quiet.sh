@@ -47,7 +47,7 @@ remove_files() {
     "$work/ledger" "$work/report" "$work/candidates" "$work/confirmed" "$work/lru" \
     "$work/worker" "$work/engine-start" "$work/hold.sh"
   rm -f "$work/selection.sh" "$work/package-freeze.sh" "$work/prepared" \
-    "$work/live" "$work/native-jobs" "$work/pending"
+    "$work/live" "$work/native-jobs" "$work/pending" "$work/shared-states"
   rmdir "$work"
 }
 
@@ -123,13 +123,24 @@ private_app_process() {
 may_pause() {
   local kind=$1 uid=$2 pid=$3 name=$4 state=$5 adj=$6 pkg=${4%%:*}
   if [ "$kind" = shared ]; then
+    [ "$adj" -ge 500 ] || return 1
     private_app_process "$pkg" "$uid" "$pid" "$name" || return 1
     if [ "$adj" -ge 900 ]; then
       case "$state" in CAC|CACC|CRE|CEM|unknown) return 0 ;; *) return 1 ;; esac
     fi
     # For an active service with its own package process, use the same
     # service and provider dependency checks as a non-shared system app.
-    [ "$state" = SVC ] && [ "$adj" -ge 500 ] || return 1
+    if [ "$state" = unknown ]; then
+      # The process snapshot has no Android state. Check this PID's state,
+      # since the UID's state also covers system_server and other apps.
+      if [ "$checked_shared_states" = 0 ]; then
+        checked_shared_states=1
+        managed_processes > "$work/shared-states"
+      fi
+      state=$(awk -v uid="$uid" -v pid="$pid" -v name="$name" \
+        '$1 == uid && $2 == pid && $3 == name {print $4;exit}' "$work/shared-states")
+    fi
+    [ "$state" = SVC ] || return 1
     kind=system
   fi
   if [ "$state" = unknown ]; then
@@ -166,6 +177,7 @@ may_pause() {
 
 freeze_processes() {
   local uid pid name ticks group frozen state kind key identity tier adj option google=''
+  local checked_shared_states=0
   local previous_seen="$seen"
   active || return 0
   if [ "$1" = initial ]; then
