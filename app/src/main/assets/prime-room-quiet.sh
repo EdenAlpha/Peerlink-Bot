@@ -1,4 +1,6 @@
-# Runs under the authenticated Prime shell. Android can thaw a process when it needs it.
+# One pre-match pass. During play the worker only waits for its owner to release the hold.
+[ ! -f "${0%/*}/selection.sh" ] || . "${0%/*}/selection.sh" || exit 1
+[ ! -f "${0%/*}/package-freeze.sh" ] || . "${0%/*}/package-freeze.sh" || exit 1
 mode=$1
 lease_id=$2
 engine_pid=$3
@@ -44,6 +46,8 @@ remove_files() {
   rm -f "$work/plan" "$work/until" "$work/until.new" "$work/stop" "$work/done" \
     "$work/ledger" "$work/report" "$work/candidates" "$work/confirmed" "$work/lru" \
     "$work/worker" "$work/engine-start" "$work/hold.sh"
+  rm -f "$work/packages" "$work/enabled" "$work/states" "$work/eligible" "$work/staged" "$work/selection.sh" "$work/package-freeze.sh" "$work/prepared"
+  rm -f "$work/held-uids" "$work/live" "$work/groups" "$work/native-ps" "$work/native-jobs"
   rmdir "$work"
 }
 
@@ -118,10 +122,14 @@ may_pause() {
   case "$adj" in ''|*[!0-9]*) return 1 ;; esac
   [ "$adj" -le 999 ] || return 1
   if [ "$kind" = shared ]; then
-    [ "$adj" -ge 900 ] || return 1
-    case "$state" in CAC|CACC|CRE|CEM|unknown) ;; *) return 1 ;; esac
-    private_app_process "$pkg" "$uid" "$pid" "$name"
-    return
+    private_app_process "$pkg" "$uid" "$pid" "$name" || return 1
+    if [ "$adj" -ge 900 ]; then
+      case "$state" in CAC|CACC|CRE|CEM|unknown) return 0 ;; *) return 1 ;; esac
+    fi
+    # For an active service with its own package process, use the same
+    # service and provider dependency checks as a non-shared system app.
+    [ "$state" = SVC ] && [ "$adj" -ge 500 ] || return 1
+    kind=system
   fi
   if [ "$state" = unknown ]; then
     state=$(timeout 2 am get-uid-state "$uid") || return 1
@@ -160,9 +168,9 @@ may_pause() {
   esac
 }
 
-watch() {
+freeze_processes() {
   local uid pid name ticks group frozen state kind key google previous_google=''
-  while active; do
+  if active; then
     google=''
     managed_processes | awk '
       FILENAME != "-" { eligible[$1, $2] = $3; next }
@@ -193,15 +201,34 @@ watch() {
       may_pause "$kind" "$uid" "$pid" "$name" "$state" || continue
       active || break
       start_ticks "$pid" && [ "$process_start" = "$ticks" ] || continue
-      if timeout 2 am freeze "$pid"; then
-        grep -Fxq "$key" "$work/ledger" || printf '%s\n' "$key" >> "$work/ledger"
+      # A held package cannot relaunch. For a separate background process use
+      # Android's lifetime hold when both ownership and restoration are known.
+      local option=''
+      if [ "${sticky:-0}" = 1 ] && [ "$kind" != google ] && [ "$kind" != google-shared ]; then
+        printf '%s %s %s\n' "$boot_id" "$pid" "$ticks" > "$freeze_store/pid.$pid" || continue
+        option=--sticky
+      fi
+      grep -Fxq "$key" "$work/ledger" || printf '%s\n' "$key" >> "$work/ledger"
+      if timeout 2 am freeze ${option:+"$option"} "$pid"; then
         printf 'Match pause requested for %s (PID %s)\n' "$name" "$pid"
       else
         printf 'Android rejected the pause request for %s (PID %s)\n' "$name" "$pid"
       fi
     done < "$work/candidates"
-    wait_for_next_sweep || break
-  done
+    # Read back the kernel state once after Android has had time to apply the
+    # asynchronous requests. Never enumerate processes again during play.
+    sleep 1
+    while read -r uid pid name state kind; do
+      start_ticks "$pid" || continue
+      key="$pid $process_start $name"
+      grep -Fxq "$key" "$work/ledger" || continue
+      group="/sys/fs/cgroup/uid_$uid/pid_$pid"
+      if grep -Fxq 'frozen 1' "$group/cgroup.events" 2>/dev/null; then
+        printf '%s\n' "$key" >> "$work/confirmed"
+        printf 'Match pause confirmed for %s (PID %s)\n' "$name" "$pid"
+      fi
+    done < "$work/candidates"
+  fi
 }
 
 release() {
@@ -209,11 +236,19 @@ release() {
   while read -r pid ticks name; do
     start_ticks "$pid" && [ "$process_start" = "$ticks" ] || continue
     if timeout 2 am unfreeze "$pid"; then
+      if [ "${owns_store:-0}" = 1 ]; then rm -f "$freeze_store/pid.$pid"; fi
       printf 'Match pause released for %s (PID %s)\n' "$name" "$pid"
     else
       failed=1
     fi
   done < "$work/ledger"
+  if [ "${owns_store:-0}" = 1 ]; then
+    if ! restore_freeze_store; then
+      sleep 1
+      restore_freeze_store || failed=1
+    fi
+    flock -u 0 <&9
+  fi
   printf 'Match app hold finished processRequests=%s releaseErrors=%s\n' \
     "$(awk 'END { print NR+0 }' "$work/ledger")" "$failed"
   if [ -e "$work/stop" ]; then
@@ -246,19 +281,46 @@ case "$mode" in
     trap release EXIT
     IFS= read -r engine_start < "$work/engine-start" && active || exit 1
     start_ticks "$$" && printf '%s %s\n' "$$" "$process_start" > "$work/worker" || exit 1
-    while active; do
+    owns_store=0; sticky=0; boot_id=''
+    if command -v lock_freeze_store >/dev/null; then
+      if command -v flock >/dev/null; then
+        for retry in 1 2 3 4 5 6 7 8 9 10; do
+          active || break
+          if lock_freeze_store; then owns_store=1; break; fi
+          sleep 1
+        done
+      fi
+      if [ "$owns_store" = 1 ] && active; then
+        if restore_freeze_store; then
+          if ! hold_packages; then echo 'Package freeze incomplete'; fi
+          IFS= read -r boot_id 2>/dev/null < /proc/sys/kernel/random/boot_id || boot_id=''
+          hold_native_jobs || echo 'Native job controls unavailable'
+          if [ -n "$boot_id" ] && am help 2>/dev/null | grep -F -- 'freeze [--sticky]' >/dev/null; then sticky=1; fi
+        else
+          echo 'Previous package restore is pending'
+        fi
+      else
+        echo 'Package hold unavailable; proceeding with the one-time Android process pass'
+      fi
+    fi
+    for attempt in 1 2; do
+      active || break
       if room_packages quiet-plan > "$work/plan"; then
         awk 'NF == 3 {n[$3]++} END {printf "Match app checks cover apps=%d system=%d shared=%d google=%d\n", n["app"], n["system"], n["shared"], n["google"]+n["google-shared"]}' "$work/plan"
-        watch
+        freeze_processes
         break
       fi
       echo 'Match app hold package scan failed. Retrying while the lease is active.'
       wait_for_next_sweep || break
     done
+    : > "$work/prepared"
+    echo 'Pre-match freeze pass complete'
+    while active; do sleep 2; done
     ;;
   renew)
     IFS= read -r engine_start 2>/dev/null < "$work/engine-start" &&
       worker_alive && active && renew || exit 1
+    if [ -f "$work/prepared" ]; then echo prepared; fi
     ;;
   stop)
     [ -d "$work" ] || exit 0
@@ -266,12 +328,19 @@ case "$mode" in
     for interval in 1 2 3 4 5 6 7; do
       [ ! -d "$work" ] && exit 0
       [ -e "$work/done" ] && break
+      if [ -s "$work/worker" ] && ! worker_alive; then
+        if command -v recover_match_freeze >/dev/null; then
+          recover_match_freeze || exit 1
+        fi
+        : > "$work/done"
+        break
+      fi
       sleep 1
     done
     if [ -s "$work/confirmed" ]; then
       awk '{print "Android confirmed paused", $3, "(PID " $1 ")"}' "$work/confirmed"
     fi
-    tail -30 "$work/report"
+    if [ -f "$work/report" ]; then cat "$work/report"; fi
     if [ -e "$work/done" ]; then remove_files; else echo 'Match app hold release requested'; fi
     ;;
   *) exit 2 ;;

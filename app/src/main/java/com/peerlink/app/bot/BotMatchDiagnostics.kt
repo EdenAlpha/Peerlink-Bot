@@ -13,6 +13,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -40,6 +41,8 @@ internal object BotMatchDiagnostics {
     private var lastHeapRelease: Pair<String, Int>? = null
     private var memoryGuard: Job? = null
     private val guardLock = Any()
+    private val recoveryChecked = AtomicBoolean(false)
+    private val activeHolds = java.util.concurrent.atomic.AtomicInteger()
     @Volatile private var cleanupRoom: CleanupRoom? = null
 
     private fun directory(ctx: Context) = File(ctx.filesDir, DIRECTORY)
@@ -67,10 +70,12 @@ internal object BotMatchDiagnostics {
 
     enum class RamCleanup { COMPLETED, INCOMPLETE, PRIME_UNAVAILABLE }
 
-    fun startMemoryGuard(ctx: Context, id: String, scope: CoroutineScope) = synchronized(guardLock) {
+    fun startMemoryGuard(ctx: Context, id: String, scope: CoroutineScope, reclaim: Boolean = true) = synchronized(guardLock) {
         require(validId.matches(id))
         memoryGuard?.cancel()
         cleanupRoom = CleanupRoom(ctx.applicationContext, id, scope)
+        memoryGuard = null
+        if (!reclaim) return@synchronized
         memoryGuard = scope.launch {
             try {
                 val manager = ctx.getSystemService(ActivityManager::class.java)
@@ -118,57 +123,82 @@ internal object BotMatchDiagnostics {
         memoryGuard = null
     }
 
-    /** A new lease for each game, including rematches in the same cleared room. */
-    fun keepOtherAppsQuiet(pid: Int): Job? {
+    class MatchHold(val job: Job, val prepared: CompletableDeferred<Unit>)
+
+    fun recoverFrozenApps(ctx: Context) {
+        if (activeHolds.get() != 0 || !recoveryChecked.compareAndSet(false, true)) return
+        val result = runCatching {
+            val script = ctx.assets.open("prime-match-freeze.sh").bufferedReader().use { it.readText() }
+            BotPerfetto.shell("$script\nrecover_match_freeze", 90_000)
+        }.getOrNull()
+        if (result?.ok != true || result.output.contains("store busy")) recoveryChecked.set(false)
+        if (result != null && result.output.isNotBlank())
+            AppState.appendLog("[PRIME-MATCH] Recovery: ${result.output.takeLast(1000)}")
+    }
+
+    /** Stage the scripts separately to stay below Prime's per-request wire limit. */
+    fun keepOtherAppsQuiet(pid: Int): MatchHold? {
         val room = cleanupRoom ?: return null
-        return room.scope.launch {
+        val prepared = CompletableDeferred<Unit>()
+        activeHolds.incrementAndGet()
+        val job = room.scope.launch {
             if (cleanupRoom !== room || EngineHost.roundEnd(pid) != null) return@launch
             val ctx = room.context
             val id = BotHeapRecording.newId()
-            val script = ctx.assets.open("prime-room-quiet.sh").bufferedReader().use { it.readText() }
-            val selection = ctx.assets.open("prime-room-packages.sh").bufferedReader().use { it.readText() }
             val work = "/data/local/tmp/peerlink-room-quiet-$id"
             val path = "$work/hold.sh"
-            val stage = """
-                umask 077
-                mkdir '$work' || exit 1
-                cat > '$path' <<'PEERLINK_ROOM_HOLD'
-            """.trimIndent() + "\n$selection\n$script\nPEERLINK_ROOM_HOLD\n" +
-                "if [ \"\$?\" != 0 ]; then rm -f '$path'; rmdir '$work'; exit 1; fi\n"
-            fun command(mode: String): PrimeExecResult {
-                val run = "exec sh '$path' $mode $id $pid"
-                val shell = when (mode) {
-                    "start" -> stage + run
-                    "stop" -> "[ ! -f '$path' ] || $run"
-                    else -> "[ -f '$path' ] && $run"
-                }
-                return GodModeManager.runRoomAppHold(shell)
-            }
-
+            fun shell(cmd: String) = GodModeManager.runRoomAppHold(cmd)
+            fun command(mode: String) = shell("[ -f '$path' ] && exec sh '$path' $mode $id $pid")
+            var staged = false
             try {
+                if (!shell("umask 077 && mkdir '$work'").ok) return@launch
+                for ((asset, name) in listOf("prime-room-packages.sh" to "selection.sh",
+                        "prime-match-freeze.sh" to "package-freeze.sh", "prime-room-quiet.sh" to "hold.sh")) {
+                    val bytes = ctx.assets.open(asset).use { it.readBytes() }
+                    val encoded = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                    for ((index, chunk) in encoded.chunked(8192).withIndex()) {
+                        val write = if (index == 0) ">" else ">>"
+                        if (!shell("umask 077; printf %s '$chunk' | base64 -d $write '$work/$name'").ok) {
+                            record(ctx, room.reportId, "Pre-match freeze could not stage $name")
+                            return@launch
+                        }
+                    }
+                }
+                staged = true
                 val started = command("start")
                 record(ctx, room.reportId, "Match app hold start pid=$pid exit=${started.exitCode} ${started.output.take(1000)}")
-                if (!started.ok) {
-                    if (!isActive || cleanupRoom !== room || EngineHost.roundEnd(pid) != null) return@launch
-                    val recovered = command("renew")
-                    record(ctx, room.reportId, "Match app hold recovery pid=$pid exit=${recovered.exitCode}")
-                    if (!recovered.ok) return@launch
-                }
+                if (!started.ok && !command("renew").ok) return@launch
                 while (isActive && cleanupRoom === room && EngineHost.roundEnd(pid) == null) {
-                    delay(8_000)
+                    delay(if (prepared.isCompleted) 8_000L else 1_000L)
                     if (cleanupRoom !== room || EngineHost.roundEnd(pid) != null) break
-                    if (!command("renew").ok) {
+                    val lease = command("renew")
+                    if (!lease.ok) {
                         record(ctx, room.reportId, "Match app hold lease renewal failed pid=$pid")
                         break
                     }
+                    if (!prepared.isCompleted && lease.output.lineSequence().any { it == "prepared" }) {
+                        record(ctx, room.reportId, "Pre-match freeze pass finished pid=$pid")
+                        prepared.complete(Unit)
+                    }
                 }
             } finally {
+                prepared.complete(Unit)
                 withContext(NonCancellable) {
-                    val finished = command("stop")
-                    record(ctx, room.reportId, "Match app hold stop pid=$pid exit=${finished.exitCode}\n${finished.output}")
+                    if (staged) {
+                        val finished = command("stop")
+                        record(ctx, room.reportId, "Match app hold stop pid=$pid exit=${finished.exitCode}\n${finished.output}")
+                        recoveryChecked.set(false)
+                    } else {
+                        shell("rm -f '$path' '$work/selection.sh' '$work/package-freeze.sh'; rmdir '$work'")
+                    }
                 }
             }
         }
+        job.invokeOnCompletion {
+            activeHolds.decrementAndGet()
+            prepared.complete(Unit)
+        }
+        return MatchHold(job, prepared)
     }
 
     @Synchronized fun reclaimBeforeRoom(ctx: Context, id: String): RamCleanup {

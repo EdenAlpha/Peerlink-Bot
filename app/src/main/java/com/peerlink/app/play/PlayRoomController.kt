@@ -140,6 +140,8 @@ object PlayRoomController {
                     }
                     BotMatchDiagnostics.startMemoryGuard(ctx, cleanupId, io)
                     preparationNote(cleanupNote ?: "Opening the bot’s room…")
+                } else if (com.peerlink.app.godmode.PrimeClient.isAlive(timeoutMs = 350)) {
+                    BotMatchDiagnostics.startMemoryGuard(ctx, BotHeapRecording.newId(), io, reclaim = false)
                 }
                 val verify: ((Int) -> Unit)? = recording?.let { id ->
                     heapNote = BotHeapRecording.prepare(ctx, id)
@@ -180,7 +182,7 @@ object PlayRoomController {
             } catch (t: Throwable) {
                 _state.value = RoomState.Failed(t.message ?: "Room creation failed.", cleanup)
             } finally {
-                if (!opened && cleanup) {
+                if (!opened) {
                     BotMatchDiagnostics.stopMemoryGuard()
                     recording?.let { id -> runCatching { BotHeapRecording.finish(ctx, id, "preparation_ended") } }
                 }

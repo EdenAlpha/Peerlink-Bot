@@ -160,6 +160,9 @@ esac
             stage = (f"umask 077\nmkdir '{self.work}' || exit 1\n"
                      f"cat > '{path}' <<'PEERLINK_ROOM_HOLD'\n" + self.script.read_text() +
                      "\nPEERLINK_ROOM_HOLD\n")
+            for name in ("package-freeze.sh", "selection.sh"):
+                if (self.root / name).exists():
+                    stage += f"cp '{self.root/name}' '{self.work/name}' || exit 1\n"
             command = stage + run
         elif mode == "stop":
             command = f"[ ! -f '{path}' ] || {run}"
@@ -217,6 +220,8 @@ esac
             (1000, 217, "com.vendor.persistent", "CEM", 950, "shared"),
             (10816, 218, "com.vendor.visible", "TOP", 0, "system"),
             (10817, 219, "com.vendor.noaccess", "CEM", 950, "system"),
+            (1000, 220, "com.vendor.sync:worker", "SVC", 500, "shared"),
+            (1000, 221, "com.vendor.dependency", "SVC", 500, "shared"),
         ]
         lru = self.root / "lru"
         lru.write_text("  # 0: vis TOP LCMNF 110:com.peerlink.app:botengine/u0a319\n")
@@ -236,6 +241,7 @@ esac
                 (self.root / f"owner-{pkg}").write_text(
                     f"  {label} UID {uid} ProcessRecord{{abc {pid}:{name}/{uid}}}\n"
                     f"    packageList={{{pkg}{previous}}}\n")
+        (self.root / "bindings-com.vendor.dependency").write_text("ConnectionRecord{abc}\n")
         (self.root / "bindings-com.vendor.bound").write_text("ConnectionRecord{abc}\n")
         (self.root / "providers-com.vendor.provider").write_text("  -> ProcessRecord{a}\n")
         self.command("am", """printf '%s\\n' "$*" >> calls
@@ -249,19 +255,64 @@ case "$1" in
   *) exit 1 ;;
 esac
 """)
-        self.run_hold("start")
-        self.wait_for((self.work / "candidates").exists)
         with lru.open("a") as table:
             for uid, pid, name, state, _, _ in packages:
                 printed_uid = str(uid) if uid < 10000 else f"u0a{uid-10000}"
                 table.write(f"  #{pid}: cch {state} ------ {pid}:{name}/{printed_uid}\n")
+        self.run_hold("start")
         self.wait_for(lambda: "pause confirmed for com.vendor.voice:helper" in (self.work / "report").read_text())
         self.run_hold("stop")
         calls = self.calls.read_text().splitlines()
-        expected = {"211", "212", "215"}
+        expected = {"211", "212", "215", "220"}
         self.assertEqual({line.split()[1] for line in calls if line.startswith("freeze ")}, expected)
         self.assertEqual({line.split()[1] for line in calls if line.startswith("unfreeze ")}, expected)
         self.assertFalse(any(line.startswith("get-uid-state") for line in calls))
+
+    def test_combined_match_preparation_holds_once_and_restores_on_engine_death(self):
+        package_script = ASSET.with_name("prime-match-freeze.sh").read_text().replace(
+            "/data/local/tmp/peerlink-match-freeze-v1", str(self.root / "package-store"))
+        (self.root / "package-freeze.sh").write_text(package_script)
+        (self.root / "selection.sh").write_text("""room_packages() {
+          echo "plan $1" >> calls
+          case "$1" in
+            freeze-plan) echo 'com.example.quiet 10400 private' ;;
+            quiet-plan) echo '10253 com.zhiliaoapp.musically.go app' ;;
+          esac
+        }""")
+        (self.root / "enabled").write_text("0")
+        self.command("pm", """case "$1" in
+           list) echo package:com.example.quiet ;;
+           disable-user) echo 3 > enabled; echo 'Package com.example.quiet new state: disabled-user' ;;
+           default-state) echo 0 > enabled; echo 'Package com.example.quiet new state: default' ;;
+           *) exit 1 ;;
+        esac""")
+        am = self.root / "am"
+        am.write_text(am.read_text().replace('case "$*" in', '''case "$*" in
+          'get-current-user') echo 0 ;;
+          'stop-app --user 0 com.example.quiet') : ;;
+'''))
+        self.command("cmd", "exit 1")
+        dumpsys = self.root / "dumpsys"
+        dumpsys.write_text(dumpsys.read_text().replace('case "$4" in', """if [ "$3" = package ]; then
+          echo Packages:
+          echo '  Package [com.peerlink.app] (x):'
+          echo '    User 0: installed=true enabled=0'
+          echo '  Package [com.example.quiet] (y):'
+          echo "    User 0: installed=true enabled=$(cat enabled)"
+          exit 0
+        fi
+        case "$4" in"""))
+        self.run_hold("start")
+        self.wait_for((self.work / "prepared").exists)
+        self.assertEqual((self.root / "enabled").read_text().strip(), "3")
+        self.assertIn("prepared", self.run_hold("renew").stdout)
+        self.run_hold("renew")
+        self.assertEqual(self.calls.read_text().count("plan quiet-plan"), 1)
+        self.assertEqual(self.calls.read_text().count("plan freeze-plan"), 1)
+        (self.root / "proc/110/stat").unlink()
+        self.wait_for(lambda: not self.work.exists())
+        self.assertEqual((self.root / "enabled").read_text().strip(), "0")
+        self.assertIn("unfreeze 201", self.calls.read_text())
 
     def test_start_acknowledges_even_while_android_package_lookup_is_blocked(self):
         self.env["WAIT_FOR_PLAN"] = "1"

@@ -360,7 +360,7 @@ private fun MatchRoomCard(
                     modifier = Modifier.testTag("bot-clear-ram")) {
                     onCreateRoom(true)
                 }
-                Text("Prime clears background apps, watches RAM during play, and saves match diagnostics.",
+                Text("With Prime connected, both room buttons hold background apps before kickoff and restore them after play. Clear RAM also saves match diagnostics.",
                     color = PL.inkSoft, fontSize = 11.5.sp, lineHeight = 17.sp)
             }
         }

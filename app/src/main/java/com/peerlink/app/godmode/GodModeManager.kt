@@ -569,6 +569,7 @@ object GodModeManager {
             }
             updateSetupSnapshot(primeServerAlive = alive)
             syncIdleStateFromSetup()
+            if (alive) com.peerlink.app.bot.BotMatchDiagnostics.recoverFrozenApps(appContext)
             if (alive && prefs().getBoolean(KEY_RESTORE_PENDING, false) &&
                 !AppState.isRunning.get() &&
                 _state.value != State.PRIME_MODE_ACTIVE &&
