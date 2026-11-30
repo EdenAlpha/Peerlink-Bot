@@ -39,6 +39,7 @@ internal object EngineRuntime {
     }
     private var heartbeatStarted = false
     @Volatile private var trimEngineCache = false
+    private var reusingFreedMemory = false // Accessed on the runtime thread.
 
     private val nativeAvailable = try {
         System.loadLibrary("peerlinkbackend")
@@ -461,6 +462,24 @@ internal object EngineRuntime {
         val loaded = base
         if (nativeAvailable && trimEngineCache && loaded != 0L) nativeReclaimMatchPool(loaded)
     }
+    fun reuseFreedMemoryDuringPlay() = onRuntime {
+        if (base == 0L || reusingFreedMemory) return@onRuntime
+        reusingFreedMemory = nativeSetEagerMemoryRelease(false)
+        journal("BOT_ALLOCATOR phase=match_start reuse=$reusingFreedMemory")
+    }
+
+    fun finishMemoryReuse(reason: String) {
+        runtime.execute {
+            if (!reusingFreedMemory) return@execute
+            val restored = nativeSetEagerMemoryRelease(true)
+            if (restored) {
+                reusingFreedMemory = false
+                if (reason == "round_end") releaseUnusedMemory(reason)
+            }
+            journal("BOT_ALLOCATOR phase=$reason reuse=$reusingFreedMemory eagerRestored=$restored")
+        }
+    }
+
     fun releaseUnusedMemory(trigger: String) = onRuntime {
         val started = android.os.SystemClock.elapsedRealtime()
         val engineCacheDropped = if (trimEngineCache) nativeReleaseEngineCache(base) else -3L
@@ -509,6 +528,7 @@ internal object EngineRuntime {
     private external fun nativeSnapshot(base: Long, passive: Boolean): LongArray
     private external fun nativeAdvanceMatch(base: Long, controllerAllowed: Boolean): Int
     private external fun nativeReleaseUnusedMemory(): Int
+    private external fun nativeSetEagerMemoryRelease(eager: Boolean): Boolean
     private external fun nativeSetupMemoryGroups(baseline: Boolean, last: Boolean): String
     private external fun nativeHeapRecordingProbe(bytes: Int): Boolean
     private external fun nativeReleaseReadWindow(fd: Int, offset: Long, length: Long): Boolean

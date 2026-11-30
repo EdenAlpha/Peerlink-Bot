@@ -13,7 +13,6 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -123,8 +122,6 @@ internal object BotMatchDiagnostics {
         memoryGuard = null
     }
 
-    class MatchHold(val job: Job, val prepared: CompletableDeferred<Unit>)
-
     fun recoverFrozenApps(ctx: Context) {
         if (activeHolds.get() != 0 || !recoveryChecked.compareAndSet(false, true)) return
         val result = runCatching {
@@ -137,9 +134,8 @@ internal object BotMatchDiagnostics {
     }
 
     /** Stage the scripts separately to stay below Prime's per-request wire limit. */
-    fun keepOtherAppsQuiet(pid: Int): MatchHold? {
+    fun keepOtherAppsQuiet(pid: Int): Job? {
         val room = cleanupRoom ?: return null
-        val prepared = CompletableDeferred<Unit>()
         activeHolds.incrementAndGet()
         val job = room.scope.launch {
             if (cleanupRoom !== room || EngineHost.roundEnd(pid) != null) return@launch
@@ -168,21 +164,21 @@ internal object BotMatchDiagnostics {
                 val started = command("start")
                 record(ctx, room.reportId, "Match app hold start pid=$pid exit=${started.exitCode} ${started.output.take(1000)}")
                 if (!started.ok && !command("renew").ok) return@launch
+                var prepared = false
                 while (isActive && cleanupRoom === room && EngineHost.roundEnd(pid) == null) {
-                    delay(if (prepared.isCompleted) 8_000L else 1_000L)
+                    delay(if (prepared) 8_000L else 1_000L)
                     if (cleanupRoom !== room || EngineHost.roundEnd(pid) != null) break
                     val lease = command("renew")
                     if (!lease.ok) {
                         record(ctx, room.reportId, "Match app hold lease renewal failed pid=$pid")
                         break
                     }
-                    if (!prepared.isCompleted && lease.output.lineSequence().any { it == "prepared" }) {
-                        record(ctx, room.reportId, "Pre-match freeze pass finished pid=$pid")
-                        prepared.complete(Unit)
+                    if (!prepared && lease.output.lineSequence().any { it == "prepared" }) {
+                        record(ctx, room.reportId, "Initial match process pause finished pid=$pid")
+                        prepared = true
                     }
                 }
             } finally {
-                prepared.complete(Unit)
                 withContext(NonCancellable) {
                     if (staged) {
                         val finished = command("stop")
@@ -194,11 +190,8 @@ internal object BotMatchDiagnostics {
                 }
             }
         }
-        job.invokeOnCompletion {
-            activeHolds.decrementAndGet()
-            prepared.complete(Unit)
-        }
-        return MatchHold(job, prepared)
+        job.invokeOnCompletion { activeHolds.decrementAndGet() }
+        return job
     }
 
     @Synchronized fun reclaimBeforeRoom(ctx: Context, id: String): RamCleanup {

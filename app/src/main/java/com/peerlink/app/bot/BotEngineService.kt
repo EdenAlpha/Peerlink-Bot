@@ -252,6 +252,7 @@ class BotEngineService : Service() {
             matchPriority.update(0, SystemClock.elapsedRealtime())
             automaticPlay = false
             stopPlaying()
+            EngineRuntime.finishMemoryReuse("round_end")
         }
     }
 
@@ -342,6 +343,7 @@ class BotEngineService : Service() {
                     } }.getOrDefault(emptyMap())
                     val memory = ActivityManager.MemoryInfo()
                     getSystemService(ActivityManager::class.java).getMemoryInfo(memory)
+                    if (playing && memory.lowMemory) EngineRuntime.finishMemoryReuse("android_low_memory")
                     val phase = when {
                         playing -> "match_play"
                         inSetup -> "team_setup"
@@ -485,7 +487,9 @@ class BotEngineService : Service() {
             }
             val state = livePoll?.values?.let { observeSnapshot(it, SystemClock.elapsedRealtime()) } ?: snapshot()
             if (!enteredGameplay && state.matchConstructed && state.simulationInputReady) {
+                if (reportedRoundEnd == null) EngineRuntime.reuseFreedMemoryDuringPlay()
                 enteredGameplay = true
+                nextMemorySample = 0L
                 nextNativeSample = 0L
             }
             sampleDiagnostics(state)

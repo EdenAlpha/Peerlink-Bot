@@ -1407,6 +1407,14 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeReleaseUnus
     return (g_eager_memory_release ? 2 : 0) | (mallopt(option, 0) ? 1 : 0);
 }
 
+JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSetEagerMemoryRelease(
+        JNIEnv *, jobject, jboolean eager) {
+    // Bionic's normal decay lets allocations reuse recently freed pages.
+    if (!mallopt(M_DECAY_TIME, eager ? 0 : 1)) return JNI_FALSE;
+    g_eager_memory_release = eager;
+    return JNI_TRUE;
+}
+
 // A named sample for the optional profiler. Touch one byte and release it before room creation.
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeHeapRecordingProbe(
         JNIEnv *, jobject, jint bytes) {

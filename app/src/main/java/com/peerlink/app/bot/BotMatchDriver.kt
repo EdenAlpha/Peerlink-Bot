@@ -3,6 +3,7 @@ package com.peerlink.app.bot
 import com.peerlink.app.core.AppState
 import com.peerlink.app.service.PeerBotService
 import kotlin.concurrent.thread
+import kotlinx.coroutines.Job
 
 /**
  * Bot mode step 3 -- the state-driven driver (v2, 2026-10-15 late).
@@ -129,7 +130,7 @@ object BotMatchDriver {
         val self = gate.uid
         val pid = EngineHost.enginePid
         var connectingStart = 0L
-        var appHold: BotMatchDiagnostics.MatchHold? = null
+        var appHold: Job? = null
         fun lostEngine(): CompletedRoomMatch? =
             if (running && EngineHost.roundEnd(pid) == RoomRoundEnd.ENGINE_STOPPED)
                 CompletedRoomMatch(RoomRoundEnd.ENGINE_STOPPED, connectingStart.takeIf { it > 0 } ?: previous?.sessionStart ?: 0L)
@@ -176,11 +177,6 @@ object BotMatchDriver {
                     "-- the session's address list will carry the true id")
             }
             appHold = BotMatchDiagnostics.keepOtherAppsQuiet(pid)
-            if (appHold != null && !appHold.prepared.isCompleted) {
-                status("Freezing background apps before the bot is ready…")
-                while (running && EngineHost.roundEnd(pid) == null && !appHold.prepared.isCompleted) Thread.sleep(150)
-                if (!running || EngineHost.roundEnd(pid) != null) return lostEngine()
-            }
             status("your game joined -- the bot is firing its half")
 
             // -- entry side (creator = HOME / leader). Retried; never fatal.
@@ -424,7 +420,7 @@ object BotMatchDriver {
             }
             throw error
         } finally {
-            appHold?.job?.cancel()
+            appHold?.cancel()
         }
         return null
     }

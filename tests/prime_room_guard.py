@@ -82,13 +82,14 @@ class PrimeRoomQuietTest(unittest.TestCase):
             (group / "cgroup.freeze").write_text("1\n" if pid == 205 else "0\n")
             (group / "cgroup.events").write_text("populated 1\nfrozen 0\n")
         self.command("ps", """cat <<'LIST'
-UID PID NAME
-10253 201 com.zhiliaoapp.musically.go:worker
-10400 202 com.example.quiet
-10401 203 com.example.top
-10111 204 com.google.android.gms
-10253 205 com.zhiliaoapp.musically.go:cached
+UID PID PPID NAME
+10253 201 1 com.zhiliaoapp.musically.go:worker
+10400 202 1 com.example.quiet
+10401 203 1 com.example.top
+10111 204 1 com.google.android.gms
+10253 205 1 com.zhiliaoapp.musically.go:cached
 LIST
+[ ! -f new-processes ] || cat new-processes
 """)
         self.command("am", """printf '%s\n' "$*" >> calls
 case "$*" in
@@ -96,13 +97,16 @@ case "$*" in
   "get-uid-state "*) echo '10 (SERVICE)' ;;
   "freeze 201") echo 1 > cgroup/uid_10253/pid_201/cgroup.freeze ;;
   "freeze 202") echo 1 > cgroup/uid_10400/pid_202/cgroup.freeze ;;
-  "freeze 204")
-    echo 1 > cgroup/uid_10111/pid_204/cgroup.freeze
-    printf 'populated 1\nfrozen 1\n' > cgroup/uid_10111/pid_204/cgroup.events
+  "freeze 204"|"freeze 206"|"freeze 207")
+    for group in cgroup/uid_*/pid_"$2"; do
+      echo 1 > "$group/cgroup.freeze"
+      printf 'populated 1\nfrozen 1\n' > "$group/cgroup.events"
+    done
     ;;
   "unfreeze 201") echo 0 > cgroup/uid_10253/pid_201/cgroup.freeze ;;
   "unfreeze 202") echo 0 > cgroup/uid_10400/pid_202/cgroup.freeze ;;
-  "unfreeze 204") echo 0 > cgroup/uid_10111/pid_204/cgroup.freeze ;;
+  "unfreeze 204"|"unfreeze 206"|"unfreeze 207")
+    for group in cgroup/uid_*/pid_"$2"; do echo 0 > "$group/cgroup.freeze"; done ;;
   *) exit 1 ;;
 esac
 """)
@@ -209,6 +213,38 @@ esac
         self.assertIn("pause confirmed for com.google.android.gms", audit)
         self.assertIn("unfreeze 204", self.calls.read_text().splitlines())
 
+    def new_process(self, uid, pid, name):
+        self.stat(pid, pid)
+        (self.root / f"proc/{pid}/oom_score_adj").write_text("500\n")
+        group = self.root / f"cgroup/uid_{uid}/pid_{pid}"
+        group.mkdir()
+        (group / "cgroup.freeze").write_text("0\n")
+        with (self.root / "new-processes").open("a") as table:
+            table.write(f"{uid} {pid} 1 {name}\n")
+        return group
+
+    def test_catches_new_apps_without_pausing_google_when_the_game_is_a_client(self):
+        self.start_hold()
+        self.wait_for((self.work / "prepared").exists)
+        self.new_process(10111, 207, "com.google.android.gms")
+        self.new_process(10400, 206, "com.example.quiet")
+        self.wait_for(lambda: "freeze 206" in self.calls.read_text())
+        self.assertNotIn("freeze 207", self.calls.read_text())
+        self.run_hold("stop")
+        self.assertIn("unfreeze 206", self.calls.read_text())
+
+    def test_pauses_a_restarted_google_process_once_and_allows_android_to_wake_it(self):
+        self.env["GOOGLE_CLIENT"] = ""
+        self.start_hold()
+        self.wait_for((self.work / "prepared").exists)
+        group = self.new_process(10111, 207, "com.google.android.gms")
+        self.wait_for(lambda: "pause confirmed for com.google.android.gms (PID 207)" in (self.work / "report").read_text())
+        (group / "cgroup.freeze").write_text("0\n")
+        time.sleep(0.15)
+        self.run_hold("stop")
+        self.assertEqual(self.calls.read_text().splitlines().count("freeze 207"), 1)
+        self.assertIn("unfreeze 207", self.calls.read_text())
+
     def test_checks_live_system_processes_and_proves_ownership_for_system_uid(self):
         packages = [
             (10812, 211, "com.vendor.cache", "CEM", 900, "system"),
@@ -268,50 +304,29 @@ esac
         self.assertEqual({line.split()[1] for line in calls if line.startswith("unfreeze ")}, expected)
         self.assertFalse(any(line.startswith("get-uid-state") for line in calls))
 
-    def test_combined_match_preparation_holds_once_and_restores_on_engine_death(self):
+    def test_match_hold_leaves_packages_enabled_and_restores_on_engine_death(self):
         package_script = ASSET.with_name("prime-match-freeze.sh").read_text().replace(
-            "/data/local/tmp/peerlink-match-freeze-v1", str(self.root / "package-store"))
+            "/data/local/tmp/peerlink-match-freeze-v1", str(self.root / "package-store")).replace(
+            "/proc/", str(self.root / "proc") + "/")
         (self.root / "package-freeze.sh").write_text(package_script)
-        (self.root / "selection.sh").write_text("""room_packages() {
+        (self.root / "selection.sh").write_text('''room_packages() {
           echo "plan $1" >> calls
-          case "$1" in
-            freeze-plan) echo 'com.example.quiet 10400 private' ;;
-            quiet-plan) echo '10253 com.zhiliaoapp.musically.go app' ;;
-          esac
-        }""")
-        (self.root / "enabled").write_text("0")
-        self.command("pm", """case "$1" in
-           list) echo package:com.example.quiet ;;
-           disable-user) echo 3 > enabled; echo 'Package com.example.quiet new state: disabled-user' ;;
-           default-state) echo 0 > enabled; echo 'Package com.example.quiet new state: default' ;;
-           *) exit 1 ;;
-        esac""")
-        am = self.root / "am"
-        am.write_text(am.read_text().replace('case "$*" in', '''case "$*" in
-          'get-current-user') echo 0 ;;
-          'stop-app --user 0 com.example.quiet') : ;;
-'''))
+          [ "$1" = quiet-plan ] && echo '10253 com.zhiliaoapp.musically.go app'
+        }''')
+        boot = self.root / "proc/sys/kernel/random/boot_id"
+        boot.parent.mkdir(parents=True)
+        boot.write_text("test-boot\n")
+        self.command("pm", 'echo "unexpected pm $*" >> calls; exit 1')
         self.command("cmd", "exit 1")
-        dumpsys = self.root / "dumpsys"
-        dumpsys.write_text(dumpsys.read_text().replace('case "$4" in', """if [ "$3" = package ]; then
-          echo Packages:
-          echo '  Package [com.peerlink.app] (x):'
-          echo '    User 0: installed=true enabled=0'
-          echo '  Package [com.example.quiet] (y):'
-          echo "    User 0: installed=true enabled=$(cat enabled)"
-          exit 0
-        fi
-        case "$4" in"""))
         self.run_hold("start")
         self.wait_for((self.work / "prepared").exists)
-        self.assertEqual((self.root / "enabled").read_text().strip(), "3")
+        self.assertTrue((self.root / "package-store/pid.201").exists())
         self.assertIn("prepared", self.run_hold("renew").stdout)
-        self.run_hold("renew")
         self.assertEqual(self.calls.read_text().count("plan quiet-plan"), 1)
-        self.assertEqual(self.calls.read_text().count("plan freeze-plan"), 1)
         (self.root / "proc/110/stat").unlink()
         self.wait_for(lambda: not self.work.exists())
-        self.assertEqual((self.root / "enabled").read_text().strip(), "0")
+        self.assertNotIn("unexpected pm", self.calls.read_text())
+        self.assertFalse((self.root / "package-store/pid.201").exists())
         self.assertIn("unfreeze 201", self.calls.read_text())
 
     def test_start_acknowledges_even_while_android_package_lookup_is_blocked(self):

@@ -1,6 +1,5 @@
 # Shared by the match owner and by recovery on the next Prime connection.
-# Package-manager states persist across process restarts. Only the owner of
-# the lock may change them or consume the write-ahead restore records.
+# The lock protects process holds and recovery records from earlier releases.
 freeze_store=/data/local/tmp/peerlink-match-freeze-v1
 
 lock_freeze_store() {
@@ -44,7 +43,7 @@ package_states() {
 # print an error while returning shell status 0.
 set_package_state() {
   local result expected
-  case "$3" in disable-user) expected=disabled-user ;; default-state) expected=default ;; enable) expected=enabled ;; *) return 1 ;; esac
+  case "$3" in default-state) expected=default ;; enable) expected=enabled ;; *) return 1 ;; esac
   result=$(timeout 4 pm "$3" --user "$1" "$2" 2>&1) &&
     [ "$result" = "Package $2 new state: $expected" ]
 }
@@ -53,8 +52,7 @@ set_package_state() {
 # jobs. Protect the match/Prime/Shizuku process trees and existing job stops.
 hold_native_jobs() {
   local pid ticks state row paused=0 declined=0
-  [ -n "$boot_id" ] || return 0
-  ps -A -n -o UID,PID,PPID,NAME > "$work/native-ps" || return 1
+  [ -n "$boot_id" ] && [ -s "$work/live" ] || return 0
   awk -v self="$$" '
     $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ {
       uid[$2]=$1; parent[$2]=$3
@@ -71,7 +69,7 @@ hold_native_jobs() {
         if (!(q in keep)) print p
       }
     }
-  ' "$work/native-ps" > "$work/native-jobs" || return 1
+  ' "$work/live" > "$work/native-jobs" || return 1
   while read -r pid; do
     active || break
     IFS= read -r row 2>/dev/null < "/proc/$pid/stat" || continue
@@ -87,7 +85,9 @@ hold_native_jobs() {
       rm -f "$freeze_store/native.$pid"; declined=$((declined+1))
     fi
   done < "$work/native-jobs"
-  echo "Native batch/idle stop requests: $paused, declined $declined"
+  if [ "$paused" != 0 ] || [ "$declined" != 0 ]; then
+    echo "Native batch/idle stop requests: $paused, declined $declined"
+  fi
 }
 
 restore_freeze_store() {
@@ -150,75 +150,7 @@ restore_freeze_store() {
   return "$failed"
 }
 
-independent_shared_package() {
-  local pkg=$1 uid=$2 details providers
-  details=$(dumpsys -t 3 activity processes "$pkg") || return 1
-  printf '%s\n' "$details" | awk -v pkg="$pkg" -v uid="$uid" '
-    $1=="*APP*" || $1=="*PERS*" {
-      privateProc=($1=="*APP*" && $2=="UID" && $3==uid && index($0, ":" pkg)>0)
-    }
-    $1 ~ /^packageList=/ {
-      if (!privateProc || $1!="packageList={" pkg "}") bad=1
-      seen=1; privateProc=0
-    }
-    /DUMP TIMEOUT|Permission Denial/ {bad=1}
-    END {exit !(seen && !bad)}
-  ' || return 1
-  [ "$(service_clients "$pkg")" = background ] || return 1
-  providers=$(dumpsys -t 2 activity providers "$pkg") || return 1
-  case "$providers" in
-    *"DUMP TIMEOUT"*|*"Permission Denial"*|*"->"*|*"externals:"*|*"externals="*) return 1 ;;
-    *"ACTIVITY MANAGER CONTENT PROVIDERS"*) return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
-hold_packages() {
-  local user pkg state uid scope skipped=0 held=0
-  user=$(am get-current-user) || return 1
-  case "$user" in ''|*[!0-9]*) return 1 ;; esac
-  room_packages freeze-plan "$user" > "$work/packages" || return 1
-  pm list packages -e --user "$user" > "$work/enabled" || return 1
-  package_states "$user" "$freeze_store/dump" > "$work/states" || return 1
-  rm -f "$freeze_store/dump"
-  awk 'FILENAME==ARGV[1] {wanted[$1]=$2;scope[$1]=$3;next}
-       FILENAME==ARGV[2] && /^package:/ {enabled[substr($1,9)]=1;next}
-       FILENAME==ARGV[3] && ($1 in wanted) && ($1 in enabled) && $3==0 && ($2==0 || $2==1) {print $1,$2,wanted[$1],scope[$1]}' \
-    "$work/packages" "$work/enabled" "$work/states" > "$work/eligible" || return 1
-  : > "$work/held-uids" || return 1
-  while read -r pkg state uid scope; do
-    active || break
-    case "$pkg" in ''|*[!A-Za-z0-9_.]*) continue ;; esac
-    if [ "$scope" = shared ] && ! independent_shared_package "$pkg" "$uid"; then continue; fi
-    printf '%s %s %s\n' "$user" "$pkg" "$state" > "$freeze_store/new" &&
-      mv "$freeze_store/new" "$freeze_store/pkg.$user.$pkg" || return 1
-    if set_package_state "$user" "$pkg" disable-user; then
-      if [ "$scope" != shared ]; then printf '%s %s\n' "$uid" "$pkg" >> "$work/held-uids"; fi
-      held=$((held+1)); echo "Package frozen: $pkg"
-    else
-      # A timeout can happen after PackageManager applied the change.
-      skipped=$((skipped+1)); echo "Package freeze unconfirmed: $pkg"
-    fi
-  done < "$work/eligible"
-  echo "Package freeze pass: Android confirmed $held, unconfirmed $skipped"
-  # A native child can have a different executable name from its Android app.
-  # These UIDs have exactly one package owner. Ask Android to stop that
-  # package's whole process group if any of its processes survived disable.
-  if active && [ -s "$work/held-uids" ] &&
-     ps -A -n -o UID,PID,NAME > "$work/live"; then
-    awk 'FILENAME==ARGV[1] {held[$1]=$2;next} $1 in held && !seen[$1]++ {print held[$1]}' \
-      "$work/held-uids" "$work/live" > "$work/groups"
-    while read -r pkg; do
-      active || break
-      if timeout 4 am stop-app --user "$user" "$pkg"; then
-        echo "Requested process-group stop for $pkg"
-      fi
-    done < "$work/groups"
-    if [ -s "$work/groups" ] && ps -A -n -o UID,PID,NAME > "$work/live"; then
-      awk 'FILENAME==ARGV[1] {held[$1]=$2;next} $1 in held {print "Still running at pre-match check:",held[$1],$2,$3}' \
-        "$work/held-uids" "$work/live"
-    fi
-  fi
+hold_background_compilation() {
   # ART owns native compilation workers. Deschedule only a job which Android
   # already had scheduled; restore it only when this match owns its record.
   if active && cmd jobscheduler get-job-state -u 0 android 27873780 >/dev/null 2>&1; then
