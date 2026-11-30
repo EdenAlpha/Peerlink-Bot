@@ -9,6 +9,7 @@ import unittest
 
 
 ASSET = Path(__file__).resolve().parents[1] / "app/src/main/assets/prime-room-cleanup.sh"
+SHELL = os.environ.get("PEERLINK_TEST_SHELL", "sh")
 
 
 class PrimeRoomGuardTest(unittest.TestCase):
@@ -31,7 +32,7 @@ esac
             calls.touch()
             env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", GAME=game,
                        PEERLINK=peerlink, SWEEP_EXIT=str(sweep_exit), CALLS=str(calls))
-            result = subprocess.run(["sh", str(ASSET), "guard", *args], env=env,
+            result = subprocess.run([SHELL, str(ASSET), "guard", *args], env=env,
                                     capture_output=True, text=True, check=False)
             return result, calls.read_text().splitlines()
 
@@ -124,6 +125,11 @@ esac
         for original, target in (("/proc/", "proc/"), ("/sys/fs/cgroup/", "cgroup/"),
                                  ("/data/local/tmp/", "")):
             script = script.replace(original, f"{self.root}/{target}")
+        # The engine and app PIDs are fixtures. The leased shell has a real PID.
+        script = script.replace(f'  IFS= read -r row 2>/dev/null < "{self.root}/proc/$1/stat"',
+                                f'  local stat_file="{self.root}/proc/$1/stat"\n'
+                                f'  [ -d "{self.root}/proc/$1" ] || stat_file="/proc/$1/stat"\n'
+                                '  IFS= read -r row 2>/dev/null < "$stat_file"', 1)
         self.script = self.root / "hold.sh"
         self.script.write_text("""room_packages() {
   if [ "$WAIT_FOR_PLAN" = 1 ]; then
@@ -148,10 +154,25 @@ esac
         path.write_text(f"{pid} (app name) S {'0 ' * 18}{start} 0\n")
 
     def run_hold(self, mode):
-        command = (f"( set -- {mode} {self.id} 110\n" + self.script.read_text()
-                   + '\n); result=$?; printf "\\n__PEERLINK_EXIT__=%s\\n" "$result"; exit "$result"')
-        return subprocess.run(["sh", "-c", command], cwd=self.root, env=self.env,
-                              capture_output=True, text=True, timeout=5, check=True)
+        path = self.work / "hold.sh"
+        run = f"exec sh '{path}' {mode} {self.id} 110"
+        if mode == "start":
+            stage = (f"umask 077\nmkdir '{self.work}' || exit 1\n"
+                     f"cat > '{path}' <<'PEERLINK_ROOM_HOLD'\n" + self.script.read_text() +
+                     "\nPEERLINK_ROOM_HOLD\n")
+            command = stage + run
+        elif mode == "stop":
+            command = f"[ ! -f '{path}' ] || {run}"
+        else:
+            command = f"[ -f '{path}' ] && {run}"
+        command = f"( {command} ); result=$?; " + 'printf "\\n__PEERLINK_EXIT__=%s\\n" "$result"; exit "$result"'
+        try:
+            result = subprocess.run([SHELL, "-c", command], cwd=self.root, env=self.env,
+                                    capture_output=True, text=True, timeout=5)
+        except subprocess.TimeoutExpired:
+            self.fail(f"Match pause {mode} kept the command pipe open")
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        return result
 
     def wait_for(self, condition):
         deadline = time.monotonic() + 4
@@ -293,7 +314,7 @@ esac
         for peerlink_uid, candidates in (("10319", expected | {"10240 com.instagram.android app"}),
                                          ("10240", expected)):
             with self.subTest(peerlink_uid=peerlink_uid):
-                plan = subprocess.run(["sh", str(ASSET), "quiet-plan"], cwd=self.root,
+                plan = subprocess.run([SHELL, str(ASSET), "quiet-plan"], cwd=self.root,
                                       env=dict(self.env, PEERLINK_UID=peerlink_uid),
                                       capture_output=True, text=True, timeout=5, check=True)
                 self.assertEqual(set(plan.stdout.splitlines()), candidates)
@@ -345,7 +366,7 @@ fi
 """)
             env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", REAL_AWK=shutil.which("awk"),
                        ENABLED=str(enabled).lower(), STATUS=str(status))
-            result = subprocess.run(["sh", str(ASSET.with_name("prime-system-reclaim.sh"))],
+            result = subprocess.run([SHELL, str(ASSET.with_name("prime-system-reclaim.sh"))],
                                     cwd=root, env=env, capture_output=True, text=True, check=False)
             calls = (root / "calls").read_text().splitlines() if (root / "calls").exists() else []
             return result, calls

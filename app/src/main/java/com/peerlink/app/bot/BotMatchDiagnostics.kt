@@ -7,6 +7,7 @@ import com.peerlink.app.core.AppState
 import com.peerlink.app.core.PrimeGameplayTracker
 import com.peerlink.app.godmode.GodModeManager
 import com.peerlink.app.godmode.PrimeClient
+import com.peerlink.app.godmode.PrimeExecResult
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -126,13 +127,33 @@ internal object BotMatchDiagnostics {
             val id = BotHeapRecording.newId()
             val script = ctx.assets.open("prime-room-quiet.sh").bufferedReader().use { it.readText() }
             val selection = ctx.assets.open("prime-room-packages.sh").bufferedReader().use { it.readText() }
-            fun command(mode: String, prefix: String = "") =
-                GodModeManager.runRoomAppHold("${prefix}set -- $mode $id $pid\n$script")
+            val work = "/data/local/tmp/peerlink-room-quiet-$id"
+            val path = "$work/hold.sh"
+            val stage = """
+                umask 077
+                mkdir '$work' || exit 1
+                cat > '$path' <<'PEERLINK_ROOM_HOLD'
+            """.trimIndent() + "\n$selection\n$script\nPEERLINK_ROOM_HOLD\n" +
+                "if [ \"\$?\" != 0 ]; then rm -f '$path'; rmdir '$work'; exit 1; fi\n"
+            fun command(mode: String): PrimeExecResult {
+                val run = "exec sh '$path' $mode $id $pid"
+                val shell = when (mode) {
+                    "start" -> stage + run
+                    "stop" -> "[ ! -f '$path' ] || $run"
+                    else -> "[ -f '$path' ] && $run"
+                }
+                return GodModeManager.runRoomAppHold(shell)
+            }
 
             try {
-                val started = command("start", "$selection\n")
+                val started = command("start")
                 record(ctx, room.reportId, "Match app hold start pid=$pid exit=${started.exitCode} ${started.output.take(1000)}")
-                if (!started.ok) return@launch
+                if (!started.ok) {
+                    if (!isActive || cleanupRoom !== room || EngineHost.roundEnd(pid) != null) return@launch
+                    val recovered = command("renew")
+                    record(ctx, room.reportId, "Match app hold recovery pid=$pid exit=${recovered.exitCode}")
+                    if (!recovered.ok) return@launch
+                }
                 while (isActive && cleanupRoom === room && EngineHost.roundEnd(pid) == null) {
                     delay(8_000)
                     if (cleanupRoom !== room || EngineHost.roundEnd(pid) != null) break

@@ -33,9 +33,17 @@ active() {
   [ "${up%.*}" -lt "$until" ] && start_ticks "$engine_pid" && [ "$process_start" = "$engine_start" ]
 }
 
+worker_alive() {
+  local pid ticks
+  IFS=' ' read -r pid ticks 2>/dev/null < "$work/worker" || return 1
+  case "$pid" in ''|0|1|*[!0-9]*) return 1 ;; esac
+  [ ! -e "$work/done" ] && start_ticks "$pid" && [ "$process_start" = "$ticks" ]
+}
+
 remove_files() {
   rm -f "$work/plan" "$work/until" "$work/until.new" "$work/stop" "$work/done" \
-    "$work/ledger" "$work/report" "$work/candidates" "$work/confirmed" "$work/lru"
+    "$work/ledger" "$work/report" "$work/candidates" "$work/confirmed" "$work/lru" \
+    "$work/worker" "$work/engine-start" "$work/hold.sh"
   rmdir "$work"
 }
 
@@ -69,8 +77,9 @@ managed_processes() {
      awk -v engine="$engine_pid" '
       /^[[:space:]]*#[[:space:]]*[0-9]+:/ {
         for (i = 3; i <= NF; i++) {
-          if ($i !~ /^[0-9]+:[^/]+\/(u[0-9]+a[0-9]+|[0-9]+)$/) continue
-          split($i, pair, "/")
+          # A plain field split works with the awk parser on Android.
+          if (split($i, pair, "/") != 2 || pair[1] !~ /^[0-9]+:.+$/ ||
+              pair[2] !~ /^(u[0-9]+a[0-9]+|[0-9]+)$/) continue
           pid = pair[1]; sub(/:.*/, "", pid)
           name = substr(pair[1], length(pid) + 2)
           user = pair[2]
@@ -221,32 +230,35 @@ release() {
 
 case "$mode" in
   start)
-    start_ticks "$engine_pid" || exit 1
-    engine_start=$process_start
-    mkdir "$work" || exit 1
-    if ! renew || ! : > "$work/ledger" || ! : > "$work/confirmed"; then
+    [ "$0" = "$work/hold.sh" ] || exit 2
+    if ! start_ticks "$engine_pid" || ! printf '%s\n' "$process_start" > "$work/engine-start" ||
+       ! renew || ! : > "$work/ledger" || ! : > "$work/confirmed"; then
       remove_files
       exit 1
     fi
-    (
-      trap '' HUP
-      trap release EXIT
-      # Android package queries can stall while the game is loading. Keep the
-      # scan inside the leased worker so the Prime request can return immediately.
-      while active; do
-        if room_packages quiet-plan > "$work/plan"; then
-          awk 'NF == 3 {n[$3]++} END {printf "Match app checks cover apps=%d system=%d shared=%d google=%d\n", n["app"], n["system"], n["shared"], n["google"]+n["google-shared"]}' "$work/plan"
-          watch
-          break
-        fi
-        echo 'Match app hold package scan failed. Retrying while the lease is active.'
-        wait_for_next_sweep || break
-      done
-    ) </dev/null >> "$work/report" 2>&1 &
+    # A fresh interpreter closes mksh's saved pipe descriptors on exec.
+    # The match worker then outlives the short request that starts it.
+    nohup sh "$0" worker "$lease_id" "$engine_pid" </dev/null >> "$work/report" 2>&1 &
     echo 'Match app hold worker launched'
     ;;
+  worker)
+    trap '' HUP
+    trap release EXIT
+    IFS= read -r engine_start < "$work/engine-start" && active || exit 1
+    start_ticks "$$" && printf '%s %s\n' "$$" "$process_start" > "$work/worker" || exit 1
+    while active; do
+      if room_packages quiet-plan > "$work/plan"; then
+        awk 'NF == 3 {n[$3]++} END {printf "Match app checks cover apps=%d system=%d shared=%d google=%d\n", n["app"], n["system"], n["shared"], n["google"]+n["google-shared"]}' "$work/plan"
+        watch
+        break
+      fi
+      echo 'Match app hold package scan failed. Retrying while the lease is active.'
+      wait_for_next_sweep || break
+    done
+    ;;
   renew)
-    [ -d "$work" ] && [ ! -e "$work/stop" ] && renew || exit 1
+    IFS= read -r engine_start 2>/dev/null < "$work/engine-start" &&
+      worker_alive && active && renew || exit 1
     ;;
   stop)
     [ -d "$work" ] || exit 0
