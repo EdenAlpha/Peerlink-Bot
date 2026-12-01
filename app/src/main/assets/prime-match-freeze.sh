@@ -60,7 +60,12 @@ package_states() {
 # print an error while returning shell status 0.
 set_package_state() {
   local result expected
-  case "$3" in default-state) expected=default ;; enable) expected=enabled ;; *) return 1 ;; esac
+  case "$3" in
+    default-state) expected=default ;;
+    enable) expected=enabled ;;
+    disable-user) expected=disabled-user ;;
+    *) return 1 ;;
+  esac
   result=$(timeout 4 pm "$3" --user "$1" "$2" 2>&1) &&
     [ "$result" = "Package $2 new state: $expected" ]
 }
@@ -132,28 +137,60 @@ set_background_mode() {
     [ "$(background_mode "$1" "$2" "$4")" = "$3" ]
 }
 
-# Install the restriction ahead of gameplay so later jobs or alarms are
-# subject to it even if their app has no running PID during room setup.
-hold_background_work() {
-  local uid pkg kind user mode held=0 declined=0
-  while read -r uid pkg kind; do
+# Combine Android's system-package inventory with the existing optional app
+# plan. This also finds installed helpers without a PID or launcher entry.
+hold_optional_system_work() {
+  local user uid pkg modes state launcher selected voice installed mode disabled=0 limited=0 declined=0
+  user=$(timeout 2 am get-current-user) || return 1
+  case "$user" in ''|*[!0-9]*) return 1 ;; esac
+  installed=$(timeout 5 pm list packages -s -U --user "$user") || return 1
+  printf '%s\n' "$installed" | awk '
+    FILENAME != "-" { if ($3 == "app") optional[$1, $2] = 1; next }
+    /^package:/ && $2 ~ /^uid:[0-9]+$/ {
+      pkg = substr($1, 9); uid = substr($2, 5)
+      if (optional[uid, pkg]) print uid, pkg
+    }
+  ' "$work/plan" - > "$work/system-candidates" || return 1
+  [ -s "$work/system-candidates" ] || return 0
+  selected=$(secure_voice_setting "$user" assistant) || return 1
+  voice=$(secure_voice_setting "$user" voice_interaction_service) || return 1
+  : > "$work/system-eligible" || return 1
+  while read -r uid pkg; do
     active && [ ! -e "$work/playing" ] || break
-    [ "$kind" = app ] || continue
-    case "$uid" in ''|*[!0-9]*) continue ;; esac
     case "$pkg" in ''|*[!A-Za-z0-9_.]*) continue ;; esac
-    user=$((uid / 100000))
+    case "$pkg" in "${selected%%/*}"|"${voice%%/*}"|com.transsion.aivoiceassistant) continue ;; esac
+    launcher=$(timeout 2 cmd package query-activities --components --user "$user" -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$pkg") || continue
+    [ "$launcher" = 'No activities found' ] || continue
+    [ "$(service_clients "$pkg")" = background ] && providers_idle "$pkg" || continue
+    printf '%s %s\n' "$uid" "$pkg" >> "$work/system-eligible" || return 1
+  done < "$work/system-candidates"
+  [ -s "$work/system-eligible" ] || return 0
+  modes=$(package_states "$user" "$freeze_store/dump") || return 1
+  while read -r uid pkg; do
+    active && [ ! -e "$work/playing" ] || break
+    state=$(printf '%s\n' "$modes" | awk -v pkg="$pkg" '$1 == pkg && !$3 { print $2; exit }')
+    case "$state" in 0|1) ;; *) continue ;; esac
+    printf '%s %s %s\n' "$user" "$pkg" "$state" > "$freeze_store/new" &&
+      mv -f "$freeze_store/new" "$freeze_store/pkg.$user.$pkg" || return 1
+    if set_package_state "$user" "$pkg" disable-user; then
+      disabled=$((disabled+1))
+      printf 'Match optional system package disabled: %s\n' "$pkg"
+      continue
+    fi
+    # Some vendor builds reject package disable. Apply the background policy
+    # only to this same validated optional helper.
     mode=$(background_mode "$user" "$pkg") || { declined=$((declined+1)); continue; }
-    [ "$mode" = allow ] || continue
+    [ "$mode" = allow ] || { declined=$((declined+1)); continue; }
     active && [ ! -e "$work/playing" ] || break
     printf '%s %s %s\n' "$user" "$uid" "$pkg" > "$freeze_store/new" &&
       mv -f "$freeze_store/new" "$freeze_store/background.$user.$pkg" || return 1
     if set_background_mode "$user" "$pkg" ignore 0; then
-      held=$((held+1))
+      limited=$((limited+1))
     else
       declined=$((declined+1))
     fi
-  done < "$work/plan"
-  printf 'Match background restrictions verified=%s unverified=%s\n' "$held" "$declined"
+  done < "$work/system-eligible"
+  printf 'Match optional system software disabled=%s backgroundRestricted=%s unverified=%s\n' "$disabled" "$limited" "$declined"
 }
 
 restore_background_work() {

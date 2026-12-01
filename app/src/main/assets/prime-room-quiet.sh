@@ -48,7 +48,7 @@ remove_files() {
     "$work/worker" "$work/engine-start" "$work/hold.sh"
   rm -f "$work/selection.sh" "$work/package-freeze.sh" "$work/prepared" \
     "$work/live" "$work/native-jobs" "$work/pending" "$work/shared-states" \
-    "$work/playing" "$work/aggressive" "$work"/check.*
+    "$work/playing" "$work/aggressive" "$work/system-candidates" "$work/system-eligible" "$work"/check.*
   rmdir "$work"
 }
 
@@ -500,7 +500,7 @@ case "$mode" in
         freeze_processes initial
         if [ -n "$boot_id" ]; then hold_native_jobs || echo 'Native job controls unavailable'; fi
         if [ -f "$work/aggressive" ] && [ -n "$boot_id" ]; then
-          hold_background_work || echo 'Match background restriction setup incomplete'
+          hold_optional_system_work || echo 'Match optional system software setup incomplete'
         fi
       else
         : > "$work/plan"
