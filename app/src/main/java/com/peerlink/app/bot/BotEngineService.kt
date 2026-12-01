@@ -283,6 +283,7 @@ class BotEngineService : Service() {
         val sampleScheduler = needsMatchCpu && tid > 0 && now >= nextSchedulerSample
         if ((sampleMemory || sampleScheduler) && memorySample?.isDone != false) {
             val inSetup = pollStarted
+            val sampleThreadCpu = detailedMemory && enteredGameplay
             if (sampleMemory) nextMemorySample = now + if (playing) 15000 else 5000
             if (sampleScheduler) nextSchedulerSample = now + 1000
             memorySample = memoryWorker.submit {
@@ -343,7 +344,9 @@ class BotEngineService : Service() {
                         EngineRuntime.journal("BOT_CPU_WAIT $trigger")
                         if (enteredGameplay) publishCpuWait(tid, trigger)
                     }
-                    if (enteredGameplay) botThreadCpu.sample(state.commandFrame, tid.toInt())?.let(EngineRuntime::journal)
+                    // Reading every thread can take over a second under contention.
+                    // Keep the per-thread scan with the requested detailed recording.
+                    if (sampleThreadCpu) botThreadCpu.sample(state.commandFrame, tid.toInt())?.let(EngineRuntime::journal)
                 }
                 if (sampleMemory) {
                     // Keep page-table walks out of normal team loading on low-RAM phones.
