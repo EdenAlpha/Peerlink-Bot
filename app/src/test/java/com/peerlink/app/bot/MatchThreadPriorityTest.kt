@@ -4,6 +4,36 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MatchThreadPriorityTest {
+    @Test fun boostsAnAlreadyFavoredGameThreadAndRestoresItAtMatchEnd() {
+        var nice = -10
+        val events = mutableListOf<String>()
+        val policy = MatchThreadPriority(-14, { nice }, { _, value -> nice = value },
+            { it == 42 }, events::add, fallbackTarget = -4)
+        policy.update(42, 0)
+        assertEquals(-14, nice)
+        assertTrue(events.single().contains("beforeNice=-10 actualNice=-14 requestedNice=-14"))
+        policy.update(0, 500)
+        assertEquals(-10, nice)
+    }
+
+    @Test fun preservesTheOldBoostWhenAndroidRejectsTheStrongerOne() {
+        val nice = mutableMapOf(21 to -10, 22 to 0)
+        val requests = mutableListOf<Pair<Int, Int>>()
+        val policy = MatchThreadPriority(-14, nice::getValue, { tid, value ->
+            requests.add(tid to value)
+            if (value == -14) throw SecurityException()
+            nice[tid] = value
+        }, nice::containsKey, {}, fallbackTarget = -4)
+        policy.update(21, 0)
+        policy.update(21, 5_000)
+        assertEquals(-10, nice[21])
+        policy.update(22, 6_000)
+        assertEquals(-4, nice[22])
+        policy.update(0, 6_500)
+        assertEquals(0, nice[22])
+        assertEquals(listOf(21 to -14, 22 to -14, 22 to -4, 22 to 0), requests)
+    }
+
     @Test fun maintainsOneThreadAndRestoresOnlyChangesThatItOwns() {
         val nice = mutableMapOf(21 to 0, 22 to -10, 23 to 3)
         val writes = mutableListOf<Pair<Int, Int>>()

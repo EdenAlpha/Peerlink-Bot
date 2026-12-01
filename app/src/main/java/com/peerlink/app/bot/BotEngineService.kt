@@ -22,6 +22,7 @@ class BotEngineService : Service() {
         private val SCHEDSTAT_FIELDS = Regex("\\s+")
         const val ENGINE_CHANNEL = "peerlink_bot_engine"
         const val ENGINE_NOTIFICATION_ID = 2011
+        const val MATCH_THREAD_NICE = -14
     }
 
     @Volatile private var foregroundStatus = "bound"
@@ -63,8 +64,9 @@ class BotEngineService : Service() {
     private var nextMemorySample = 0L
     private val setupMemorySamples = SetupMemorySamples()
     private val matchPriority = MatchThreadPriority(
-        Process.THREAD_PRIORITY_DISPLAY, Process::getThreadPriority, Process::setThreadPriority,
+        MATCH_THREAD_NICE, Process::getThreadPriority, Process::setThreadPriority,
         { tid -> File("/proc/self/task/$tid").isDirectory }, EngineRuntime::journal,
+        fallbackTarget = Process.THREAD_PRIORITY_DISPLAY,
     )
     private var nextSchedulerSample = 0L
     private var checkedExclusiveCores = false // Only read and written on the memory worker.

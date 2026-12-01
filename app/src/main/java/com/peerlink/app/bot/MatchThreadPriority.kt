@@ -7,24 +7,27 @@ internal class MatchThreadPriority(
     private val writeNice: (Int, Int) -> Unit,
     private val isOwnThread: (Int) -> Boolean,
     private val journal: (String) -> Unit,
+    private val fallbackTarget: Int = target,
 ) {
     private var tid = 0
-    private var restoreNice: Int? = null
+    private var activeTarget = target
+    private var priorityChange: Pair<Int, Int>? = null
     private var nextCheckMs = 0L
     private var failed = false
 
     fun update(nextTid: Int, nowMs: Long) {
         val changed = tid != nextTid
         if (changed) {
-            restoreNice?.let { original ->
+            priorityChange?.let { (original, applied) ->
                 try {
-                    if (isOwnThread(tid) && readNice(tid) == target) writeNice(tid, original)
+                    if (isOwnThread(tid) && readNice(tid) == applied) writeNice(tid, original)
                 } catch (error: RuntimeException) {
                     journal("BOT_CPU_RESTORE tid=$tid result=${error.javaClass.simpleName}")
                 }
             }
             tid = nextTid
-            restoreNice = null
+            activeTarget = target
+            priorityChange = null
             nextCheckMs = 0
             failed = false
         }
@@ -33,12 +36,23 @@ internal class MatchThreadPriority(
         try {
             if (!isOwnThread(tid)) return
             val before = readNice(tid)
-            if (before > target) {
-                writeNice(tid, target)
-                restoreNice = before
+            val needsBoost = before > activeTarget
+            if (needsBoost) {
+                try {
+                    writeNice(tid, activeTarget)
+                    priorityChange = before to activeTarget
+                } catch (error: SecurityException) {
+                    if (activeTarget == fallbackTarget) throw error
+                    activeTarget = fallbackTarget
+                    if (before > activeTarget) {
+                        writeNice(tid, activeTarget)
+                        priorityChange = before to activeTarget
+                    }
+                }
             }
-            if (changed || before > target || failed) {
-                journal("BOT_CPU_PRIORITY tid=$tid beforeNice=$before actualNice=${readNice(tid)} requestedNice=$target")
+            if (changed || needsBoost || failed) {
+                journal("BOT_CPU_PRIORITY tid=$tid beforeNice=$before actualNice=${readNice(tid)} " +
+                    "requestedNice=$target selectedTargetNice=$activeTarget")
             }
             failed = false
         } catch (error: RuntimeException) {
