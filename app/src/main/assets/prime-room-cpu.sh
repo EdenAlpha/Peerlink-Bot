@@ -19,9 +19,21 @@ if [ "${3:-}" = topology ]; then
   done
   printf 'CPU_SET readableMasks=%d\n' "$masks"
 fi
-report=$(
-  nice -n 10 top -b -n 2 -d 2 -s 3 -o PID,UID,%CPU,NAME 2>&1 |
-    nice -n 10 awk -v task="/proc/$bot_pid/task/$game_tid" '
+# On a phone this short on memory, scanning hundreds of processes twice can
+# add work precisely when the kernel is already struggling to free pages.
+mode=processes
+if [ "${4:-}" != detailed ] && [ "${3:-}" != detailed ] && awk '
+  /^MemAvailable:/ { available=$2; seen_available=1 }
+  /^SwapFree:/ { free=$2; seen_free=1 }
+  /^SwapTotal:/ { total=$2 }
+  END { exit !(seen_available && seen_free && available <= 524288 &&
+              total > 0 && free <= total/100) }
+' /proc/meminfo; then
+  mode=counters
+fi
+
+read_cpu_counters() {
+    nice -n 10 awk -v mode="$mode" -v task="/proc/$bot_pid/task/$game_tid" '
       function sample(label,    line, path, count, fields, boot, wall, run, wait) {
         if ((getline line < "/proc/uptime") > 0) {
           split(line, fields)
@@ -31,6 +43,7 @@ report=$(
         close("/proc/uptime")
         while ((getline line < "/proc/stat") > 0 && line ~ /^cpu/) {
           split(line, fields)
+          if (fields[1] == "cpu" && boot > 0) counters++
           printf "CPU_CORE %s user=%s nice=%s system=%s idle=%s iowait=%s irq=%s softirq=%s steal=%s\n", \
             fields[1], fields[2], fields[3], fields[4], fields[5], fields[6], fields[7], fields[8], fields[9]
         }
@@ -80,7 +93,15 @@ report=$(
         close(path)
       }
 
-      BEGIN { sample("baseline") }
+      BEGIN {
+        if (mode == "counters") {
+          print "CPU_SAMPLE_MODE counters reason=low_memory_and_swap"
+          sample("opening")
+          if (system("sleep 2") == 0) sample("interval")
+          exit (counters == 2 ? 0 : 1)
+        }
+        sample("baseline")
+      }
       /^[[:space:]]*Tasks:/ {
         if (rows > 0) measured++
         rows = 0
@@ -92,10 +113,23 @@ report=$(
       }
       { print }
       END {
-        if (rows > 0) measured++
-        printf "CPU_TOP_SAMPLES=%d\n", measured
+        if (mode == "counters") {
+          printf "CPU_COUNTER_SAMPLES=%d\n", counters
+        } else {
+          if (rows > 0) measured++
+          printf "CPU_TOP_SAMPLES=%d\n", measured
+        }
       }
     '
+}
+
+if [ "$mode" = counters ]; then
+  read_cpu_counters </dev/null
+  exit $?
+fi
+
+report=$(
+  nice -n 10 top -b -n 2 -d 2 -s 3 -o PID,UID,%CPU,NAME 2>&1 | read_cpu_counters
 )
 printf '%s\n' "$report"
 case "$report" in

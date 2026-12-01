@@ -256,13 +256,14 @@ internal object BotMatchDiagnostics {
                 AppState.appendFileOnly("[BOT-DIAGNOSTICS] CPU recording started pid=$pid tid=$tid")
                 cpuReports(dir).drop(4).forEach { it.delete() }
                 val script = ctx.assets.open("prime-room-cpu.sh").bufferedReader().use { it.readText() }
+                val detailMode = if (BotHeapRecording.enabledForRooms(ctx)) " detailed" else ""
                 // Save the first window before attempting the next one. A disconnect
                 // or an export in between still leaves its CPU activity on disk.
                 for (window in 1..2) {
                     if (EngineHost.roundEnd(pid) != null) break
                     val started = SystemClock.elapsedRealtime()
                     val detail = if (firstReport && window == 1) " topology" else ""
-                    val result = GodModeManager.readRoomCpuUsage("set -- $pid $tid$detail\n$script")
+                    val result = GodModeManager.readRoomCpuUsage("set -- $pid $tid$detail$detailMode\n$script")
                     report.appendText("${System.currentTimeMillis()} CPU_WINDOW window=$window " +
                         "requestedBootMs=$started exit=${result.exitCode}\n" +
                         result.output.ifBlank { "Prime returned no CPU samples." } + "\n")
