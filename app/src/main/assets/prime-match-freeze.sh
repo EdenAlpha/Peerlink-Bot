@@ -107,6 +107,125 @@ hold_native_jobs() {
   fi
 }
 
+# Read just the package mode. A UID override prevents adopting a new app, but
+# recovery can restore our package mode behind an override the user added later.
+background_mode() {
+  local report
+  report=$(timeout 2 cmd appops get --user "$1" "$2" RUN_ANY_IN_BACKGROUND 2>&1) || return 1
+  printf '%s\n' "$report" | awk -v restoring="${3:-0}" '
+    /^Uid mode: RUN_ANY_IN_BACKGROUND:/ { uid = 1; next }
+    /^RUN_ANY_IN_BACKGROUND: / { sub(/;.*/, "", $2); mode = $2; found++; next }
+    /^No operations\.$/ { missing = 1; next }
+    /^Default mode: allow$/ { next }
+    NF { invalid = 1 }
+    END {
+      if (invalid || found > 1 || (uid && !restoring)) exit 1
+      if (found && mode ~ /^(allow|ignore|deny|default|foreground|errored)$/) print mode
+      else if (!found && (missing || uid)) print "allow"
+      else exit 1
+    }
+  '
+}
+
+set_background_mode() {
+  timeout 2 cmd appops set --user "$1" "$2" RUN_ANY_IN_BACKGROUND "$3" >/dev/null 2>&1 &&
+    [ "$(background_mode "$1" "$2" "$4")" = "$3" ]
+}
+
+# Install the restriction ahead of gameplay so later jobs or alarms are
+# subject to it even if their app has no running PID during room setup.
+hold_background_work() {
+  local uid pkg kind user mode held=0 declined=0
+  while read -r uid pkg kind; do
+    active && [ ! -e "$work/playing" ] || break
+    [ "$kind" = app ] || continue
+    case "$uid" in ''|*[!0-9]*) continue ;; esac
+    case "$pkg" in ''|*[!A-Za-z0-9_.]*) continue ;; esac
+    user=$((uid / 100000))
+    mode=$(background_mode "$user" "$pkg") || { declined=$((declined+1)); continue; }
+    [ "$mode" = allow ] || continue
+    active && [ ! -e "$work/playing" ] || break
+    printf '%s %s %s\n' "$user" "$uid" "$pkg" > "$freeze_store/new" &&
+      mv -f "$freeze_store/new" "$freeze_store/background.$user.$pkg" || return 1
+    if set_background_mode "$user" "$pkg" ignore 0; then
+      held=$((held+1))
+    else
+      declined=$((declined+1))
+    fi
+  done < "$work/plan"
+  printf 'Match background restrictions verified=%s unverified=%s\n' "$held" "$declined"
+}
+
+restore_background_work() {
+  local rec user uid pkg current installed seen_user='' restored=0 failed=0
+  for rec in "$freeze_store"/background.*; do
+    [ -f "$rec" ] || break
+    read -r user uid pkg < "$rec" || { failed=1; continue; }
+    case "$user" in ''|*[!0-9]*) failed=1; continue ;; esac
+    case "$uid" in ''|*[!0-9]*) failed=1; continue ;; esac
+    case "$pkg" in ''|*[!A-Za-z0-9_.]*) failed=1; continue ;; esac
+    if [ "$seen_user" != "$user" ]; then
+      installed=$(timeout 4 pm list packages -U --user "$user") || { failed=1; continue; }
+      seen_user=$user
+    fi
+    if printf '%s\n' "$installed" | grep -Fxq "package:$pkg uid:$uid"; then
+      current=$(background_mode "$user" "$pkg" 1) || { failed=1; continue; }
+      if [ "$current" = ignore ]; then
+        if ! set_background_mode "$user" "$pkg" allow 1; then
+          printf 'Background restriction restore pending for %s\n' "$pkg"
+          failed=1; continue
+        fi
+        restored=$((restored+1))
+      fi
+    fi
+    rm -f "$rec"
+  done
+  [ "$restored" = 0 ] || printf 'Match background restrictions restored=%s\n' "$restored"
+  return "$failed"
+}
+
+secure_voice_setting() {
+  timeout 2 settings --user "$1" get secure "$2"
+}
+
+# Clearing the voice-service component makes Android unbind the selected
+# service. The assistant choice remains available for recovery.
+hold_voice_binding() {
+  local user=$1 service=$2 pkg=$3 selection observed
+  case "$service" in *[!A-Za-z0-9_./\$]*|*/*/*) return 1 ;; esac
+  case "$service" in "$pkg/"?*) ;; *) return 0 ;; esac
+  awk -v pkg="$pkg" '
+    $2 == pkg && $3 ~ /^(app|system|shared)$/ { found=1; exit }
+    END { exit !found }
+  ' "$work/plan" || return 0
+  selection=$(secure_voice_setting "$user" assistant) || return 1
+  observed=$(secure_voice_setting "$user" voice_interaction_service) || return 1
+  [ "$observed" = "$service" ] && active || return 1
+  printf '%s\n' "$user" "$service" "$selection" > "$freeze_store/new" &&
+    mv -f "$freeze_store/new" "$freeze_store/voice" || return 1
+  timeout 2 settings --user "$user" put secure voice_interaction_service '' || return 1
+  observed=$(secure_voice_setting "$user" voice_interaction_service) && [ -z "$observed" ] || return 1
+  printf 'Match voice-service binding cleared for %s\n' "$pkg"
+}
+
+restore_voice_binding() {
+  local user service selection observed chosen rec="$freeze_store/voice"
+  [ -f "$rec" ] || return 0
+  {
+    IFS= read -r user && IFS= read -r service && IFS= read -r selection
+  } < "$rec" || return 1
+  case "$user" in ''|*[!0-9]*) return 1 ;; esac
+  case "$service" in ''|*[!A-Za-z0-9_./\$]*|*/*/*) return 1 ;; esac
+  observed=$(secure_voice_setting "$user" voice_interaction_service) || return 1
+  chosen=$(secure_voice_setting "$user" assistant) || return 1
+  if [ -z "$observed" ] && [ "$chosen" = "$selection" ]; then
+    timeout 2 settings --user "$user" put secure voice_interaction_service "$service" || return 1
+    observed=$(secure_voice_setting "$user" voice_interaction_service) && [ "$observed" = "$service" ] || return 1
+    echo 'Match voice-service binding restored'
+  fi
+  rm -f "$rec"
+}
+
 restore_freeze_store() {
   local rec user pkg state action current failed=0 observed_user='' restored=0
   local boot_id boot_uuid='' boot_count='' saved_boot pid ticks row
@@ -159,6 +278,8 @@ restore_freeze_store() {
       echo "Package restore pending: $pkg"; failed=1
     fi
   done
+  restore_voice_binding || failed=1
+  restore_background_work || failed=1
   if [ -f "$freeze_store/art" ]; then
     if pm bg-dexopt-job --enable >/dev/null 2>&1 &&
        cmd jobscheduler get-job-state -u 0 android 27873780 >/dev/null 2>&1; then

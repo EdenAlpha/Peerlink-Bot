@@ -47,7 +47,8 @@ remove_files() {
     "$work/ledger" "$work/report" "$work/candidates" "$work/confirmed" "$work/lru" \
     "$work/worker" "$work/engine-start" "$work/hold.sh"
   rm -f "$work/selection.sh" "$work/package-freeze.sh" "$work/prepared" \
-    "$work/live" "$work/native-jobs" "$work/pending" "$work/shared-states" "$work/playing" "$work"/check.*
+    "$work/live" "$work/native-jobs" "$work/pending" "$work/shared-states" \
+    "$work/playing" "$work/aggressive" "$work"/check.*
   rmdir "$work"
 }
 
@@ -277,7 +278,14 @@ freeze_processes() {
       assistant_user=$(timeout 2 am get-current-user) && case "$assistant_user" in
         ''|*[!0-9]*) ;;
         *) assistant=$(timeout 2 settings --user "$assistant_user" get secure voice_interaction_service) &&
-             case "$assistant" in */*) assistant_pkg=${assistant%%/*} ;; esac ;;
+             case "$assistant" in
+               */*)
+                 assistant_pkg=${assistant%%/*}
+                 if [ -f "$work/aggressive" ] && [ -n "$boot_id" ]; then
+                   hold_voice_binding "$assistant_user" "$assistant" "$assistant_pkg" ||
+                     echo 'Match voice-service binding change unverified'
+                 fi ;;
+             esac ;;
       esac
     fi
   fi
@@ -443,10 +451,14 @@ release() {
 }
 
 case "$mode" in
-  start)
+  start|start-aggressive)
     [ "$0" = "$work/hold.sh" ] || exit 2
     if ! start_ticks "$engine_pid" || ! printf '%s\n' "$process_start" > "$work/engine-start" ||
        ! renew || ! : > "$work/ledger" || ! : > "$work/confirmed"; then
+      remove_files
+      exit 1
+    fi
+    if [ "$mode" = start-aggressive ] && ! : > "$work/aggressive"; then
       remove_files
       exit 1
     fi
@@ -487,6 +499,9 @@ case "$mode" in
         live_processes || :
         freeze_processes initial
         if [ -n "$boot_id" ]; then hold_native_jobs || echo 'Native job controls unavailable'; fi
+        if [ -f "$work/aggressive" ] && [ -n "$boot_id" ]; then
+          hold_background_work || echo 'Match background restriction setup incomplete'
+        fi
       else
         : > "$work/plan"
         echo 'Match app hold could not read the Android package plan'

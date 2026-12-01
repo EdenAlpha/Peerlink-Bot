@@ -161,7 +161,7 @@ esac
     def run_hold(self, mode):
         path = self.work / "hold.sh"
         run = f"exec sh '{path}' {mode} {self.id} 110"
-        if mode == "start":
+        if mode in ("start", "start-aggressive"):
             stage = (f"umask 077\nmkdir '{self.work}' || exit 1\n"
                      f"cat > '{path}' <<'PEERLINK_ROOM_HOLD'\n" + self.script.read_text() +
                      "\nPEERLINK_ROOM_HOLD\n")
@@ -477,6 +477,75 @@ esac
         self.assertNotIn("unexpected pm", self.calls.read_text())
         self.assertFalse((self.root / "package-store/pid.201").exists())
         self.assertIn("unfreeze 201", self.calls.read_text())
+
+    def test_aggressive_mode_restricts_future_work_and_restores_after_engine_death(self):
+        store = self.root / "package-store"
+        package_script = ASSET.with_name("prime-match-freeze.sh").read_text().replace(
+            "/data/local/tmp/peerlink-match-freeze-v1", str(store)).replace(
+            "/proc/", str(self.root / "proc") + "/")
+        (self.root / "package-freeze.sh").write_text(package_script)
+        (self.root / "selection.sh").write_text('''room_packages() {
+  printf '%s\\n' '10400 com.example.late app' '10401 com.example.restricted app' \\
+    '10402 com.example.edited app' '10403 com.example.uid_policy app' \\
+    '10404 com.example.refused app' '10405 com.android.core system' \\
+    '10111 com.google.android.gms google' '1000 com.transsion.aivoiceassistant shared'
+}''')
+        (self.root / "restricted").write_text("ignore\n")
+        (self.root / "assistant-service").write_text("com.transsion.aivoiceassistant/.Voice\n")
+        (self.root / "assistant-choice").write_text("com.transsion.aivoiceassistant/.Choose\n")
+        self.command("settings", '''case "$*" in
+  "get global boot_count") echo 17 ;;
+  "--user 0 get secure assistant") cat assistant-choice ;;
+  "--user 0 get secure voice_interaction_service") cat assistant-service ;;
+  "--user 0 put secure voice_interaction_service "*)
+    printf 'voice %s\\n' "$6" >> calls
+    printf '%s\\n' "$6" > assistant-service ;;
+  *) exit 1 ;;
+esac''')
+        self.command("cmd", '''[ "$1 $3 $4 $6" = 'appops --user 0 RUN_ANY_IN_BACKGROUND' ] || exit 1
+app=${5##*.}
+case "$2:$app" in
+  get:uid_policy) echo 'Uid mode: RUN_ANY_IN_BACKGROUND: allow' ;;
+  get:*) if [ -f "$app" ]; then echo "RUN_ANY_IN_BACKGROUND: $(cat "$app"); time=+1s"
+         else printf 'No operations.\\nDefault mode: allow\\n'; fi ;;
+  set:*) printf 'appops %s %s\\n' "$5" "$7" >> calls
+         [ "$app" = refused ] || printf '%s\\n' "$7" > "$app" ;;
+  *) exit 1 ;;
+esac''')
+        self.command("pm", '''[ "$*" = 'list packages -U --user 0' ] || exit 1
+printf '%s\\n' 'package:com.example.late uid:10400' 'package:com.example.edited uid:10402' \
+  'package:com.example.refused uid:10404'
+''')
+        self.command("am", '''case "$1" in
+  help) echo 'freeze [--sticky]' ;;
+  get-current-user) echo 0 ;;
+  unfreeze) exit 0 ;;
+  *) exit 1 ;;
+esac''')
+        self.run_hold("start-aggressive")
+        self.wait_for((self.work / "prepared").exists)
+        self.assertIn("restrictions verified=2 unverified=2", (self.work / "report").read_text())
+        self.assertEqual((self.root / "late").read_text().strip(), "ignore")
+        self.assertTrue((self.root / "assistant-service").read_text().strip())
+        self.run_hold("playing")
+        self.wait_for(lambda: "binding cleared" in (self.work / "report").read_text())
+        self.assertEqual((self.root / "assistant-service").read_text().strip(), "")
+        self.new_process(10400, 219, "com.example.late")
+        self.assertEqual((self.root / "late").read_text().strip(), "ignore")
+        (self.root / "edited").write_text("foreground\n")
+        (self.root / "proc/110/stat").unlink()
+        self.wait_for(lambda: not self.work.exists())
+        self.assertEqual((self.root / "late").read_text().strip(), "allow")
+        self.assertEqual((self.root / "restricted").read_text().strip(), "ignore")
+        self.assertEqual((self.root / "edited").read_text().strip(), "foreground")
+        self.assertEqual((self.root / "assistant-service").read_text().strip(), "com.transsion.aivoiceassistant/.Voice")
+        self.assertFalse(list(store.glob("background.*")))
+        self.assertFalse((store / "voice").exists())
+        app_ops_calls = [line for line in self.calls.read_text().splitlines() if line.startswith("appops ")]
+        self.assertEqual(set(app_ops_calls), {
+            "appops com.example.late ignore", "appops com.example.refused ignore",
+            "appops com.example.edited ignore", "appops com.example.late allow",
+        })
 
     def test_start_acknowledges_even_while_android_package_lookup_is_blocked(self):
         self.env["WAIT_FOR_PLAN"] = "1"

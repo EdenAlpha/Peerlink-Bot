@@ -163,11 +163,11 @@ internal object BotMatchDiagnostics {
                     }
                 }
                 staged = true
-                val started = command("start")
+                val aggressive = GodModeManager.getMemoryAggression() == PrimeMemoryAggression.AGGRESSIVE
+                val started = command(if (aggressive) "start-aggressive" else "start")
                 record(ctx, room.reportId, "Match app hold start pid=$pid exit=${started.exitCode} ${started.output.take(1000)}")
                 if (!started.ok && !command("renew").ok) return@launch
                 var prepared = false
-                val aggressive = GodModeManager.getMemoryAggression() == PrimeMemoryAggression.AGGRESSIVE
                 var gameplayHoldStarted = false
                 while (isActive && cleanupRoom === room && EngineHost.roundEnd(pid) == null) {
                     val interval = if (prepared) 8_000L else 1_000L

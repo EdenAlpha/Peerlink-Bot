@@ -128,6 +128,18 @@ esac''')
         self.assertNotEqual(self.call("recover", ok=False).returncode, 0)
         self.assertTrue((self.store / "pkg.0.test.enabled").exists())
 
+    def test_voice_recovery_leaves_a_new_assistant_choice_in_place(self):
+        self.store.mkdir()
+        (self.store / "voice").write_text("0\ntest.assistant/.Voice\ntest.assistant/.Choose\n")
+        self.cmd("settings", '''case "$*" in
+  "--user 0 get secure voice_interaction_service") echo ;;
+  "--user 0 get secure assistant") echo test.newassistant/.Choose ;;
+  *) echo "Unexpected settings request: $*" >> calls; exit 1 ;;
+esac''')
+        self.call("recover")
+        self.assertFalse((self.store / "voice").exists())
+        self.assertEqual(self.calls.read_text(), "")
+
     def test_native_batch_jobs_use_boot_and_start_identity_for_release(self):
         proc = self.root / "proc"
         boot = proc / "sys/kernel/random/boot_id"
