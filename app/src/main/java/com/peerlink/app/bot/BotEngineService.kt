@@ -71,6 +71,7 @@ class BotEngineService : Service() {
     private var nextSchedulerSample = 0L
     private var checkedExclusiveCores = false // Only read and written on the memory worker.
     private val gameThreadWait = GameThreadWait()
+    private val botThreadCpu = BotThreadCpu()
     private var nextNativeSample = 0L
     private var nextNetworkSample = 0L
     private var nextMemoryReclaim = 0L
@@ -342,6 +343,7 @@ class BotEngineService : Service() {
                         EngineRuntime.journal("BOT_CPU_WAIT $trigger")
                         if (enteredGameplay) publishCpuWait(tid, trigger)
                     }
+                    if (enteredGameplay) botThreadCpu.sample(state.commandFrame, tid.toInt())?.let(EngineRuntime::journal)
                 }
                 if (sampleMemory) {
                     // Keep page-table walks out of normal team loading on low-RAM phones.
