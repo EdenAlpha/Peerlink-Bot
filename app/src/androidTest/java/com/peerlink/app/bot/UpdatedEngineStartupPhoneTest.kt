@@ -27,6 +27,9 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labLoadDatabase(base: Long, directory: String): Boolean
     private external fun labConfigureLocalDiscovery(base: Long, address: String): Boolean
     private external fun labStartClient(base: Long, uid: Long): Long
+    private external fun labConfigureServerSettings(base: Long, revision: Boolean, protocol: String,
+        online: String, thresholds: IntArray): Boolean
+    private external fun labServerSettingsState(base: Long): IntArray?
     private external fun labVerifySquadMetadata(base: Long, account: Int, path: String): Int
 
     @Test(timeout = 240_000)
@@ -86,6 +89,26 @@ class UpdatedEngineStartupPhoneTest {
                 Thread.sleep(3_000)
                 assertTrue("Engine stopped after local client startup", labApplicationReady(base))
                 Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_LOCAL_CLIENT_READY")
+            }
+            if (InstrumentationRegistry.getArguments().getString("serverSettings") == "true") {
+                assertEquals("The local client must be started first", "true",
+                    InstrumentationRegistry.getArguments().getString("localClient"))
+                val protocol = "eyJkZWZhdWx0Ijp7fX0="
+                val online = "eyJkZWZhdWx0Ijp7InRpbWVvdXRfc2V0dGluZ3MiOnt9fX0="
+                val thresholds = intArrayOf(51, 25, 17)
+                assertFalse(labConfigureServerSettings(base + 4, true, protocol, online, thresholds))
+                assertNull(labServerSettingsState(base + 4))
+                assertFalse(labConfigureServerSettings(base, true, protocol, online, intArrayOf(1, 2, 3, 4)))
+                assertTrue("Updated engine rejected synthetic server settings",
+                    labConfigureServerSettings(base, true, protocol, online, thresholds))
+                assertArrayEquals(intArrayOf(1, 51, 25, 17), labServerSettingsState(base))
+                assertFalse(labConfigureServerSettings(base, false, protocol, online, intArrayOf(1, 2, 3, 4)))
+                assertArrayEquals("Rejected settings changed the engine state", intArrayOf(1, 51, 25, 17),
+                    labServerSettingsState(base))
+                assertTrue(labConfigureServerSettings(base, false, protocol, online, intArrayOf()))
+                assertArrayEquals(intArrayOf(0), labServerSettingsState(base))
+                assertTrue("Engine stopped after applying server settings", labApplicationReady(base))
+                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_SERVER_SETTINGS_READY synthetic=1")
             }
             if (InstrumentationRegistry.getArguments().getString("scratchMetadata") == "true") {
                 val account = 123

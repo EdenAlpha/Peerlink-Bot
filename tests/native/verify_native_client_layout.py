@@ -88,6 +88,47 @@ def adrp_add_address(pc, adrp, add):
     return (pc & ~0xfff) + (pages << 12) + ((add >> 10) & 4095)
 
 
+def branch_target(pc, instruction):
+    assert instruction & 0xfc000000 == 0x94000000  # bl
+    immediate = instruction & 0x03ffffff
+    immediate -= (1 << 26) if immediate & (1 << 25) else 0
+    return pc + 4 * immediate
+
+
+def verify_server_callback(binary, version, service, protocol, online, slowdown, constructor):
+    # Independently check the original engine's callback, including which
+    # service receives each parser and where it stores the revision flag.
+    # Check the model guard against its allocation-and-publish function too.
+    if version == "11.1.1":
+        callback, model_pc, model_slot = 0x773d85c, 0x7a1d3a8, 0xa5bb188
+        service_pc, fields_pc = 0x773d894, 0x773d8ac
+        protocol_pc, online_pc, revision_pc = 0x773d8e4, 0x773d938, 0x773d9d0
+        slowdown_pc, clear_pc, append_pc = 0x773dce4, 0x773dcec, 0x773dd30
+        clear, append = 0x7abf708, 0x7abf788
+    else:
+        callback, model_pc, model_slot = 0x78b51b4, 0x7bcc8c4, 0xa877750
+        service_pc, fields_pc = 0x78b51ec, 0x78b5204
+        protocol_pc, online_pc, revision_pc = 0x78b523c, 0x78b5290, 0x78b5328
+        slowdown_pc, clear_pc, append_pc = 0x78b563c, 0x78b5644, 0x78b5688
+        clear, append = 0x7c7d94c, 0x7c7d9cc
+    for pc, target in ((service_pc, service), (protocol_pc, protocol), (online_pc, online),
+                       (slowdown_pc, slowdown), (clear_pc, clear), (append_pc, append)):
+        assert branch_target(pc, binary.words(pc, 1)[0]) == target
+    assert binary.words(fields_pc, 1) == (0xa9415813,)  # config x19, report x22
+    assert binary.words(protocol_pc - 4, 1) == (0xaa1603e0,)  # parser receives report
+    assert binary.words(online_pc - 4, 1) == (0xaa1303e0,)  # parser receives config
+    assert binary.words(revision_pc, 1) == (0x39137268,)  # config[0x4dc] = w8
+    assert binary.words(clear, 3) == (0xf9400408, 0xf9000808, 0xd65f03c0)
+    assert binary.words(append + 0x14, 1) == (0xa941200c,)  # vector end/capacity
+    adrp, load = binary.words(model_pc, 2)
+    assert global_address(model_pc, adrp, load) == model_slot
+    assert global_address(model_pc, adrp, binary.words(model_pc + 0x2c, 1)[0]) == model_slot
+    callback_words = binary.words(callback, 0x500 // 4)
+    assert any((word & 0xfc000000 == 0x94000000 and
+                branch_target(callback + 4 * i, word) == constructor)
+               for i, word in enumerate(callback_words))
+
+
 def verify(binary, version):
     profiles = {
         "11.1.1": (
@@ -143,6 +184,7 @@ def verify(binary, version):
     assert discovery_getter + 0x60 + 4 * immediate == constructor
     assert binary.words(constructor, 4) == (0xa9bb7bfd, 0xa90167fa, 0xa9025ff8, 0xa90357f6)
     assert binary.words(destructor, 4) == (0xb4000040, 0x140000b0, 0xd65f03c0, 0x14000109)
+    verify_server_callback(binary, version, service, protocol, online, slowdown, constructor)
     print(f"{version}: hash, startup globals, five-argument start, UID vtable/field and settings fingerprints pass")
 
 

@@ -658,13 +658,14 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeConfigu
     if (env->ExceptionCheck()) return JNI_FALSE;
 
     TaskLock lock;
-    if (!lock.manager || g_introduction_peer || *reinterpret_cast<uintptr_t *>(g_base + 0xa5bb188))
+    if (!lock.manager || g_introduction_peer ||
+        *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa5bb188, 0xa877750)))
         return JNI_FALSE;
-    const uintptr_t services = entry<uintptr_t (*)()>(0x7e0afbc)();
+    const uintptr_t services = entry<uintptr_t (*)()>(build_offset(0x7e0afbc, 0x7fc99b8))();
     if (!services) return JNI_FALSE;
     const uintptr_t config = *reinterpret_cast<uintptr_t *>(services + 0x10);
     const uintptr_t report_service = *reinterpret_cast<uintptr_t *>(services + 0x18);
-    const uintptr_t game = entry<uintptr_t (*)(uint32_t)>(0x7a87db8)(1);
+    const uintptr_t game = entry<uintptr_t (*)(uint32_t)>(build_offset(0x7a87db8, 0x7c46718))(1);
     const uintptr_t match_config = game ? *reinterpret_cast<uintptr_t *>(game + 0x10) : 0;
     if (!config || !report_service || !match_config) return JNI_FALSE;
 
@@ -678,29 +679,32 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeConfigu
     const size_t protocol_size = strlen(protocol);
     const size_t online_size = strlen(online);
     EngineString protocol_input{}, online_input{};
-    const auto construct = entry<void (*)(EngineString *, const char *, size_t)>(0x2f3877c);
+    const auto construct = entry<void (*)(EngineString *, const char *, size_t)>(
+        build_offset(0x2f3877c, 0x2f8378c));
     construct(&protocol_input, protocol, protocol_size);
     construct(&online_input, online, online_size);
     env->ReleaseStringUTFChars(online_options, online);
     env->ReleaseStringUTFChars(protocol_options, protocol);
 
-    // CMD_GET_SERVER_ENV's success callback at 0x773d85c applies these
-    // response fields in order. TaskAlignProgress reads the timeouts
-    // parsed by 0x7e168a8 when it constructs the game's ready barrier.
-    entry<void (*)(uintptr_t, const EngineString *)>(0x7e1d0fc)(report_service, &protocol_input);
-    entry<void (*)(uintptr_t, const EngineString *)>(0x7e168a8)(config, &online_input);
+    // CMD_GET_SERVER_ENV's success callback (11.1.1: 0x773d85c;
+    // 11.2.0: 0x78b51b4) applies these response fields in order.
+    entry<void (*)(uintptr_t, const EngineString *)>(build_offset(0x7e1d0fc, 0x7fdbb50))(
+        report_service, &protocol_input);
+    entry<void (*)(uintptr_t, const EngineString *)>(build_offset(0x7e168a8, 0x7fd52f4))(
+        config, &online_input);
     destroy_string(online_input);
     destroy_string(protocol_input);
     *reinterpret_cast<unsigned char *>(config + 0x4dc) = revision_check == JNI_TRUE;
 
     // Same GameInfo settings container and clear/append calls as the
-    // original server-environment callback at 0x773dce0.
-    const uintptr_t slowdown = entry<uintptr_t (*)(uintptr_t)>(0x7abd550)(match_config);
-    entry<void (*)(uintptr_t)>(0x7abf708)(slowdown);
+    // original server-environment callback.
+    const uintptr_t slowdown = entry<uintptr_t (*)(uintptr_t)>(build_offset(0x7abd550, 0x7c7b79c))(
+        match_config);
+    entry<void (*)(uintptr_t)>(build_offset(0x7abf708, 0x7c7d94c))(slowdown);
     for (jsize i = 0; i < threshold_count; ++i)
-        entry<void (*)(uintptr_t, jint)>(0x7abf788)(slowdown, thresholds[i]);
+        entry<void (*)(uintptr_t, jint)>(build_offset(0x7abf788, 0x7c7d9cc))(slowdown, thresholds[i]);
 
-    const auto *timeouts = entry<const uint32_t *(*)(uintptr_t)>(0x7e16e6c)(config);
+    const auto *timeouts = entry<const uint32_t *(*)(uintptr_t)>(build_offset(0x7e16e6c, 0x7fd58c0))(config);
     peerlink_journal("SERVER_ENV_APPLIED revisionCheck=%u protocolOptionsBytes=%zu onlineOptionsBytes=%zu alignAbnormalEndSec=%u alignReadySec=%u slowdownThresholdCount=%d",
         unsigned(revision_check == JNI_TRUE), protocol_size, online_size, timeouts[3], timeouts[4], threshold_count);
     return JNI_TRUE;
@@ -1961,6 +1965,44 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_
         JNIEnv *env, jobject self, jlong base, jlong uid) {
     if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return 0;
     return Java_com_peerlink_app_bot_EngineRuntime_nativeStart(env, self, base, uid);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labConfigureServerSettings(
+        JNIEnv *env, jobject self, jlong base, jboolean revision, jstring protocol,
+        jstring online, jintArray thresholds) {
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeConfigureServerSettings(
+        env, self, base, revision, protocol, online, thresholds);
+}
+
+// Read back only the fields set by the synthetic server-settings test. This
+// entry point is absent from production builds and does not create a room.
+JNIEXPORT jintArray JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labServerSettingsState(
+        JNIEnv *env, jobject, jlong base) {
+    if (!valid(base) || !g_client || peerlink_engine_version() != PEERLINK_ENGINE_1120) return nullptr;
+    std::array<jint, 4> result{};
+    size_t count = 0;
+    {
+        TaskLock lock;
+        if (!lock.manager) return nullptr;
+        const uintptr_t services = entry<uintptr_t (*)()>(0x7fc99b8)();
+        const uintptr_t config = services ? *reinterpret_cast<uintptr_t *>(services + 0x10) : 0;
+        const uintptr_t game = entry<uintptr_t (*)(uint32_t)>(0x7c46718)(1);
+        const uintptr_t match = game ? *reinterpret_cast<uintptr_t *>(game + 0x10) : 0;
+        if (!config || !match) return nullptr;
+        const uintptr_t list = entry<uintptr_t (*)(uintptr_t)>(0x7c7b79c)(match);
+        const uintptr_t begin = *reinterpret_cast<const uintptr_t *>(list + 8);
+        const uintptr_t end = *reinterpret_cast<const uintptr_t *>(list + 0x10);
+        if (end < begin || (end - begin) % sizeof(jint) != 0 ||
+            (end - begin) / sizeof(jint) > 3 || (!begin && end)) return nullptr;
+        count = (end - begin) / sizeof(jint);
+        result[0] = *reinterpret_cast<const unsigned char *>(config + 0x4dc);
+        for (size_t i = 0; i < count; ++i)
+            result[i + 1] = reinterpret_cast<const jint *>(begin)[i];
+    }
+    jintArray values = env->NewIntArray(static_cast<jsize>(count + 1));
+    if (values) env->SetIntArrayRegion(values, 0, static_cast<jsize>(count + 1), result.data());
+    return values;
 }
 
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labVerifySquadMetadata(
