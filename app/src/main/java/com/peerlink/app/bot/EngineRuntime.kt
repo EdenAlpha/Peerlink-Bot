@@ -347,6 +347,10 @@ internal object EngineRuntime {
         client != 0L && nativeBeginIntroduction(base, peerUid, connectingStart)
     }
     fun transportIoReady(): Int = onRuntime { if (client == 0L) -1 else nativeTransportIoReady(base) }
+    internal fun userSyncLab(start: Boolean): Int = onRuntime {
+        if (!com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB || client == 0L) -1
+        else nativeUserSyncLab(base, start)
+    }
 
     fun configureTurn(input: ByteArray): Boolean = onRuntime {
         client != 0L && nativeConfigureTurn(base, input)
@@ -559,6 +563,7 @@ internal object EngineRuntime {
     private external fun nativeLoadDatabase(base: Long, path: String): Boolean
     private external fun nativeApplySavedDatabase(base: Long, expectedPlayers: Int): Int
     private external fun nativeVerifySavedDatabase(base: Long, expectedPlayers: Int): Boolean
+    private external fun nativeUserSyncLab(base: Long, start: Boolean): Int
     private external fun nativePrepareChannels(base: Long, peer: Long, home: Long, squad: String): Boolean
     private external fun nativeSetupMatch(base: Long, peer: Long, squad: String, context: String, roomRules: String): Boolean
     private external fun nativeSnapshot(base: Long, passive: Boolean): LongArray

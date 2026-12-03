@@ -2171,6 +2171,39 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeVerifyU
     return lock.manager && matches_updated_database_lab(static_cast<uint32_t>(expected_players)) ? JNI_TRUE : JNI_FALSE;
 }
 
+// The isolated lab requests the same original user-sync task as the old
+// match setup. It neither starts the match nor writes a completion state.
+JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeUserSyncLab(
+        JNIEnv *, jobject, jlong base, jboolean start) {
+    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client ||
+        !g_channel_peer || g_match_stage) return -1;
+    TaskLock lock;
+    if (!lock.manager) return -2;
+    if (start) {
+        if (g_user_sync_task) return -3;
+        const uintptr_t model = *reinterpret_cast<uintptr_t *>(g_base + 0xa877750);
+        if (!model || *reinterpret_cast<uint32_t *>(model + 0x7b8) != 5 ||
+            !*reinterpret_cast<unsigned char *>(model + 0x7f1) ||
+            *reinterpret_cast<unsigned char *>(model + 0x7f2)) return -4;
+        const uintptr_t task_root = *reinterpret_cast<uintptr_t *>(lock.manager + 0x118);
+        if (!task_root) return -5;
+        const uintptr_t task = entry<uintptr_t (*)(const char *)>(0x7d0a9a8)("TaskSyncUserData");
+        if (!task) return -6;
+        entry<void (*)(uintptr_t, uintptr_t)>(0x84639d0)(task_root, task);
+        g_user_sync_task = task;
+        g_user_sync_started_ms = monotonic_ms();
+        return 1;
+    }
+    if (!g_user_sync_task) return -3;
+    const uintptr_t task = attached_task(lock.manager, g_user_sync_task, g_base + 0x9ba9370);
+    return task ? static_cast<jint>(*reinterpret_cast<uint32_t *>(task + 0x70)) : -7;
+}
+
+JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labUserSync(
+        JNIEnv *env, jobject self, jlong base, jboolean start) {
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeUserSyncLab(env, self, base, start);
+}
+
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labConfigureLocalDiscovery(
         JNIEnv *env, jobject self, jlong base, jstring address) {
     if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;

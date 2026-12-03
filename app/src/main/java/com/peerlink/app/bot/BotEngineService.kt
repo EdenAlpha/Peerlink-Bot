@@ -168,6 +168,10 @@ class BotEngineService : Service() {
                 EngineProtocol.OPEN_SESSION -> result.putBoolean("ok", EngineRuntime.openSession(args.getLong("peer"), args.getLong("connectingStart")))
                 EngineProtocol.BEGIN_INTRODUCTION -> result.putBoolean("ok", EngineRuntime.beginIntroduction(args.getLong("peer"), args.getLong("connectingStart")))
                 EngineProtocol.TRANSPORT_IO_READY -> result.putInt("state", EngineRuntime.transportIoReady())
+                EngineProtocol.LAB_USER_SYNC -> {
+                    check(com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB) { "Engine lab unavailable" }
+                    result.putInt("state", EngineRuntime.userSyncLab(args.getBoolean("start")))
+                }
                 EngineProtocol.CHECK -> result.putLong("verdict", EngineRuntime.check())
                 EngineProtocol.CONFIGURE_TURN -> result.putBoolean("ok", EngineRuntime.configureTurn(
                     requireNotNull(args.getByteArray("input"))))

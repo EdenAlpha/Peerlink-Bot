@@ -294,6 +294,8 @@ object EngineHost {
     internal fun beginIntroduction(peerUid: Long, connectingStart: Long): Boolean = request(EngineProtocol.BEGIN_INTRODUCTION,
         Bundle().apply { putLong("peer", peerUid); putLong("connectingStart", connectingStart) }).getBoolean("ok")
     internal fun transportIoReady(): Int = request(EngineProtocol.TRANSPORT_IO_READY).getInt("state")
+    internal fun userSyncLab(start: Boolean): Int = request(EngineProtocol.LAB_USER_SYNC,
+        Bundle().apply { putBoolean("start", start) }).getInt("state", -1)
     internal fun configureServerSettings(settings: MatchServerSettings): Boolean = request(EngineProtocol.SERVER_SETTINGS,
         Bundle().apply {
             putBoolean("revisionCheck", settings.revisionCheck)
@@ -413,6 +415,7 @@ internal object EngineProtocol {
     const val HEAP_RECORDING_PROBE = 23
     const val VERIFY_SAVED_DATABASE = 24
     const val STATUS = 100
+    const val LAB_USER_SYNC = 25
     const val NATIVE_STATE = 101
     const val DIAGNOSTIC = 102
     const val ROUND_ENDED = 103

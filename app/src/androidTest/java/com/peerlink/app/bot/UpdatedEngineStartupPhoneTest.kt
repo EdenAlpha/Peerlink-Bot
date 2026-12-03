@@ -40,6 +40,7 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labTransportIoReady(base: Long): Int
     private external fun labOpenSession(base: Long, peer: Long, connectingStart: Long): Boolean
     private external fun labPrepareChannels(base: Long, peer: Long, home: Long, path: String): Boolean
+    private external fun labUserSync(base: Long, start: Boolean): Int
     private external fun labSnapshot(base: Long): LongArray?
     private external fun labConfigureServerSettings(base: Long, revision: Boolean, protocol: String,
         online: String, thresholds: IntArray): Boolean
@@ -60,11 +61,13 @@ class UpdatedEngineStartupPhoneTest {
         val connectTwo = args.getString("connectTwo") == "true"
         val verifyDataChannels = args.getString("verifyDataChannels") == "true"
         val verifyMetadata = args.getString("verifyMetadata") == "true"
+        val verifyUserSync = args.getString("verifyUserSync") == "true"
         check(args.getString("verifyLivePlayerCache") != "true" || args.getString("verifyLiveSquadMetadata") == "true") {
             "A player-cache test requires the synthetic live-team lab"
         }
         check(!verifyDataChannels || connectTwo) { "A data-channel test requires two connected engines" }
         check(!verifyMetadata || verifyDataChannels) { "A metadata test requires connected data channels" }
+        check(!verifyUserSync || verifyMetadata) { "A user-sync test requires initial metadata" }
         check(!connectTwo || secondEngine) { "A connection test requires two engines" }
         if (secondEngine) {
             check(!combinedRoom && args.getString("updatedArchive") == "true" &&
@@ -402,6 +405,25 @@ class UpdatedEngineStartupPhoneTest {
                                         assertTrue("The updated engines did not complete initial metadata synchronization",
                                             metadata(firstState) && metadata(secondState))
                                         Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_INITIAL_METADATA_SYNCHRONIZED")
+                                        if (verifyUserSync) {
+                                            assertEquals(-1, labUserSync(base + 4, true))
+                                            assertEquals("The first user-sync task did not start", 1, labUserSync(base, true))
+                                            assertEquals("The second user-sync task did not start", 1, EngineHost.userSyncLab(true))
+                                            assertEquals("A second user-sync task must be rejected", -3, labUserSync(base, true))
+                                            val syncDeadline = SystemClock.elapsedRealtime() + 60_000
+                                            var syncA = labUserSync(base, false)
+                                            var syncB = EngineHost.userSyncLab(false)
+                                            while ((syncA != 4 || syncB != 4) && syncA in 0..4 && syncB in 0..4 &&
+                                                SystemClock.elapsedRealtime() < syncDeadline) {
+                                                Thread.sleep(200)
+                                                syncA = labUserSync(base, false)
+                                                syncB = EngineHost.userSyncLab(false)
+                                            }
+                                            Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_USER_SYNC_STATES a=$syncA b=$syncB")
+                                            assertEquals("The first original user-sync task did not complete", 4, syncA)
+                                            assertEquals("The second original user-sync task did not complete", 4, syncB)
+                                            Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_USER_SYNC_COMPLETE")
+                                        }
                                     }
                                 } finally {
                                     fixture.delete()
