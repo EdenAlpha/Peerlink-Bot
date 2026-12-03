@@ -312,3 +312,29 @@ the updated coordinator vtable, attached-child branch and state field. This
 only establishes local coordinator initialization with synthetic data. It
 does not establish server reporting, completion of the waiting settings
 exchange, match loading or actual gameplay.
+
+The two-engine lab requested the previous host's pre-menu route using the
+mapped 11.2 flow function. Both original engines entered
+Online/Match/MatchProcessPreMenu; this is not the later match preview. An
+initial observer incorrectly required the earlier coordinator to remain in
+state 8 during the whole transition; that check was corrected.
+
+A subsequent attempt exposed a real PeerLink lab crash. Android's tombstone
+identified nativeDatabaseDiagnostics in libpeerlinkbackend as the faulting
+function. Disassembling the installed backend located the fault at its read
+of model+0x690, after it obtained a bogus non-null model from the old 11.1.1
+global slot. This was a diagnostic read by the bot service, not a crash in
+the match simulation. The related detailed loading diagnostic also contains
+11.1.1-only offsets. Both now explicitly return unavailable on unverified
+engine versions before reading those offsets; 11.1.1 retains its old path.
+
+On the rerun, both diagnostic calls were exercised repeatedly on both test
+engines and returned the explicit unverified-version result. Neither engine
+crashed during the 40-second observation. However, the synthetic connection
+still failed during pre-menu loading: the recorded session moved from 4 to 5,
+both data channels moved from 4 to 6, and the setup task later reported state
+5. Both flows entered MatchProcessEnd rather than reaching the preview. The
+first reported transport failure does not identify which peer initiated it
+or establish why the channel closed. This fixture uses fake match/session
+IDs and some prior-version game assets; no real-game or authenticated match
+success or failure can be inferred from it. Full match start remains blocked.

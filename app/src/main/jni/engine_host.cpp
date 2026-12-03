@@ -136,6 +136,7 @@ uintptr_t g_lab_settings_sync_task = 0;
 std::atomic<uint32_t> g_lab_settings_sync_state{0};
 std::array<uintptr_t, 10> g_lab_settings_sync_vtable{};
 bool g_lab_reporting_queued = false;
+bool g_lab_pre_menu_queued = false;
 
 void lab_settings_sync_tick(uintptr_t task) {
     // Match the old host's observation point: never write the task's state.
@@ -777,6 +778,10 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeConfigu
 JNIEXPORT jstring JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeDatabaseDiagnostics(
         JNIEnv *env, jobject, jlong base) {
     if (!valid(base)) return env->NewStringUTF("DATABASE_SIGNATURES unavailable=engine_not_loaded");
+    // The model and checksum fields below are pinned to 11.1.1. On 11.2
+    // these offsets can point into unrelated data, even when non-null.
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1111)
+        return env->NewStringUTF("DATABASE_SIGNATURES unavailable=unverified_engine_version");
     TaskLock lock;
     uintptr_t model = *reinterpret_cast<uintptr_t *>(g_base + 0xa5bb188);
     if (!lock.manager || !model) return env->NewStringUTF("DATABASE_SIGNATURES unavailable=no_model");
@@ -815,6 +820,10 @@ JNIEXPORT jstring JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeNetworkS
 JNIEXPORT jstring JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeLoadingDiagnostics(
         JNIEnv *env, jobject, jlong base) {
     if (!valid(base)) return env->NewStringUTF("MATCH_LOADING unavailable=engine_not_loaded");
+    // This detailed traversal uses several 11.1.1-only functions, globals,
+    // and vtables. Do not dereference them on an unverified engine build.
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1111)
+        return env->NewStringUTF("MATCH_LOADING unavailable=unverified_engine_version");
     TaskLock lock;
     if (!lock.manager) return env->NewStringUTF("MATCH_LOADING unavailable=no_task_manager");
     std::string text = "MATCH_LOADING hostStage=" + std::to_string(g_match_stage) +
@@ -2453,9 +2462,75 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeMatchReport
     return 1;
 }
 
+JNIEXPORT jstring JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labDatabaseDiagnostics(
+        JNIEnv *env, jobject self, jlong base) {
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeDatabaseDiagnostics(env, self, base);
+}
+
+JNIEXPORT jstring JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labLoadingDiagnostics(
+        JNIEnv *env, jobject self, jlong base) {
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeLoadingDiagnostics(env, self, base);
+}
+
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labMatchReporting(
         JNIEnv *env, jobject self, jlong base, jboolean start) {
     return Java_com_peerlink_app_bot_EngineRuntime_nativeMatchReportingLab(env, self, base, start);
+}
+
+// Queue the same pre-menu route as the previous host. The status probe only
+// observes the original scene; it does not click through or alter its state.
+JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativePreMenuLab(
+        JNIEnv *, jobject, jlong base, jboolean start) {
+    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client ||
+        !g_channel_peer || !g_lab_reporting_queued || g_match_stage) return -1;
+    TaskLock lock;
+    if (!lock.manager) return -2;
+    const uintptr_t flow = *reinterpret_cast<uintptr_t *>(g_base + 0xa7f6438);
+    if (!flow) return -4;
+    if (start) {
+        if (g_lab_pre_menu_queued) return 2;
+        const uintptr_t commissioner = entry<uintptr_t (*)()>(0x7cec434)();
+        if (!attached_task(lock.manager, commissioner, g_base + 0x9ba73c8) ||
+            *reinterpret_cast<uint32_t *>(commissioner + 0xac) != 8) return -3;
+        entry<void (*)(uintptr_t, const char *)>(0x6bf9944)(flow + 0x118, "Online/Match/MatchProcessPreMenu");
+        g_lab_pre_menu_queued = true;
+        return 1;
+    }
+    if (!g_lab_pre_menu_queued) return -5;
+    const uintptr_t task = *reinterpret_cast<uintptr_t *>(flow + 0x190);
+    if (!task) return 0;
+    const uintptr_t first = *reinterpret_cast<uintptr_t *>(task + 0x70);
+    const uintptr_t end = *reinterpret_cast<uintptr_t *>(task + 0x78);
+    if (!first || end < first || (end - first) % 0xe0 || end - first > 0x1c00 || end - first < 0xe0) return 1;
+    const auto *leaf = reinterpret_cast<const unsigned char *>(end - 0xe0);
+    const size_t length = leaf[0] & 1 ? *reinterpret_cast<const size_t *>(leaf + 8) : leaf[0] >> 1;
+    const char *name = leaf[0] & 1 ? *reinterpret_cast<const char *const *>(leaf + 16) :
+        reinterpret_cast<const char *>(leaf + 1);
+    if (!name || !length || length > 96) return -6;
+    for (size_t i = 0; i < length; ++i)
+        if (name[i] < 32 || name[i] > 126) return -6;
+    const uint32_t flow_state = *reinterpret_cast<uint32_t *>(flow + 0x120);
+    constexpr char preview[] = "Match/Settings/MatchPreview";
+    const bool matched = length == sizeof(preview) - 1 && !std::memcmp(name, preview, length);
+    const int result = matched ? (flow_state == 7 ? 4 : 3) : 2;
+    static int last_result = -99;
+    static uint32_t last_flow_state = ~uint32_t{0};
+    static char last_scene[97] = {};
+    if (last_result != result || last_flow_state != flow_state || std::strlen(last_scene) != length ||
+        std::memcmp(last_scene, name, length)) {
+        __android_log_print(ANDROID_LOG_INFO, TAG, "LAB_PRE_MENU scene=%.*s flowState=%u result=%d",
+                            static_cast<int>(length), name, flow_state, result);
+        last_result = result;
+        last_flow_state = flow_state;
+        std::memcpy(last_scene, name, length);
+        last_scene[length] = '\0';
+    }
+    return result;
+}
+
+JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labPreMenu(
+        JNIEnv *env, jobject self, jlong base, jboolean start) {
+    return Java_com_peerlink_app_bot_EngineRuntime_nativePreMenuLab(env, self, base, start);
 }
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labConfigureLocalDiscovery(

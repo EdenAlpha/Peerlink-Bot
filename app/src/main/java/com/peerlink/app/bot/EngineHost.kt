@@ -307,6 +307,10 @@ object EngineHost {
         Bundle().apply { putBoolean("start", start) }).getInt("state", -1)
     internal fun matchReportingLab(start: Boolean): Int = request(EngineProtocol.LAB_MATCH_REPORTING,
         Bundle().apply { putBoolean("start", start) }).getInt("state", -1)
+    internal fun preMenuLab(start: Boolean): Int = request(EngineProtocol.LAB_PRE_MENU,
+        Bundle().apply { putBoolean("start", start) }).getInt("state", -1)
+    internal fun databaseDiagnosticsLab(): String = request(EngineProtocol.LAB_DATABASE_DIAGNOSTICS)
+        .getString("details").orEmpty()
     internal fun configureServerSettings(settings: MatchServerSettings): Boolean = request(EngineProtocol.SERVER_SETTINGS,
         Bundle().apply {
             putBoolean("revisionCheck", settings.revisionCheck)
@@ -434,6 +438,8 @@ internal object EngineProtocol {
     const val LAB_MATCH_RULES = 30
     const val LAB_SETTINGS_SYNC = 31
     const val LAB_MATCH_REPORTING = 32
+    const val LAB_PRE_MENU = 33
+    const val LAB_DATABASE_DIAGNOSTICS = 34
     const val NATIVE_STATE = 101
     const val DIAGNOSTIC = 102
     const val ROUND_ENDED = 103

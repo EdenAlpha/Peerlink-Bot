@@ -48,6 +48,9 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labMatchRules(base: Long, path: String): Long
     private external fun labSettingsSync(base: Long, start: Boolean): Int
     private external fun labMatchReporting(base: Long, start: Boolean): Int
+    private external fun labPreMenu(base: Long, start: Boolean): Int
+    private external fun labDatabaseDiagnostics(base: Long): String
+    private external fun labLoadingDiagnostics(base: Long): String
     private external fun labSnapshot(base: Long): LongArray?
     private external fun labConfigureServerSettings(base: Long, revision: Boolean, protocol: String,
         online: String, thresholds: IntArray): Boolean
@@ -76,6 +79,7 @@ class UpdatedEngineStartupPhoneTest {
         val verifyMatchRules = args.getString("verifyMatchRules") == "true"
         val inspectSettingsSync = args.getString("inspectSettingsSync") == "true"
         val inspectMatchReporting = args.getString("inspectMatchReporting") == "true"
+        val inspectPreMenu = args.getString("inspectPreMenu") == "true"
         check(args.getString("verifyLivePlayerCache") != "true" || args.getString("verifyLiveSquadMetadata") == "true") {
             "A player-cache test requires the synthetic live-team lab"
         }
@@ -89,6 +93,7 @@ class UpdatedEngineStartupPhoneTest {
         check(!verifyMatchRules || verifyMatchContext) { "A rules test requires match context" }
         check(!inspectSettingsSync || verifyMatchRules) { "A settings-sync probe requires match rules" }
         check(!inspectMatchReporting || inspectSettingsSync) { "A reporting probe requires settings sync" }
+        check(!inspectPreMenu || inspectMatchReporting) { "A pre-menu probe requires reporting setup" }
         check(!connectTwo || secondEngine) { "A connection test requires two engines" }
         if (secondEngine) {
             check(!combinedRoom && args.getString("updatedArchive") == "true" &&
@@ -563,6 +568,46 @@ class UpdatedEngineStartupPhoneTest {
                                                                                 assertTrue(labApplicationReady(base))
                                                                                 assertTrue(EngineHost.isReady)
                                                                                 Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_REPORTING_READY")
+                                                                                if (inspectPreMenu) {
+                                                                                    fun verifySafeDiagnostics() {
+                                                                                        val database = "DATABASE_SIGNATURES unavailable=unverified_engine_version"
+                                                                                        val loading = "MATCH_LOADING unavailable=unverified_engine_version"
+                                                                                        assertEquals(database, labDatabaseDiagnostics(base))
+                                                                                        assertEquals(loading, labLoadingDiagnostics(base))
+                                                                                        assertEquals(database, EngineHost.databaseDiagnosticsLab())
+                                                                                        assertEquals(loading, EngineHost.loadingDiagnostics())
+                                                                                    }
+                                                                                    verifySafeDiagnostics()
+                                                                                    Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_DIAGNOSTICS_SAFE")
+                                                                                    assertEquals(-1, labPreMenu(base + 4, true))
+                                                                                    Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_PRE_MENU_A_START")
+                                                                                    val menuA = labPreMenu(base, true)
+                                                                                    Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_PRE_MENU_A_RESULT result=$menuA")
+                                                                                    assertEquals("The first engine rejected the pre-menu route", 1, menuA)
+                                                                                    val menuB = EngineHost.preMenuLab(true)
+                                                                                    Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_PRE_MENU_B_RESULT result=$menuB")
+                                                                                    assertEquals("The second engine rejected the pre-menu route", 1, menuB)
+                                                                                    assertEquals(2, labPreMenu(base, true))
+                                                                                    val menuDeadline = SystemClock.elapsedRealtime() + 40_000
+                                                                                    var progressA = labPreMenu(base, false)
+                                                                                    var progressB = EngineHost.preMenuLab(false)
+                                                                                    var samples = 0
+                                                                                    while ((progressA != 4 || progressB != 4) && progressA >= 0 && progressB >= 0 &&
+                                                                                        SystemClock.elapsedRealtime() < menuDeadline) {
+                                                                                        Thread.sleep(500)
+                                                                                        progressA = labPreMenu(base, false)
+                                                                                        progressB = EngineHost.preMenuLab(false)
+                                                                                        if (++samples % 10 == 0) verifySafeDiagnostics()
+                                                                                    }
+                                                                                    Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_PRE_MENU_STATES a=$progressA b=$progressB")
+                                                                                    Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_PRE_MENU_SETTINGS_SYNC " +
+                                                                                        "a=${labSettingsSync(base, false)} b=${EngineHost.settingsSyncLab(false)}")
+                                                                                    assertEquals("The first engine did not reach its preview", 4, progressA)
+                                                                                    assertEquals("The second engine did not reach its preview", 4, progressB)
+                                                                                    assertTrue(labApplicationReady(base))
+                                                                                    assertTrue(EngineHost.isReady)
+                                                                                    Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_PRE_MENU_READY")
+                                                                                }
                                                                             }
                                                                         }
                                                                     } finally {
