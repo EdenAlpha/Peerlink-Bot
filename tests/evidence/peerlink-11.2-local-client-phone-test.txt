@@ -1,0 +1,8 @@
+Isolated eFootball 11.2.0 local client startup test
+Game engine SHA-256: 1549fbfb7d1db03ddf226751396e6e26524de737179c86d16e93e0cb46a498c4
+Test package: com.peerlink.app.enginetest
+12-03 11:16:18.017 84963 19472 I PeerlinkUpdatedEngineTest: UPDATED_ENGINE_LOCAL_DISCOVERY_READY
+12-03 11:16:26.026 84963 19472 I PeerlinkUpdatedEngineTest: UPDATED_ENGINE_LOCAL_CLIENT_READY
+OK (1 test)
+c29e9f6e00f97c6bc05764f98d111d9d81999f3ea8eaf6af981294b32a3b3e5b /tmp/peerlink-1120-test/peerlink-test.apk
+5ef8f80460bb830875f0a2bef05e1a869ca919ac59568cad8ee3166dd654f4ad /tmp/peerlink-1120-test/peerlink-instrumentation.apk
