@@ -127,3 +127,15 @@ Android reported OK (1 test). A signed-ELF check independently verified the
 original 11.1.1 and 11.2.0 slot locations, team sizes, owner getter and copy
 routine. This experiment has not inserted player attributes into the live
 cache, exchanged a team with an opponent, or tested gameplay.
+
+The isolated 11.2 player-cache test then inserted two distinct synthetic
+40-player squads with varied attribute values through the original cache
+entry points. After all 80 insertions it looked up every player again,
+checked all 149 attributes per player, and checked that a distinct missing
+key returned the native fallback. The signed-engine cache layout was checked
+independently against both versions. Android reported OK (1 test):
+
+UPDATED_ENGINE_SYNTHETIC_PLAYER_CACHE_READY players=80 parameters_each=149
+
+This verifies local fixture insertion and lookup, not team transmission,
+original match setup, gameplay, or authenticated server transport.

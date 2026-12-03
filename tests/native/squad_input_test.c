@@ -127,6 +127,11 @@ static void test_scratch_team_metadata(const char *path)
     assert(!updated_team_metadata_roundtrip(&api, source, copy, &header, players));
     assert(constructed == 4 && destroyed == 4);
 
+    players[0].parameters[0] = 16; /* Reject an invalid packed value before touching native memory. */
+    write_fixture(path, &header, players, sizeof(players), 0);
+    assert(peerlink_player_cache_1120_lab(1, 123, path, 1) == -6);
+    players[0].parameters[0] = 0;
+
     header.order[10] = header.order[9];
     assert(!updated_team_metadata_valid(&header, players));
     write_fixture(path, &header, players, sizeof(players), 0);
@@ -163,12 +168,15 @@ int main(void)
     assert(peerlink_squad_metadata_verify_1120(1, 123, path) == -1);
     assert(peerlink_squad_metadata_install_1120_lab(1, 0, 123, path) == -1);
     assert(peerlink_squad_metadata_verify_live_1120_lab(1, 0, 123, path) == -1);
+    assert(peerlink_player_cache_1120_lab(1, 123, path, 1) == -1);
 
     engine_version = PEERLINK_ENGINE_1120;
     assert(peerlink_squad_metadata_install_1120_lab(1, 2, 123, path) == -1);
     assert(peerlink_squad_metadata_verify_live_1120_lab(1, 2, 123, path) == -1);
     assert(peerlink_squad_metadata_install_1120_lab(1, 0, 123, path) == -3);
     assert(peerlink_squad_metadata_verify_live_1120_lab(1, 0, 123, path) == -3);
+    assert(peerlink_player_cache_1120_lab(1, 123, path, 2) == -1);
+    assert(peerlink_player_cache_1120_lab(1, 123, path, 1) == -3);
     assert(peerlink_squad_parameters_verify_1120(1, 123, path) == -3);
     assert(peerlink_squad_metadata_verify_1120(1, 123, path) == -3);
     assert(peerlink_squad_import(1, 0, 123, path) == -1);

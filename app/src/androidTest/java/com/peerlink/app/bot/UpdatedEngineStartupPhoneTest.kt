@@ -46,6 +46,7 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labVerifySquadMetadata(base: Long, account: Int, path: String): Int
     private external fun labVerifySquadParameters(base: Long, account: Int, path: String): Int
     private external fun labLiveSquadMetadata(base: Long, side: Int, account: Int, path: String, install: Boolean): Int
+    private external fun labLivePlayerCache(base: Long, account: Int, path: String, install: Boolean): Int
 
     @Test(timeout = 240_000)
     fun initializesUpdatedEngineAndDatabase() {
@@ -56,6 +57,9 @@ class UpdatedEngineStartupPhoneTest {
         val verifyTurn = args.getString("verifyTurn") == "true"
         val secondEngine = args.getString("secondEngine") == "true"
         val connectTwo = args.getString("connectTwo") == "true"
+        check(args.getString("verifyLivePlayerCache") != "true" || args.getString("verifyLiveSquadMetadata") == "true") {
+            "A player-cache test requires the synthetic live-team lab"
+        }
         check(!connectTwo || secondEngine) { "A connection test requires two engines" }
         if (secondEngine) {
             check(!combinedRoom && args.getString("updatedArchive") == "true" &&
@@ -162,11 +166,8 @@ class UpdatedEngineStartupPhoneTest {
                 val first = File.createTempFile("synthetic-home-", ".dto", context.cacheDir)
                 val second = File.createTempFile("synthetic-away-", ".dto", context.cacheDir)
                 try {
-                    val alternate = syntheticSquad().toMutableMap()
-                    alternate["team_data"] = mapOf("base_team_id" to 457,
-                        "team_name" to "Synthetic second squad", "team_name_short" to "ALT")
                     first.writeBytes(SquadInput.encode(syntheticSquad(), 123L, GameDatabaseSchema.CURRENT_VERSION))
-                    second.writeBytes(SquadInput.encode(alternate, 123L, GameDatabaseSchema.CURRENT_VERSION))
+                    second.writeBytes(SquadInput.encode(syntheticSquad(1), 123L, GameDatabaseSchema.CURRENT_VERSION))
                     assertEquals(-1, labLiveSquadMetadata(base + 4, 0, 123, first.absolutePath, true))
                     assertEquals(-1, labLiveSquadMetadata(base, 2, 123, first.absolutePath, true))
                     assertEquals(40, labLiveSquadMetadata(base, 0, 123, first.absolutePath, true))
@@ -177,6 +178,15 @@ class UpdatedEngineStartupPhoneTest {
                     assertEquals(0, labLiveSquadMetadata(base, 1, 123, first.absolutePath, false))
                     assertTrue("Engine stopped after synthetic team installation", labApplicationReady(base))
                     Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_SYNTHETIC_LIVE_TEAMS_READY teams=2 players=80")
+                    if (args.getString("verifyLivePlayerCache") == "true") {
+                        assertEquals(-1, labLivePlayerCache(base + 4, 123, first.absolutePath, true))
+                        assertEquals(40, labLivePlayerCache(base, 123, first.absolutePath, true))
+                        assertEquals(40, labLivePlayerCache(base, 123, second.absolutePath, true))
+                        assertEquals(40, labLivePlayerCache(base, 123, first.absolutePath, false))
+                        assertEquals(40, labLivePlayerCache(base, 123, second.absolutePath, false))
+                        assertTrue("Engine stopped after synthetic player-cache installation", labApplicationReady(base))
+                        Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_SYNTHETIC_PLAYER_CACHE_READY players=80 parameters_each=149")
+                    }
                 } finally {
                     first.delete()
                     second.delete()
@@ -428,14 +438,22 @@ class UpdatedEngineStartupPhoneTest {
         return target
     }
 
-    private fun syntheticSquad(): Map<String, Any> {
+    private fun syntheticSquad(variant: Int = 0): Map<String, Any> {
         val players = List(40) { index ->
-            mapOf("gameplayer_id" to mapOf("id" to 1001 + index, "serial" to 0x100000001L + index),
+            mapOf("gameplayer_id" to mapOf("id" to 1001 + index + 1000 * variant,
+                "serial" to 0x100000001L + index + 1000 * variant),
                 "uniform_number" to 40 - index)
         }
-        val parameters = List(149) { 0 }
-        val roster = players.asReversed().map {
-            mapOf("gameplayer_id" to it.getValue("gameplayer_id"), "parameters" to parameters)
+        val roster = players.asReversed().mapIndexed { index, player ->
+            val parameters = List(149) { slot ->
+                when (slot) {
+                    in 14..32, in 34..40 -> (index + slot + variant) % 128
+                    in 63..145 -> (index + slot + variant) % 2
+                    in 146..148 -> (index * 7 + slot + variant) % 1024
+                    else -> 0
+                }
+            }
+            mapOf("gameplayer_id" to player.getValue("gameplayer_id"), "parameters" to parameters)
         }
         val coach = mapOf("coach_id" to mapOf("id" to 0x300070, "serial" to 0x123456789L))
         fun positions(variant: Int, phase: Int) = List(11) { index ->
@@ -456,7 +474,9 @@ class UpdatedEngineStartupPhoneTest {
                 "squad_gameplan" to mapOf("formation" to formations, "match_plan_settings" to settings)),
             "player_list" to roster,
             "coach_list" to listOf(coach),
-            "team_data" to mapOf("base_team_id" to 456, "team_name" to "Synthetic lab squad", "team_name_short" to "SYN"),
+            "team_data" to mapOf("base_team_id" to 456 + variant,
+                "team_name" to if (variant == 0) "Synthetic lab squad" else "Synthetic second squad",
+                "team_name_short" to if (variant == 0) "SYN" else "ALT"),
         )
     }
 }

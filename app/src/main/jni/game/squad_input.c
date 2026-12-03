@@ -634,4 +634,78 @@ int peerlink_squad_metadata_verify_live_1120_lab(uintptr_t base, u32 side, u32 a
     free(players);
     return result;
 }
+
+/* Test-only insertion/lookup through the original 11.2 player cache.
+ * All records are checked after insertion so vector growth cannot hide a
+ * failed copy. Each fixture must be fully validated before cache mutation. */
+__attribute__((visibility("default")))
+int peerlink_player_cache_1120_lab(uintptr_t base, u32 account, const char *path, int install)
+{
+    if (!base || !account || !path || (install != 0 && install != 1) ||
+        peerlink_engine_version() != PEERLINK_ENGINE_1120) return -1;
+    SquadHeader header;
+    UpdatedPlayer *players;
+    int result = read_updated_squad_dto(path, account, &header, &players);
+    if (result < 0) return result;
+    if (!updated_team_metadata_valid(&header, players)) { free(players); return -6; }
+    for (u32 i = 0; i < header.count; ++i)
+        if (!updated_player_parameters_valid(&players[i])) { free(players); return -6; }
+
+    typedef uintptr_t (*Get)(void);
+    uintptr_t root = ((Get)(base + 0x7c46718))();
+    if (!root) { free(players); return -7; }
+    if (!*(uintptr_t *)(root + 0x28) && install) {
+        const u32 slots[] = {0x38, 0x40, 0xb8, 0xc0, 0xa8, 0xd0, 0xe0,
+                             0x108, 0x130, 0x138, 0x158, 0x168, 0x170};
+        for (u32 i = 0; i < sizeof(slots) / sizeof(slots[0]); ++i)
+            if (*(uintptr_t *)(root + slots[i])) { free(players); return -8; }
+        ((void (*)(uintptr_t))(base + 0x7c5c274))(root);
+    }
+    uintptr_t data = *(uintptr_t *)(root + 0x28);
+    uintptr_t cache = data ? ((uintptr_t (*)(uintptr_t))(base + 0x7c312e0))(data) : 0;
+    if (!cache) { free(players); return -9; }
+    typedef struct { u32 id, padding; u64 serial, extra; } CacheKey;
+    typedef struct { u32 id, padding; u64 serial; } Identity;
+    _Static_assert(sizeof(CacheKey) == 24, "native player-cache key");
+    typedef void (*LoadParameters)(const uintptr_t *, void *, u32);
+    typedef void (*Insert)(uintptr_t, const void *, const CacheKey *);
+    typedef uintptr_t (*Lookup)(uintptr_t, const CacheKey *);
+    typedef Identity (*GetIdentity)(const void *);
+    typedef u32 (*GetParameter)(const void *, u32, u32 *);
+
+    if (install) {
+        unsigned char *record = calloc(1, 0x1d0);
+        if (!record) { free(players); return -4; }
+        for (u32 i = 0; i < header.count; ++i) {
+            CacheKey key = {players[i].id, 0, players[i].serial, 0};
+            ((void (*)(void *))(base + 0x71f4950))(record);
+            ((void (*)(void *, u64, u64))(base + 0x8478ddc))(record, key.id, key.serial);
+            uintptr_t values[3] = {(uintptr_t)players[i].parameters,
+                                   (uintptr_t)(players[i].parameters + PARAMETERS_1120),
+                                   (uintptr_t)(players[i].parameters + PARAMETERS_1120)};
+            ((LoadParameters)(base + 0x7d89458))(values, record, 0);
+            ((Insert)(base + 0x7c3a374))(cache, record, &key);
+        }
+        free(record);
+    }
+
+    result = (int)header.count;
+    for (u32 i = 0; i < header.count; ++i) {
+        CacheKey key = {players[i].id, 0, players[i].serial, 0};
+        uintptr_t found = ((Lookup)(base + 0x7c3a74c))(cache, &key);
+        if (!found || found == cache + 0x330) { result = -10; break; }
+        Identity identity = ((GetIdentity)(base + 0x6a5135c))((void *)found);
+        if (identity.id != key.id || identity.serial != key.serial) { result = -11; break; }
+        for (u32 j = 0; j < PARAMETERS_1120; ++j) {
+            u32 value = 0;
+            if (!((GetParameter)(base + 0x84e1854))((void *)found, j, &value) ||
+                value != players[i].parameters[j]) { result = -12; break; }
+        }
+        if (result < 0) break;
+        key.extra = 1;
+        if (((Lookup)(base + 0x7c3a74c))(cache, &key) != cache + 0x330) { result = -13; break; }
+    }
+    free(players);
+    return result;
+}
 #endif /* PEERLINK_ENGINE_LAB */
