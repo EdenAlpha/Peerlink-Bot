@@ -591,12 +591,27 @@ class UpdatedEngineStartupPhoneTest {
                                                                                     val menuDeadline = SystemClock.elapsedRealtime() + 40_000
                                                                                     var progressA = labPreMenu(base, false)
                                                                                     var progressB = EngineHost.preMenuLab(false)
+                                                                                    var lastConnection = ""
+                                                                                    fun observeConnection() {
+                                                                                        val first = requireNotNull(labSnapshot(base))
+                                                                                        val second = EngineHost.snapshot().values
+                                                                                        val fields = intArrayOf(2, 3, 4, 5, 6, 7, 23)
+                                                                                        val current = "a=${fields.joinToString(",") { first[it].toString() }} " +
+                                                                                            "b=${fields.joinToString(",") { second[it].toString() }}"
+                                                                                        if (current != lastConnection) {
+                                                                                            Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_PRE_MENU_NETWORK $current " +
+                                                                                                "relay=${ferry.counts().joinToString(",")}")
+                                                                                            lastConnection = current
+                                                                                        }
+                                                                                    }
+                                                                                    observeConnection()
                                                                                     var samples = 0
                                                                                     while ((progressA != 4 || progressB != 4) && progressA >= 0 && progressB >= 0 &&
                                                                                         SystemClock.elapsedRealtime() < menuDeadline) {
                                                                                         Thread.sleep(500)
                                                                                         progressA = labPreMenu(base, false)
                                                                                         progressB = EngineHost.preMenuLab(false)
+                                                                                        observeConnection()
                                                                                         if (++samples % 10 == 0) verifySafeDiagnostics()
                                                                                     }
                                                                                     Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_PRE_MENU_STATES a=$progressA b=$progressB")

@@ -344,6 +344,50 @@ uintptr_t attached_task(uintptr_t manager, uintptr_t target, uintptr_t vtable) {
     return 0;
 }
 
+#ifdef PEERLINK_ENGINE_LAB
+// Read the original pre-menu and its two owned synchronization children.
+// Every child is located in the locked task tree before it is dereferenced.
+void log_lab_pre_menu_tasks(uintptr_t manager) {
+    uintptr_t found = 0;
+    bool ambiguous = false;
+    unsigned visited = 0;
+    auto walk = [&](auto &&self, uintptr_t node, unsigned depth) -> void {
+        if (!node || depth > 16 || ++visited > 800) return;
+        if (*reinterpret_cast<uintptr_t *>(node) == g_base + 0x9c0c880) {
+            if (found && found != node) ambiguous = true;
+            found = node;
+        }
+        uintptr_t first = *reinterpret_cast<uintptr_t *>(node + 0x40), child = first;
+        if (!first) return;
+        unsigned count = 0;
+        do {
+            const uintptr_t next = *reinterpret_cast<uintptr_t *>(child + 0x50);
+            self(self, child, depth + 1);
+            child = next;
+        } while (child && child != first && ++count < 150 && visited <= 800);
+    };
+    for (unsigned i = 0; i < 4; ++i)
+        walk(walk, *reinterpret_cast<uintptr_t *>(manager + 0x118 + i * 8), 0);
+    int main_state = -1, roster_state = -1, secondary_state = -1;
+    if (ambiguous) main_state = -2;
+    else if (found) {
+        main_state = static_cast<int>(*reinterpret_cast<uint32_t *>(found + 0xa0));
+        const uintptr_t roster = *reinterpret_cast<uintptr_t *>(found + 0x90);
+        const uintptr_t secondary = *reinterpret_cast<uintptr_t *>(found + 0x98);
+        if (roster) roster_state = attached_task(manager, roster, g_base + 0x9c0c9f8) ?
+            static_cast<int>(*reinterpret_cast<uint32_t *>(roster + 0x70)) : -2;
+        if (secondary) secondary_state = attached_task(manager, secondary, g_base + 0x9c0ea88) ?
+            static_cast<int>(*reinterpret_cast<uint32_t *>(secondary + 0x70)) : -2;
+    }
+    static int old_main = -99, old_roster = -99, old_secondary = -99;
+    if (main_state != old_main || roster_state != old_roster || secondary_state != old_secondary) {
+        __android_log_print(ANDROID_LOG_INFO, TAG, "LAB_PRE_MENU_TASK main=%d roster=%d secondary=%d",
+                            main_state, roster_state, secondary_state);
+        old_main = main_state; old_roster = roster_state; old_secondary = secondary_state;
+    }
+}
+#endif
+
 bool queue_native_match_reporting(uintptr_t commissioner, uintptr_t game_info, uintptr_t task_manager) {
     if (!commissioner || !game_info ||
         *reinterpret_cast<uintptr_t *>(commissioner) != g_base + 0x990ba20) return false;
@@ -2497,6 +2541,7 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativePreMenuLab(
         return 1;
     }
     if (!g_lab_pre_menu_queued) return -5;
+    log_lab_pre_menu_tasks(lock.manager);
     const uintptr_t task = *reinterpret_cast<uintptr_t *>(flow + 0x190);
     if (!task) return 0;
     const uintptr_t first = *reinterpret_cast<uintptr_t *>(task + 0x70);

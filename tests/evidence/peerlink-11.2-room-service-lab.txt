@@ -338,3 +338,15 @@ first reported transport failure does not identify which peer initiated it
 or establish why the channel closed. This fixture uses fake match/session
 IDs and some prior-version game assets; no real-game or authenticated match
 success or failure can be inferred from it. Full match start remains blocked.
+
+The pre-menu probe was extended to observe only verified 11.2 task-tree
+objects while holding the original task lock. Both engines first showed the
+pre-menu task at state 1, its team-transfer child at state 2, and its secondary
+child at state 2. Within the next half-second, both showed the parent at state
+4, team transfer at state 9, and the secondary child no longer attached. The
+original 11.2 team-transfer routine writes state 9 on its error path. The
+connection closed roughly 34 seconds later. During the final observed
+connection transition, the local relay reported equal aggregate received and
+forwarded packet counts in each direction (1257/1257 and 1254/1254); those
+counters alone do not prove packet identity, absence of earlier loss, or a
+working real-game connection. The synthetic fixture did not reach preview.

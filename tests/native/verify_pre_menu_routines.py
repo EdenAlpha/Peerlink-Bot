@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check the pinned previous/current native pre-menu routing entry points."""
 import sys
-from verify_native_client_layout import Binary, global_address
+from verify_native_client_layout import Binary, global_address, adrp_add_address, branch_target
 
 MASKS = (
     (0x7c000000, 0x14000000, 0xfc000000),
@@ -33,3 +33,17 @@ for name, a, b, size in (
 for binary, pc, slot in ((old, 0x6aa1b14, 0xa53b6e8), (new, 0x6bf43b0, 0xa7f6438)):
     assert global_address(pc, binary.words(pc, 1)[0], binary.words(pc + 24, 1)[0]) == slot
 print("Flow-owner initialization stores into the expected global in both versions.")
+for binary, ctor, main_table, roster_factory, roster_table, secondary, secondary_table in (
+    (old, 0x813702c, 0x996fde8, 0x8137d4c, 0x996ff60, 0x8145d24, 0x9971ff0),
+    (new, 0x836baa4, 0x9c0c880, 0x836c7c4, 0x9c0c9f8, 0x837a7ac, 0x9c0ea88),
+):
+    assert adrp_add_address(ctor + 0x28, *binary.words(ctor + 0x28, 2)) == main_table
+    assert binary.words(ctor + 0x44, 2) == (0xf8090edf, 0xf9004e7f)  # children at +0x90/+0x98
+    assert binary.words(ctor + 0x74, 1) == (0xb900a268,)  # task state at +0xa0
+    assert branch_target(ctor + 0xfc, binary.words(ctor + 0xfc, 1)[0]) == roster_factory
+    assert branch_target(ctor + 0x114, binary.words(ctor + 0x114, 1)[0]) == secondary
+    assert binary.words(ctor + 0x118, 1) == (0xf9004e60,)  # store secondary child
+    assert adrp_add_address(roster_factory + 0x94, *binary.words(roster_factory + 0x94, 2)) == roster_table
+    assert adrp_add_address(secondary + 0x28, *binary.words(secondary + 0x28, 2)) == secondary_table
+    assert binary.words(secondary + 0x34, 1) == (0xb900727f,)  # child state at +0x70
+print("Pre-menu parent and child vtables, ownership and state fields verified.")
