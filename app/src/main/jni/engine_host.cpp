@@ -2033,10 +2033,16 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_l
                     const uint32_t appearances = edit ? *reinterpret_cast<const uint32_t *>(edit + 0x66b0c4) : 0;
                     if (players != static_cast<uint32_t>(expected_players) ||
                         appearances != static_cast<uint32_t>(expected_players)) break;
+                    // Row 29's ID is independently read from the pinned
+                    // downloaded Player.bin. Counts alone do not identify it.
+                    struct PlayerIdentity { uint32_t id, padding; uint64_t key; };
+                    const uintptr_t player = work + 29 * 0x1d0;
+                    const auto identity = entry<PlayerIdentity (*)(uintptr_t)>(0x6a5135c)(player);
+                    if (identity.key != 15431) return -5;
                     const uintptr_t consumer = entry<uintptr_t (*)()>(0x7d1b9b8)();
                     if (consumer) entry<void (*)(uintptr_t)>(0x7d1ba58)(consumer);
                     __android_log_print(ANDROID_LOG_INFO, TAG,
-                        "LAB_UPDATED_ARCHIVE_VERIFIED players=%u appearances=%u", players, appearances);
+                        "LAB_UPDATED_ARCHIVE_VERIFIED players=%u appearances=%u samplePlayer=verified", players, appearances);
                     return 1;
                 }
             }
