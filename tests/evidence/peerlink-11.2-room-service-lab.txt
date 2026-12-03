@@ -34,3 +34,16 @@ LAB_ROOM_JOIN seats=2
 
 Neither bot was the user's eFootball account. This verified server seating,
 not an eFootball client joining or a match starting.
+
+An extended UI test joined a disposable guest to the room created by the
+actual button, then observed the app's bot driver receive a successful ready
+response with both seats occupied. Android reported OK (1 test):
+
+LAB_ROOM_BUTTON_SHOWED_NUMBER
+LAB_ROOM_BUTTON_BOT_WAITING
+LAB_ROOM_BUTTON_GUEST_SEATED
+LAB_ROOM_BUTTON_BOT_READY_WITH_GUEST
+
+The test used a lab-only session hook and a second disposable bot account;
+it did not transfer the user's account or start a match. The test-only app
+continues to use partially staged game assets and is not a release APK.
