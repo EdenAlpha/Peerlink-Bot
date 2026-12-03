@@ -14,7 +14,15 @@ import javax.crypto.spec.SecretKeySpec
 /** A game build and the gate client version that belongs to it. */
 enum class GateProtocol(val clientVersion: String, val build: String) {
     LEGACY("6.1.1", "11.1.0"),
-    EFOOTBALL_11_2("6.2.0", "11.2.0"),
+    EFOOTBALL_11_2("6.2.0", "11.2.0");
+
+    companion object {
+        fun forGameVersion(version: String?): GateProtocol = when (version) {
+            GameDatabaseSchema.LEGACY_VERSION -> LEGACY
+            GameDatabaseSchema.CURRENT_VERSION -> EFOOTBALL_11_2
+            else -> throw IllegalArgumentException("Unsupported eFootball gate version")
+        }
+    }
 }
 
 /**

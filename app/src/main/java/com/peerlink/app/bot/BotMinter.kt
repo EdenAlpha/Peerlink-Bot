@@ -21,18 +21,18 @@ object BotMinter {
     private fun log(line: String) = AppState.appendLog("[BOT-MINT ] $line")
 
     /** Returns a verified fresh identity, or null (reason logged). */
-    fun mint(): BotIdentity? {
+    fun mint(protocol: GateProtocol = GateProtocol.LEGACY): BotIdentity? {
         val base = GateCaptures.decodeBody(GateCaptures.CREATE_USER_BODY_HEX)
         if (base.isEmpty()) {
             log("capture body failed to decode -- stopping")
             return null
         }
-        val gate = KgsGate(BotIdentity(userId = 0L, authCode = ""), BotMode.declaredProfile())
+        val gate = KgsGate(BotIdentity(userId = 0L, authCode = ""), BotMode.declaredProfile(), protocol)
 
-        var r = attempt(gate, base, freshName(), null)
+        var r = attempt(gate, base, freshName(), null, protocol)
         if (!fresh(r)) {
             log("first attempt deduped/refused -- retrying with a fresh device id")
-            r = attempt(gate, base, freshName(), freshDevice())
+            r = attempt(gate, base, freshName(), freshDevice(), protocol)
         }
         if (!fresh(r)) {
             log("gate refused account creation (result=${r["result"]}, errcode=${r["errcode"] ?: ""})")
@@ -54,7 +54,7 @@ object BotMinter {
 
         // Verify with the PROVEN login (captured body + patched credentials)
         // before anything is saved anywhere.
-        val checkGate = KgsGate(candidate, BotMode.declaredProfile())
+        val checkGate = KgsGate(candidate, BotMode.declaredProfile(), protocol)
         val check = try {
             checkGate.login()
         } catch (t: Throwable) {
@@ -90,6 +90,7 @@ object BotMinter {
         base: LinkedHashMap<String, Any?>,
         name: String,
         deviceId: String?,
+        protocol: GateProtocol,
     ): LinkedHashMap<String, Any?> {
         val m = LinkedHashMap<String, Any?>(base)
         val pui = LinkedHashMap<String, Any?>()
@@ -103,8 +104,8 @@ object BotMinter {
             m["device"] = dev
         }
         m["rqid"] = gate.nextRqid()
-        m["client_version"] = GateCodec.CLIENT_VERSION
-        m["s_keyword"] = GateCodec.sKeyword()
+        m["client_version"] = protocol.clientVersion
+        m["s_keyword"] = GateCodec.sKeyword(protocol.clientVersion, protocol.build)
         val r = gate.sendRaw(m)
         log("create[$name] -> ${r["result"]} ${r["errcode"] ?: ""}")
         return r

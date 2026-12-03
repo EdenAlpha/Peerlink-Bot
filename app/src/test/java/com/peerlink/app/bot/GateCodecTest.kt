@@ -3,6 +3,7 @@ package com.peerlink.app.bot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class GateCodecTest {
@@ -20,6 +21,10 @@ class GateCodecTest {
         )
         assertEquals(GateCodec.CLIENT_VERSION, GateProtocol.LEGACY.clientVersion)
         assertEquals(GateCodec.BUILD, GateProtocol.LEGACY.build)
+        assertEquals(GateProtocol.LEGACY, GateProtocol.forGameVersion("11.1.1"))
+        assertEquals(GateProtocol.EFOOTBALL_11_2, GateProtocol.forGameVersion("11.2.0"))
+        assertThrows(IllegalArgumentException::class.java) { GateProtocol.forGameVersion("11.3.0") }
+        assertThrows(IllegalArgumentException::class.java) { GateProtocol.forGameVersion(null) }
     }
 
     @Test

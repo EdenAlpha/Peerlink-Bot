@@ -32,6 +32,7 @@ object BotRoomService : BotRoomBackend {
     override suspend fun createRoom(ctx: Context, allowResourceDownload: Boolean, verifyEngine: ((Int) -> Unit)?,
                                     onMatchStarting: (() -> Unit)?): String {
         val installation = EngineBridge.requireSupportedInstallation(ctx)
+        val protocol = GateProtocol.forGameVersion(installation.versionName)
         var roomOpened = false
         var botServiceStarted = false
         try {
@@ -41,7 +42,7 @@ object BotRoomService : BotRoomBackend {
                 // port), verify it with the proven login, keep it in app-private
                 // prefs. One tap, nothing to type.
                 AppState.appendLog("[BOT-MINT ] no bot account yet -- creating one")
-                val minted = BotMinter.mint()
+                val minted = BotMinter.mint(protocol)
                     ?: throw KgsGate.GateException(
                         "Couldn't create the bot account (Konami's gate refused the " +
                             "sign-up). Try once more -- if it keeps failing, watch the " +
@@ -56,7 +57,7 @@ object BotRoomService : BotRoomBackend {
             // Reserve a distinct UDP endpoint and capture the real host BEFORE
             // constructing the gate's immutable NAT profile.
             BotMode.prepareEndpoint(ctx)
-            var gate = KgsGate(identity, BotMode.declaredProfile())
+            var gate = KgsGate(identity, BotMode.declaredProfile(), protocol)
             gate.login()
 
             // SQUAD GUARD (T5 proof, 2026-10-15): a minted account without a
@@ -68,13 +69,13 @@ object BotRoomService : BotRoomBackend {
                 AppState.appendLog(
                     "[BOT-SQUAD ] bot account has no usable squad -- minting a replacement")
                 BotMode.stop()
-                val fresh = BotMinter.mint()
+                val fresh = BotMinter.mint(protocol)
                     ?: throw KgsGate.GateException(
                         "The old bot account has no squad and its replacement was " +
                             "refused. The old bot account was kept; the log shows the mint lines."
                     )
                 BotMode.ensureStarted(ctx, fresh.userId)
-                gate = KgsGate(fresh, BotMode.declaredProfile())
+                gate = KgsGate(fresh, BotMode.declaredProfile(), protocol)
                 gate.login()
                 BotIdentity.save(ctx, fresh)
             }
