@@ -53,6 +53,20 @@ class UpdatedEngineStartupPhoneTest {
         val args = InstrumentationRegistry.getArguments()
         val combinedRoom = args.getString("combinedRoom") == "true"
         val verifyTurn = args.getString("verifyTurn") == "true"
+        val secondEngine = args.getString("secondEngine") == "true"
+        if (secondEngine) {
+            check(!combinedRoom && args.getString("updatedArchive") == "true" &&
+                args.getString("verifySessionInput") == "true") {
+                "The two-engine lab requires updated data and synthetic session input"
+            }
+            updatedPack(context).inputStream().use {
+                GameDatabaseUpdate.save(it, GameDatabaseUpdate.source(context.filesDir, GameDatabaseSchema.CURRENT_VERSION),
+                    listOf(GameDatabaseUpdate.updated))
+            }
+            assertTrue("The updated engine could not be staged", EngineBridge.stageEngine(context))
+            assertTrue("The second bot engine could not start", EngineHost.prepare(context, 456))
+            Log.i("PeerlinkUpdatedEngineTest", "UPDATED_SECOND_ENGINE_READY")
+        }
         check(!verifyTurn || (combinedRoom && args.getString("verifySquad") == "true")) {
             "A transport test requires a room and verified squad"
         }
@@ -128,7 +142,7 @@ class UpdatedEngineStartupPhoneTest {
             }
             if (args.getString("verifySessionInput") == "true") {
                 check(args.getString("verifyPeerInput") == "true") { "A session test requires peer input" }
-                discovery = BotDiscoveryServer { }
+                if (!secondEngine) discovery = BotDiscoveryServer { }
             }
             // Production delivers the game-side resume after database startup.
             // Exercise the same lifecycle before ending this isolated test.
@@ -230,6 +244,26 @@ class UpdatedEngineStartupPhoneTest {
                         Thread.sleep(300)
                     }
                     Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_CONNECTION_SNAPSHOT_READY")
+                    if (secondEngine) {
+                        val peerRecord = requireNotNull(EngineHost.buildPeerRecord(
+                            123, "127.0.0.1", 1164, "127.0.0.2", 1165,
+                            KgsGate.NatProfile.NAT_P2P_A, "::", 0, "::", 0, 0))
+                        assertTrue("Second engine rejected synthetic peer input", EngineHost.setPeers(peerRecord))
+                        assertTrue("Second engine rejected synthetic introduction", EngineHost.beginIntroduction(123, timestamp))
+                        val otherDeadline = SystemClock.elapsedRealtime() + 60_000
+                        var otherIo = EngineHost.transportIoReady()
+                        while (otherIo == 0 && SystemClock.elapsedRealtime() < otherDeadline) {
+                            Thread.sleep(250)
+                            otherIo = EngineHost.transportIoReady()
+                        }
+                        assertEquals("Second engine did not prepare network I/O", 1, otherIo)
+                        assertTrue("Second engine rejected synthetic session input", EngineHost.openSession(123, timestamp))
+                        val otherState = EngineHost.snapshot().values
+                        assertEquals(35, otherState.size)
+                        assertTrue("The second engine stopped", EngineHost.isReady)
+                        assertTrue("The first engine stopped", labApplicationReady(base))
+                        Log.i("PeerlinkUpdatedEngineTest", "UPDATED_TWO_ENGINES_SESSION_INPUT_READY")
+                    }
                 }
             }
             if (session != null) {
