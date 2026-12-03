@@ -25,6 +25,8 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labApplicationReady(base: Long): Boolean
     private external fun labStartupInfo(base: Long): String
     private external fun labLoadDatabase(base: Long, directory: String): Boolean
+    private external fun labDatabaseHasStadiums(base: Long): Boolean
+    private external fun labDatabaseImportUsed(base: Long): Boolean
     private external fun labConfigureLocalDiscovery(base: Long, address: String): Boolean
     private external fun labStartClient(base: Long, uid: Long): Long
     private external fun labConfigureServerSettings(base: Long, revision: Boolean, protocol: String,
@@ -38,6 +40,8 @@ class UpdatedEngineStartupPhoneTest {
         assumeTrue(context.packageName.endsWith(".enginetest"))
         val files = GameAssets.prepare(context, {}, allowMissingMatchResources = true,
             engineVersion = GameDatabaseSchema.CURRENT_VERSION)
+        val updatedData = InstrumentationRegistry.getArguments().getString("updatedDataTables") == "true"
+        val database = if (updatedData) extractUpdatedDataTables(context) else files.database
         val engine = File(files.game.applicationInfo.nativeLibraryDir, "libUE4.so")
         assertEquals("1549fbfb7d1db03ddf226751396e6e26524de737179c86d16e93e0cb46a498c4",
             GameFileIntegrity.fingerprintFile(engine).sha256)
@@ -61,7 +65,13 @@ class UpdatedEngineStartupPhoneTest {
             }
             assertEquals(labHeadlessDiagnostics(), 1, labHeadlessState(base))
             Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_READY ${labStartupInfo(base)}")
-            assertTrue("Updated database could not start", labLoadDatabase(base, files.database.absolutePath))
+            Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_PRELOAD_STADIUMS ${labDatabaseHasStadiums(base)}")
+            assertTrue("Updated database could not start", labLoadDatabase(base, database.absolutePath))
+            if (updatedData) {
+                assertTrue("The engine used its existing database instead of the downloaded update",
+                    labDatabaseImportUsed(base))
+                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_DOWNLOADED_TABLES_IMPORTED tables=44")
+            }
             Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_DATABASE_READY")
             if (InstrumentationRegistry.getArguments().getString("localDiscovery") == "true") {
                 assertFalse("A different engine base must be rejected",
@@ -139,6 +149,28 @@ class UpdatedEngineStartupPhoneTest {
             // its main thread in a synthetic surface teardown.
             Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_TEST_PROCESS_OWNS_CLEANUP")
         }
+    }
+
+    /** Extract a pinned, disposable-lab update; never replace the installed game's files. */
+    private fun extractUpdatedDataTables(context: android.content.Context): File {
+        val pack = File(checkNotNull(context.getExternalFilesDir(null)), "dt870-1120.cpk")
+        assertEquals("The test update is not the expected downloaded game data",
+            "d70df022cf6667be805d45cb67fcdf772a5ff270b4ae592afac4d7c78eb9fdde",
+            GameFileIntegrity.fingerprintFile(pack).sha256)
+        val target = File(context.cacheDir, "downloaded-database-lab")
+        check(target.isDirectory || target.mkdirs())
+        val strides = GameDatabaseSchema.stridesFor(GameDatabaseSchema.CURRENT_VERSION)
+        assertEquals(44, strides.size)
+        GameArchive(pack).use { archive ->
+            for (table in strides.keys) {
+                val name = "common/etc/pesdb/$table"
+                assertTrue("Update data is missing $table", archive.contains(name))
+                val bytes = GameArchive.decodeDatabase(archive.read(name))
+                GameDatabaseSchema.validate(table, bytes.size, GameDatabaseSchema.CURRENT_VERSION)
+                File(target, table.removeSuffix(".bin") + ".decoded").writeBytes(bytes)
+            }
+        }
+        return target
     }
 
     private fun syntheticSquad(): Map<String, Any> {

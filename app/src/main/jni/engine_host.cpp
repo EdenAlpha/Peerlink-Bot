@@ -80,6 +80,9 @@ uint32_t g_uid = 0;
 bool g_core_ready = false;
 bool g_saved_database_attempted = false;
 bool g_saved_database_ready = false;
+#ifdef PEERLINK_ENGINE_LAB
+bool g_lab_database_import_used = false;
+#endif
 std::string g_squad_path;
 std::string g_match_context_path;
 std::string g_room_rules_path;
@@ -489,8 +492,11 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeLoadDat
             // loader at 0x8246b3c sets stage 4 only after those callbacks finish.
             // Observe its completion; never assign a native loading flag.
             if (peerlink_game_database_stage(g_base) == 4) {
-                result = peerlink_game_database_has_stadiums(g_base) ? 44 :
-                    peerlink_game_database_input(g_base, directory);
+                const bool database_already_built = peerlink_game_database_has_stadiums(g_base);
+#ifdef PEERLINK_ENGINE_LAB
+                g_lab_database_import_used = !database_already_built;
+#endif
+                result = database_already_built ? 44 : peerlink_game_database_input(g_base, directory);
                 uintptr_t services = entry<uintptr_t (*)()>(build_offset(0x677cfa4, 0x68cfa80))();
                 uintptr_t data = services ? *reinterpret_cast<uintptr_t *>(services + 9 * 8) : 0;
                 if (result == 44 && data &&
@@ -1958,6 +1964,19 @@ JNIEXPORT jstring JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTes
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labLoadDatabase(
         JNIEnv *env, jobject self, jlong base, jstring directory) {
     return Java_com_peerlink_app_bot_EngineRuntime_nativeLoadDatabase(env, self, base, directory);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labDatabaseHasStadiums(
+        JNIEnv *, jobject, jlong base) {
+    if (!valid(base) || !g_core_ready || peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
+    TaskLock lock;
+    return lock.manager && peerlink_game_database_has_stadiums(g_base) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labDatabaseImportUsed(
+        JNIEnv *, jobject, jlong base) {
+    return valid(base) && peerlink_engine_version() == PEERLINK_ENGINE_1120 && g_lab_database_import_used
+        ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labConfigureLocalDiscovery(

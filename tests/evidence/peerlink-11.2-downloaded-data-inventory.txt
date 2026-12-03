@@ -1,0 +1,9 @@
+Disposable eFootball 11.2.0 phone: downloaded dt870_mobile_and.cpk inventory
+Source: downloaded file from the test phone's eFootball app, without transferring the owner's account.
+Bytes: 6902974
+SHA-256: d70df022cf6667be805d45cb67fcdf772a5ff270b4ae592afac4d7c78eb9fdde
+CPK entries: 62
+All 44 native-required database tables were present, decoded, and aligned to the 11.2.0 verified record sizes.
+Player.bin: 17022800 decoded bytes / 400 bytes per record = 42557 records.
+Two optional extra tables from the installed base pack are absent from this downloaded pack.
+This inventory does not establish that this file matches another phone's downloaded data or that loading it produces a synchronized match.
