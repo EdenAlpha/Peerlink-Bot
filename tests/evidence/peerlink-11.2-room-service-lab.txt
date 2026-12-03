@@ -47,3 +47,12 @@ LAB_ROOM_BUTTON_BOT_READY_WITH_GUEST
 The test used a lab-only session hook and a second disposable bot account;
 it did not transfer the user's account or start a match. The test-only app
 continues to use partially staged game assets and is not a release APK.
+
+An additional isolated-engine test fetched the disposable bot's real
+23-player squad and copied its team metadata into scratch structures using
+the 11.2 constructors. It also round-tripped all 149 parameters per player
+through the 11.2 native parameter loader and getter. The account field in
+the scratch DTO was synthetic; no live squad was installed into a match.
+The engine stayed running and Android reported OK (1 test):
+
+UPDATED_ENGINE_LIVE_SQUAD_SCRATCH_READY players=23
