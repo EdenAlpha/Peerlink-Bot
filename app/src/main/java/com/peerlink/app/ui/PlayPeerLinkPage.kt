@@ -41,7 +41,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.peerlink.app.BuildConfig
 import com.peerlink.app.bot.BotPacketCounts
-import com.peerlink.app.bot.GameDatabaseUpdate
 import com.peerlink.app.godmode.OffscreenRoomProtection
 import com.peerlink.app.play.PlayRoomController
 import com.peerlink.app.play.RoomState
@@ -389,7 +388,7 @@ private fun GameDataPanel(data: BotDataState, onChoose: () -> Unit, onUseInstall
                 pack != null && data.error != null -> "Still using the saved update from ${pack.date}."
                 pack != null -> "Saved update · ${pack.date}"
                 data.error != null -> "Still using installed game data."
-                else -> "Using installed game data. The latest supported update is ${GameDatabaseUpdate.current.date}."
+                else -> "Using installed game data."
             }
             Text(status, color = PL.inkSoft, fontSize = 13.sp, lineHeight = 18.sp)
         }

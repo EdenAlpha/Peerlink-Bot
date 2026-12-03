@@ -74,7 +74,7 @@ internal object GameAssets {
         val identity = "${installed.versionName}:${installed.versionCode}:${installed.lastUpdateTime}:" +
             installed.archivePaths.joinToString("|")
         audit("[BOT-FILES] SOURCE installation=$identity")
-        val optionalSources = if (legacy) " plus optional owner_imported_database_update" else ""
+        val optionalSources = " plus optional owner_imported_database_update"
         audit("[BOT-FILES] SCOPE installed_APK_libraries_and_assets$optionalSources")
         var advisedFiles = 0
         var advisedBytes = 0L
@@ -221,10 +221,7 @@ internal object GameAssets {
             audit("[BOT-FILES] RESOURCE_SET status=installed_assets_only version=$engineVersion")
             0
         }
-        val savedDatabasePack = if (legacy) GameDatabaseUpdate.stage(owner, root, audit) else {
-            audit("[BOT-FILES] SAVED_DATABASE_UPDATE status=version_unsupported version=$engineVersion")
-            null
-        }
+        val savedDatabasePack = GameDatabaseUpdate.stage(owner, root, engineVersion, audit)
         check(EngineBridge.installedGame(owner) == installed) {
             "Installed game changed during verification. Retry when the update finishes."
         }

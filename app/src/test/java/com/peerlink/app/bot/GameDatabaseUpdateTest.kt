@@ -17,6 +17,9 @@ class GameDatabaseUpdateTest {
     private val previous = GameDatabaseUpdate.Pack("Previous", original.inputStream().use(GameFileIntegrity::fingerprint), 1)
     private val current = GameDatabaseUpdate.Pack("Current", replacement.inputStream().use(GameFileIntegrity::fingerprint), 2)
     private val supported = listOf(previous, current)
+    private val updatedBytes = "a different update for the newer engine".toByteArray()
+    private val updated = GameDatabaseUpdate.Pack("Updated", updatedBytes.inputStream().use(GameFileIntegrity::fingerprint),
+        3, GameDatabaseSchema.CURRENT_VERSION)
 
     @Test fun invalidImportPreservesThePreviousCopy() {
         val source = File(temporary.root, "imported.cpk")
@@ -65,6 +68,31 @@ class GameDatabaseUpdateTest {
                 GameDatabaseUpdate.selectedPack(source, supported, version)
             }
         }
+    }
+
+    @Test fun newerPackDoesNotOverwriteOrSelectTheLegacyPack() {
+        val files = temporary.newFolder("files")
+        val legacySource = GameDatabaseUpdate.source(files, GameDatabaseSchema.LEGACY_VERSION)
+        val updatedSource = GameDatabaseUpdate.source(files, GameDatabaseSchema.CURRENT_VERSION)
+        val all = supported + updated
+        original.inputStream().use { GameDatabaseUpdate.save(it, legacySource, supported) }
+        assertNull(GameDatabaseUpdate.selectedPack(updatedSource, all, GameDatabaseSchema.CURRENT_VERSION))
+
+        updatedBytes.inputStream().use { GameDatabaseUpdate.save(it, updatedSource, listOf(updated)) }
+        assertEquals(previous, GameDatabaseUpdate.selectedPack(legacySource, all, GameDatabaseSchema.LEGACY_VERSION))
+        assertEquals(updated, GameDatabaseUpdate.selectedPack(updatedSource, all, GameDatabaseSchema.CURRENT_VERSION))
+        assertThrows(GameDatabaseUpdate.UnsupportedArchive::class.java) {
+            original.inputStream().use { GameDatabaseUpdate.save(it, updatedSource, listOf(updated)) }
+        }
+        assertArrayEquals(original, legacySource.readBytes())
+        assertArrayEquals(updatedBytes, updatedSource.readBytes())
+
+        val engineRoot = temporary.newFolder("updated-engine")
+        assertEquals(updated, GameDatabaseUpdate.stage(updatedSource, engineRoot, all,
+            GameDatabaseSchema.CURRENT_VERSION) {})
+        assertArrayEquals(updatedBytes, File(engineRoot, "internal/Download/dt870_mobile_and.cpk").readBytes())
+        assertArrayEquals(original, legacySource.readBytes())
+        assertThrows(IllegalArgumentException::class.java) { GameDatabaseUpdate.source(files, "11.3.0") }
     }
 
     @Test fun missingOrInvalidInputCannotActivateTheUpdate() {

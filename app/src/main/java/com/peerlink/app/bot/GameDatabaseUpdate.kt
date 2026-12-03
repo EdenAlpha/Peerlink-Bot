@@ -6,11 +6,16 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 
-/** Locally supplied eFootball 11.1.1 data packs with verified engine record counts. */
+/** Locally supplied, build-specific eFootball data packs with verified record counts. */
 internal object GameDatabaseUpdate {
     const val FILE_NAME = "dt870_mobile_and.cpk"
 
-    data class Pack(val date: String, val fingerprint: GameFileIntegrity.Fingerprint, val playerCount: Int)
+    data class Pack(
+        val date: String,
+        val fingerprint: GameFileIntegrity.Fingerprint,
+        val playerCount: Int,
+        val engineVersion: String = GameDatabaseSchema.LEGACY_VERSION,
+    )
 
     private val previous = Pack(
         "25 Nov 2026",
@@ -22,28 +27,44 @@ internal object GameDatabaseUpdate {
         GameFileIntegrity.Fingerprint(15_892_655, "e6f52d331dce7319d21887b3afbf2162dea678e60dd3260e377a4b70ebc645c3"),
         47_512,
     )
-    private val supported = listOf(previous, current)
+    val updated = Pack(
+        "3 Dec 2026",
+        GameFileIntegrity.Fingerprint(6_902_974, "d70df022cf6667be805d45cb67fcdf772a5ff270b4ae592afac4d7c78eb9fdde"),
+        42_557,
+        GameDatabaseSchema.CURRENT_VERSION,
+    )
+    private val supported = listOf(previous, current, updated)
 
     class UnsupportedArchive : IllegalStateException("Choose a supported eFootball data file or use installed data.")
 
-    private fun source(context: Context) = File(context.filesDir, "bot-inputs/$FILE_NAME")
+    internal fun source(filesDir: File, engineVersion: String?): File = when (engineVersion) {
+        GameDatabaseSchema.LEGACY_VERSION -> File(filesDir, "bot-inputs/$FILE_NAME")
+        GameDatabaseSchema.CURRENT_VERSION -> File(filesDir, "bot-inputs/${GameDatabaseSchema.CURRENT_VERSION}/$FILE_NAME")
+        else -> throw IllegalArgumentException("Unsupported eFootball database version $engineVersion")
+    }
+
+    fun installedVersion(context: Context): String =
+        EngineBridge.installedGame(context)?.versionName ?: GameDatabaseSchema.LEGACY_VERSION
 
     fun selectedPack(context: Context, engineVersion: String?): Pack? =
-        selectedPack(source(context), supported, engineVersion)
+        selectedPack(source(context.filesDir, engineVersion), supported, engineVersion)
 
     fun import(context: Context, uri: Uri): Pack {
+        val version = installedVersion(context)
+        val candidates = supported.filter { it.engineVersion == version }
+        if (candidates.isEmpty()) throw UnsupportedArchive()
         val input = context.contentResolver.openInputStream(uri)
             ?: throw IOException("Android could not open the selected file.")
-        return input.use { save(it, source(context), supported) }
+        return input.use { save(it, source(context.filesDir, version), candidates) }
     }
 
     fun remove(context: Context) {
-        val file = source(context)
+        val file = source(context.filesDir, installedVersion(context))
         check(!file.exists() || file.delete()) { "Could not remove the saved eFootball update." }
     }
 
-    fun stage(context: Context, engineRoot: File, audit: (String) -> Unit): Pack? =
-        stage(source(context), engineRoot, supported, audit)
+    fun stage(context: Context, engineRoot: File, engineVersion: String, audit: (String) -> Unit): Pack? =
+        stage(source(context.filesDir, engineVersion), engineRoot, supported, engineVersion, audit)
 
     internal fun save(input: InputStream, destination: File, supported: List<Pack>): Pack {
         val limit = supported.maxOf { it.fingerprint.bytes }
@@ -59,18 +80,23 @@ internal object GameDatabaseUpdate {
 
     internal fun selectedPack(source: File, supported: List<Pack>, engineVersion: String?): Pack? {
         when (engineVersion) {
-            GameDatabaseSchema.CURRENT_VERSION -> return null
-            GameDatabaseSchema.LEGACY_VERSION -> Unit
+            GameDatabaseSchema.CURRENT_VERSION, GameDatabaseSchema.LEGACY_VERSION -> Unit
             else -> throw IllegalArgumentException("Unsupported eFootball database version $engineVersion")
         }
+        val candidates = supported.filter { it.engineVersion == engineVersion }
+        if (candidates.isEmpty()) return null
         if (!source.exists()) return null
-        if (!source.isFile || supported.none { it.fingerprint.bytes == source.length() }) throw UnsupportedArchive()
-        return match(GameFileIntegrity.fingerprintFile(source), supported)
+        if (!source.isFile || candidates.none { it.fingerprint.bytes == source.length() }) throw UnsupportedArchive()
+        return match(GameFileIntegrity.fingerprintFile(source), candidates)
     }
 
-    internal fun stage(source: File, engineRoot: File, supported: List<Pack>, audit: (String) -> Unit): Pack? {
+    internal fun stage(source: File, engineRoot: File, supported: List<Pack>, audit: (String) -> Unit): Pack? =
+        stage(source, engineRoot, supported, GameDatabaseSchema.LEGACY_VERSION, audit)
+
+    internal fun stage(source: File, engineRoot: File, supported: List<Pack>, engineVersion: String,
+                       audit: (String) -> Unit): Pack? {
         val target = File(engineRoot, "internal/Download/$FILE_NAME")
-        val pack = selectedPack(source, supported, GameDatabaseSchema.LEGACY_VERSION)
+        val pack = selectedPack(source, supported, engineVersion)
         if (pack == null) {
             check(!target.exists() || target.delete()) { "Could not clear the bot's previous data pack." }
             audit("[BOT-FILES] SAVED_DATABASE_UPDATE status=not_selected")
