@@ -99,3 +99,19 @@ UPDATED_TWO_ENGINES_SESSION_INPUT_READY
 
 The two synthetic endpoints were not connected to one another; this verifies
 coexistence and session-input acceptance, not network exchange or gameplay.
+
+On 2026-12-03 the two updated engine processes were given disposable local
+peer addresses connected through a bounded test-only UDP ferry. A separate
+instrumented test first verified both ferry channels in both directions and
+checked that it preserved packet payloads. The engine test then observed:
+
+UPDATED_TWO_ENGINE_RELAY_COUNTS receivedA=19 receivedB=19 forwardedA=19 forwardedB=19 sessionA=4 sessionB=4
+UPDATED_TWO_ENGINES_PACKETS_EXCHANGED
+UPDATED_TWO_ENGINES_SESSION_CONNECTED
+
+The engines generated their own packets and both original session-state
+getters returned 4. Android reported OK (1 test). This is a local synthetic
+connection using the SDK's fallback transport. It does not establish that
+authenticated TURN, match-data channels, team exchange, kickoff, or gameplay
+work against a stock eFootball opponent. Some pre-existing resource files in
+the disposable phone are from 11.1.1. The production app remains guarded.

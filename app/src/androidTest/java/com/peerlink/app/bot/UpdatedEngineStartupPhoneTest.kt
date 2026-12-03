@@ -54,6 +54,8 @@ class UpdatedEngineStartupPhoneTest {
         val combinedRoom = args.getString("combinedRoom") == "true"
         val verifyTurn = args.getString("verifyTurn") == "true"
         val secondEngine = args.getString("secondEngine") == "true"
+        val connectTwo = args.getString("connectTwo") == "true"
+        check(!connectTwo || secondEngine) { "A connection test requires two engines" }
         if (secondEngine) {
             check(!combinedRoom && args.getString("updatedArchive") == "true" &&
                 args.getString("verifySessionInput") == "true") {
@@ -104,6 +106,7 @@ class UpdatedEngineStartupPhoneTest {
         assertTrue(labConfigureFiles(base, File(files.root, "assets").absolutePath))
         val host = GameAndroidRuntime.create(context, files.game, files.root, engine)
         var discovery: BotDiscoveryServer? = null
+        var relay: TwoEngineRelay? = null
         try {
             val deadline = SystemClock.elapsedRealtime() + 120_000
             while (!labApplicationReady(base) && SystemClock.elapsedRealtime() < deadline) {
@@ -192,9 +195,10 @@ class UpdatedEngineStartupPhoneTest {
                 }
                 assertNull(labBuildBlock(base + 4, 1, "127.0.0.1", 1162))
                 assertNull(labBuildBlock(base, 1, "not-an-address", 1162))
+                if (connectTwo) relay = TwoEngineRelay()
                 val inputs = listOf(
-                    0x00c to requireNotNull(labBuildBlock(base, 1, "127.0.0.1", 1162)),
-                    0x08c to requireNotNull(labBuildBlock(base, 1, "127.0.0.2", 1163)),
+                    0x00c to requireNotNull(labBuildBlock(base, 1, "127.0.0.1", relay?.port(0, 0) ?: 1162)),
+                    0x08c to requireNotNull(labBuildBlock(base, 1, "127.0.0.2", relay?.port(0, 1) ?: 1163)),
                     0x110 to requireNotNull(labBuildBlock(base, 2, "::", 0)),
                     0x190 to requireNotNull(labBuildBlock(base, 2, "::", 0)),
                 )
@@ -246,7 +250,8 @@ class UpdatedEngineStartupPhoneTest {
                     Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_CONNECTION_SNAPSHOT_READY")
                     if (secondEngine) {
                         val peerRecord = requireNotNull(EngineHost.buildPeerRecord(
-                            123, "127.0.0.1", 1164, "127.0.0.2", 1165,
+                            123, "127.0.0.1", relay?.port(1, 0) ?: 1164,
+                            "127.0.0.2", relay?.port(1, 1) ?: 1165,
                             KgsGate.NatProfile.NAT_P2P_A, "::", 0, "::", 0, 0))
                         assertTrue("Second engine rejected synthetic peer input", EngineHost.setPeers(peerRecord))
                         assertTrue("Second engine rejected synthetic introduction", EngineHost.beginIntroduction(123, timestamp))
@@ -263,6 +268,29 @@ class UpdatedEngineStartupPhoneTest {
                         assertTrue("The second engine stopped", EngineHost.isReady)
                         assertTrue("The first engine stopped", labApplicationReady(base))
                         Log.i("PeerlinkUpdatedEngineTest", "UPDATED_TWO_ENGINES_SESSION_INPUT_READY")
+                        if (connectTwo) {
+                            val ferry = requireNotNull(relay)
+                            val exchangeDeadline = SystemClock.elapsedRealtime() + 60_000
+                            var counts = ferry.counts()
+                            var firstState = requireNotNull(labSnapshot(base))
+                            var secondState = EngineHost.snapshot().values
+                            while ((counts.any { it == 0L } || firstState[2] != 4L || secondState[2] != 4L) &&
+                                SystemClock.elapsedRealtime() < exchangeDeadline) {
+                                Thread.sleep(1_000)
+                                counts = ferry.counts()
+                                firstState = requireNotNull(labSnapshot(base))
+                                secondState = EngineHost.snapshot().values
+                            }
+                            Log.i("PeerlinkUpdatedEngineTest", "UPDATED_TWO_ENGINE_RELAY_COUNTS " +
+                                "receivedA=${counts[0]} receivedB=${counts[1]} " +
+                                "forwardedA=${counts[2]} forwardedB=${counts[3]} " +
+                                "sessionA=${firstState[2]} sessionB=${secondState[2]}")
+                            assertTrue("The engines did not exchange packets in both directions", counts.all { it > 0 })
+                            Log.i("PeerlinkUpdatedEngineTest", "UPDATED_TWO_ENGINES_PACKETS_EXCHANGED")
+                            if (firstState[2] == 4L && secondState[2] == 4L) {
+                                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_TWO_ENGINES_SESSION_CONNECTED")
+                            }
+                        }
                     }
                 }
             }
@@ -335,6 +363,7 @@ class UpdatedEngineStartupPhoneTest {
                 Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_CLOSE_COMPLETE")
             }
         } finally {
+            relay?.close()
             discovery?.close()
             // This disposable test runs the engine in the instrumentation
             // process. Production stops that isolated process on service
