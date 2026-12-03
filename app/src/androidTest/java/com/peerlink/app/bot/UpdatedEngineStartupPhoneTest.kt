@@ -25,6 +25,8 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labApplicationReady(base: Long): Boolean
     private external fun labStartupInfo(base: Long): String
     private external fun labLoadDatabase(base: Long, directory: String): Boolean
+    private external fun labConfigureLocalDiscovery(base: Long, address: String): Boolean
+    private external fun labStartClient(base: Long, uid: Long): Long
     private external fun labVerifySquadMetadata(base: Long, account: Int, path: String): Int
 
     @Test(timeout = 240_000)
@@ -58,6 +60,15 @@ class UpdatedEngineStartupPhoneTest {
             Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_READY ${labStartupInfo(base)}")
             assertTrue("Updated database could not start", labLoadDatabase(base, files.database.absolutePath))
             Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_DATABASE_READY")
+            if (InstrumentationRegistry.getArguments().getString("localDiscovery") == "true") {
+                assertFalse("A different engine base must be rejected",
+                    labConfigureLocalDiscovery(base + 4, "127.0.0.80"))
+                assertFalse("An unapproved address must be rejected",
+                    labConfigureLocalDiscovery(base, "127.0.0.81"))
+                assertTrue("The updated engine rejected local discovery settings",
+                    labConfigureLocalDiscovery(base, "127.0.0.80"))
+                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_LOCAL_DISCOVERY_READY")
+            }
             // Production delivers the game-side resume after database startup.
             // Exercise the same lifecycle before ending this isolated test.
             host.engineReady()
@@ -65,6 +76,17 @@ class UpdatedEngineStartupPhoneTest {
             assertTrue("Engine stopped after resume: ${labStartupInfo(base)}", labApplicationReady(base))
             assertEquals(labHeadlessDiagnostics(), 1, labHeadlessState(base))
             Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_RESUME_READY")
+            if (InstrumentationRegistry.getArguments().getString("localClient") == "true") {
+                assertEquals("The local discovery override must be verified first", "true",
+                    InstrumentationRegistry.getArguments().getString("localDiscovery"))
+                assertEquals("A different engine base must be rejected", 0L, labStartClient(base + 4, 123))
+                assertEquals("An invalid user ID must be rejected", 0L, labStartClient(base, 0))
+                assertNotEquals("Updated native client did not start", 0L, labStartClient(base, 123))
+                assertEquals("A different account must not reuse the same client", 0L, labStartClient(base, 124))
+                Thread.sleep(3_000)
+                assertTrue("Engine stopped after local client startup", labApplicationReady(base))
+                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_LOCAL_CLIENT_READY")
+            }
             if (InstrumentationRegistry.getArguments().getString("scratchMetadata") == "true") {
                 val account = 123
                 val fixture = File.createTempFile("scratch-squad-", ".dto", context.cacheDir)

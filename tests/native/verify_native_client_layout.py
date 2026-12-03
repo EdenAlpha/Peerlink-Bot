@@ -79,6 +79,15 @@ def global_address(pc, adrp, access):
     return (pc & ~0xfff) + (offset << 12) + (((access >> 10) & 4095) << (access >> 30))
 
 
+def adrp_add_address(pc, adrp, add):
+    assert adrp & 0x9f000000 == 0x90000000
+    assert add & 0xffc00000 == 0x91000000
+    assert (add & 31) == (adrp & 31) == ((add >> 5) & 31)
+    pages = (((adrp >> 5) & 0x7ffff) << 2) | ((adrp >> 29) & 3)
+    pages -= (1 << 21) if pages & (1 << 20) else 0
+    return (pc & ~0xfff) + (pages << 12) + ((add >> 10) & 4095)
+
+
 def verify(binary, version):
     profiles = {
         "11.1.1": (
@@ -119,6 +128,21 @@ def verify(binary, version):
     assert binary.words(protocol, 6) == (0xa9be7bfd, 0xa9014ff4, 0x910003fd, 0xaa0003f4, 0x91002000, 0xaa0103f3)
     assert binary.words(online + 32, 5) == (0x39400028, 0xf9400429, 0xd341fd0a, 0x7200011f, 0x9a890153)
     assert binary.words(slowdown, 2) == (0x91002000, 0xd65f03c0)
+    discovery_getter, override, default, constructor, destructor = (
+        (0x7e45354, 0xa5da978, 0xa5da9f0, 0x2f3877c, 0x2f376d4)
+        if version == "11.1.1" else
+        (0x8004030, 0xa897618, 0xa897690, 0x2f8378c, 0x2f826e4)
+    )
+    discovery = binary.words(discovery_getter, 25)
+    assert adrp_add_address(discovery_getter, *discovery[:2]) == override
+    assert adrp_add_address(discovery_getter + 8, *discovery[2:4]) == default
+    branch = discovery[-1]
+    assert branch & 0xfc000000 == 0x14000000
+    immediate = branch & 0x03ffffff
+    immediate -= (1 << 26) if immediate & (1 << 25) else 0
+    assert discovery_getter + 0x60 + 4 * immediate == constructor
+    assert binary.words(constructor, 4) == (0xa9bb7bfd, 0xa90167fa, 0xa9025ff8, 0xa90357f6)
+    assert binary.words(destructor, 4) == (0xb4000040, 0x140000b0, 0xd65f03c0, 0x14000109)
     print(f"{version}: hash, startup globals, five-argument start, UID vtable/field and settings fingerprints pass")
 
 

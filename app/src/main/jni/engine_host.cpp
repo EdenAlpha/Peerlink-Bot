@@ -150,7 +150,8 @@ ANativeActivity *framework_activity() {
     return g_base ? entry<ANativeActivity *(*)()>(build_offset(0x2f4ebcc, 0x2f99bdc))() : nullptr;
 }
 void destroy_string(EngineString &value) {
-    if (value.words[0] & 1) entry<void (*)(void *)>(0x2f376d4)(reinterpret_cast<void *>(value.words[2]));
+    if (value.words[0] & 1)
+        entry<void (*)(void *)>(build_offset(0x2f376d4, 0x2f826e4))(reinterpret_cast<void *>(value.words[2]));
 }
 void append_identity(void *vector, uint32_t uid) {
     char text[32];
@@ -1620,6 +1621,8 @@ JNIEXPORT jstring JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeHeadless
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeConfigureLocalDiscovery(
         JNIEnv *env, jobject, jlong base, jstring input) {
     if (!valid(base) || !g_core_ready || g_client || !input) return JNI_FALSE;
+    const int version = peerlink_engine_version();
+    if (version != PEERLINK_ENGINE_1111 && version != PEERLINK_ENGINE_1120) return JNI_FALSE;
     const char *address = env->GetStringUTFChars(input, nullptr);
     if (!address) return JNI_FALSE;
     const bool local = strcmp(address, "127.0.0.80") == 0;
@@ -1631,12 +1634,13 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeConfigu
     // socket state. Getter 7e45354 selects it instead of the default hostname;
     // 7dffa28 copies it into the original NTL configuration before discovery.
     // The SDK still sends real UDP requests and parses real STUN responses.
-    auto *override = reinterpret_cast<EngineString *>(g_base + 0xa5da978);
+    auto *override = reinterpret_cast<EngineString *>(g_base + build_offset(0xa5da978, 0xa897618));
     destroy_string(*override);
     memset(override, 0, sizeof(*override));
-    entry<void (*)(void *, const char *, size_t)>(0x2f3877c)(override, "127.0.0.80", 10);
+    entry<void (*)(void *, const char *, size_t)>(build_offset(0x2f3877c, 0x2f8378c))
+        (override, "127.0.0.80", 10);
     EngineString selected{};
-    entry<void (*)(void *)>(0x7e45354)(&selected);
+    entry<void (*)(void *)>(build_offset(0x7e45354, 0x8004030))(&selected);
     const unsigned char *bytes = reinterpret_cast<const unsigned char *>(&selected);
     const size_t count = bytes[0] & 1 ? selected.words[1] : bytes[0] >> 1;
     const char *value = bytes[0] & 1 ? reinterpret_cast<const char *>(selected.words[2]) :
@@ -1650,27 +1654,37 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeConfigu
 JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeStart(
         JNIEnv *, jobject, jlong base, jlong uid) {
     if (!valid(base) || !g_core_ready || uid <= 0 || uid > 0xffffffffLL) return 0;
+    const int version = peerlink_engine_version();
+    if (version != PEERLINK_ENGINE_1111 && version != PEERLINK_ENGINE_1120) return 0;
     ANativeActivity *activity = framework_activity();
     if (!activity || !activity->vm || !activity->instance) return 0;
     if (g_client) return g_uid == static_cast<uint32_t>(uid) ? static_cast<jlong>(g_client) : 0;
-    if (!entry<uintptr_t (*)()>(0x7db9294)() ||
-        *reinterpret_cast<uint32_t *>(g_base + 0xa5d5c20) != 3) return 0;
-    uintptr_t client = entry<uintptr_t (*)()>(0x7e02524)();
+    if (!entry<uintptr_t (*)()>(build_offset(0x7db9294, 0x7f77cb4))() ||
+        *reinterpret_cast<uint32_t *>(g_base + build_offset(0xa5d5c20, 0xa892890)) != 3) return 0;
+    uintptr_t client = entry<uintptr_t (*)()>(build_offset(0x7e02524, 0x7fc0f44))();
     if (!client) return 0;
-    uintptr_t services = *reinterpret_cast<uintptr_t *>(g_base + 0xa5d9cd0);
+    uintptr_t services = *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa5d9cd0, 0xa896940));
     uintptr_t clock = services ? *reinterpret_cast<uintptr_t *>(services + 8) : 0;
     if (!clock) return 0;
     peerlink_observe_network_sockets(g_base);
     peerlink_observe_network_startup(g_base);
-    peerlink_observe_match_lifecycle(g_base);
-    peerlink_observe_match_stop(g_base);
+    // These two observer tables are verified for 11.1.1 only. The updated
+    // client may start without them while its own diagnostic tables are ported.
+    if (version == PEERLINK_ENGINE_1111) {
+        peerlink_observe_match_lifecycle(g_base);
+        peerlink_observe_match_stop(g_base);
+    }
     peerlink_observe_match_frames(g_base);
-    entry<void (*)(uintptr_t, uint32_t)>(0x7e14a38)(clock, static_cast<uint32_t>(time(nullptr)));
+    if (version == PEERLINK_ENGINE_1111)
+        entry<void (*)(uintptr_t, uint32_t)>(0x7e14a38)(clock, static_cast<uint32_t>(time(nullptr)));
+    else
+        entry<void (*)(uintptr_t, uint64_t)>(0x7fd3410)(clock, static_cast<uint64_t>(time(nullptr)));
     // Five real arguments; the old four-argument trampoline left the last
     // argument undefined. Let the engine choose its real local UDP port.
-    if (!(entry<uint32_t (*)(uintptr_t, uint32_t, uint32_t, int, unsigned char)>(0x7e02878)(
+    if (!(entry<uint32_t (*)(uintptr_t, uint32_t, uint32_t, int, unsigned char)>(
+            build_offset(0x7e02878, 0x7fc1298))(
             client, 1, 0, 0, 0) & 1)) return 0;
-    entry<void (*)(uintptr_t, uint32_t)>(0x7db9730)(0, static_cast<uint32_t>(uid));
+    entry<void (*)(uintptr_t, uint32_t)>(build_offset(0x7db9730, 0x7f78150))(0, static_cast<uint32_t>(uid));
     if (*reinterpret_cast<uint32_t *>(client + 0x948) != static_cast<uint32_t>(uid)) return 0;
     g_client = client;
     g_uid = static_cast<uint32_t>(uid);
@@ -1935,6 +1949,18 @@ JNIEXPORT jstring JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTes
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labLoadDatabase(
         JNIEnv *env, jobject self, jlong base, jstring directory) {
     return Java_com_peerlink_app_bot_EngineRuntime_nativeLoadDatabase(env, self, base, directory);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labConfigureLocalDiscovery(
+        JNIEnv *env, jobject self, jlong base, jstring address) {
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeConfigureLocalDiscovery(env, self, base, address);
+}
+
+JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labStartClient(
+        JNIEnv *env, jobject self, jlong base, jlong uid) {
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return 0;
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeStart(env, self, base, uid);
 }
 
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labVerifySquadMetadata(
