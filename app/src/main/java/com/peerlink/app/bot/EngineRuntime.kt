@@ -13,6 +13,7 @@ import java.util.zip.GZIPInputStream
 /** Original game runtime, confined to the private :botengine process. */
 internal object EngineRuntime {
     const val ENGINE_SHA256 = "2cea0c85344d7d7f295aea1c2353621f02db78dbccd888a0a21a0508ac330659"
+    const val UPDATED_ENGINE_LAB_SHA256 = "1549fbfb7d1db03ddf226751396e6e26524de737179c86d16e93e0cb46a498c4"
     var gameplayTimingAvailable = false
         private set
     const val BLOCK_SIZE = 0x80
@@ -92,7 +93,7 @@ internal object EngineRuntime {
     }
 
     /** Refuse unknown builds before executing any absolute-offset calls. */
-    private fun verifiedEngine(path: File, source: String): Boolean {
+    private fun verifiedEngine(path: File, source: String, expectedSha: String): Boolean {
         val digest = MessageDigest.getInstance("SHA-256")
         path.inputStream().buffered().use { input ->
             val bytes = ByteArray(128 * 1024)
@@ -103,23 +104,26 @@ internal object EngineRuntime {
             }
         }
         val actual = digest.digest().joinToString("") { "%02x".format(it) }
-        audit("[BOT-FILES] ENGINE_BUILD source=$source result=${if (actual == ENGINE_SHA256) "PASS" else "FAIL"} " +
-            "actualSHA256=$actual supportedSHA256=$ENGINE_SHA256")
-        return actual == ENGINE_SHA256
+        audit("[BOT-FILES] ENGINE_BUILD source=$source result=${if (actual == expectedSha) "PASS" else "FAIL"} " +
+            "actualSHA256=$actual supportedSHA256=$expectedSha")
+        return actual == expectedSha
     }
 
-    private fun load(staged: File, installed: File?): File? {
+    private fun load(staged: File, installed: File?, updatedLab: Boolean): File? {
         loadedEngineFile?.let { return it }
+        val expectedSha = if (updatedLab) UPDATED_ENGINE_LAB_SHA256 else ENGINE_SHA256
+        fun loadVerified(file: File): Long =
+            if (updatedLab) nativeLoadUpdatedLab(file.absolutePath) else nativeLoad(file.absolutePath)
         if (installed != null && installed.isFile && installed.canRead()) {
             val verified = try {
-                verifiedEngine(installed, "installed")
+                verifiedEngine(installed, "installed", expectedSha)
             } catch (_: java.io.IOException) {
                 false
             }
             if (verified) {
                 // A read-only mapping of the game's installed ELF shares clean
                 // pages with the foreground game, even in separate processes.
-                base = nativeLoad(installed.absolutePath)
+                base = loadVerified(installed)
                 if (base != 0L) {
                     loadedEngineFile = installed
                     audit("[BOT-FILES] ENGINE_MAPPING source=installed")
@@ -128,11 +132,11 @@ internal object EngineRuntime {
                 audit("[BOT-FILES] ENGINE_MAPPING installed=rejected fallback=staged")
             }
         }
-        if (!verifiedEngine(staged, "staged")) {
+        if (!verifiedEngine(staged, "staged", expectedSha)) {
             report("Unsupported eFootball build — this bot test requires the verified 11.1.1 engine")
             return null
         }
-        base = nativeLoad(staged.absolutePath)
+        base = loadVerified(staged)
         if (base == 0L) return null
         loadedEngineFile = staged
         audit("[BOT-FILES] ENGINE_MAPPING source=staged")
@@ -219,7 +223,8 @@ internal object EngineRuntime {
             journal("BOT_MEMORY_CACHE phase=verification_read advisedBytes=$readCacheAdvised")
             check(EngineBridge.installedGame(app) == installation) { "eFootball changed during bot startup." }
             val installedEngine = files.game.applicationInfo.nativeLibraryDir?.let { File(it, "libUE4.so") }
-            val mappedEngine = onRuntime { load(engine, installedEngine) } ?: return false
+            val updatedLab = EngineBridge.updatedRoomLab(app) && installation.versionName == GameDatabaseSchema.CURRENT_VERSION
+            val mappedEngine = onRuntime { load(engine, installedEngine, updatedLab) } ?: return false
             loadedInstallation = installation
             if (mappedEngine != engine) {
                 val advised = nativeReleaseVerifiedFileCache(engine.absolutePath)
@@ -270,7 +275,10 @@ internal object EngineRuntime {
             if (selectedPack != null) {
                 report("Loading the saved eFootball update")
                 startupRetryable = false
-                val result = onRuntime { nativeApplySavedDatabase(base, selectedPack.playerCount) }
+                val result = onRuntime {
+                    if (updatedLab) nativeApplyUpdatedDatabaseLab(base, selectedPack.playerCount)
+                    else nativeApplySavedDatabase(base, selectedPack.playerCount)
+                }
                 audit("[BOT-FILES] SAVED_DATABASE_UPDATE result=$result SHA256=${selectedPack.fingerprint.sha256}")
                 check(result == 1) {
                     when (result) {
@@ -352,7 +360,9 @@ internal object EngineRuntime {
     fun databaseDiagnostics(): String = onRuntime { nativeDatabaseDiagnostics(base) }
     fun verifySavedDatabase(): Boolean = onRuntime {
         val pack = savedDatabasePack
-        pack != null && nativeVerifySavedDatabase(base, pack.playerCount)
+        pack != null && if (pack.engineVersion == GameDatabaseSchema.CURRENT_VERSION &&
+            com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB)
+            nativeVerifyUpdatedDatabaseLab(base, pack.playerCount) else nativeVerifySavedDatabase(base, pack.playerCount)
     }
     fun networkStartupDiagnostics(): String = onRuntime {
         nativeNetworkStartupDiagnostics(base) + " " + (discovery?.diagnostics() ?: "localStunReady=false")
@@ -519,6 +529,9 @@ internal object EngineRuntime {
     }
 
     private external fun nativeLoad(path: String): Long
+    private external fun nativeLoadUpdatedLab(path: String): Long
+    private external fun nativeApplyUpdatedDatabaseLab(base: Long, expectedPlayers: Int): Int
+    private external fun nativeVerifyUpdatedDatabaseLab(base: Long, expectedPlayers: Int): Boolean
     private external fun nativeInstallGameplayTiming(base: Long): Boolean
     private external fun nativeOpenJournal(path: String): Boolean
     private external fun nativeOpenKeeperJournal(path: String): Boolean

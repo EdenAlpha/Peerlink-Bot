@@ -21,6 +21,7 @@ android {
         targetSdk = 36
         versionCode = 104
         versionName = "5.0.100"
+        buildConfigField("boolean", "UPDATED_ENGINE_ROOM_LAB", "false")
         buildConfigField("String", "SOURCE_COMMIT", "\"${providers.environmentVariable("GITHUB_SHA").orElse("local").get()}\"")
         // User-facing name, kept separate from applicationId so existing installs keep their data.
         resValue("string", "app_displayed_name", "PeerLink")
@@ -59,6 +60,7 @@ android {
         debug {
             isDebuggable = true
             if (providers.gradleProperty("engineHostTestBuild").orNull == "true") {
+                buildConfigField("boolean", "UPDATED_ENGINE_ROOM_LAB", "true")
                 applicationIdSuffix = ".enginetest"
                 versionNameSuffix = "-engine-test"
                 resValue("string", "app_displayed_name", "PeerLink Test")

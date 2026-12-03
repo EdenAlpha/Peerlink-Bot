@@ -2053,6 +2053,50 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_l
     return -6;
 }
 
+// These wrappers are only compiled into the isolated engine-lab build.
+JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeLoadUpdatedLab(
+        JNIEnv *env, jobject self, jstring path) {
+    if (g_base) return peerlink_engine_version() == PEERLINK_ENGINE_1120 ? static_cast<jlong>(g_base) : 0;
+    const jlong base = Java_com_peerlink_app_bot_EngineRuntime_nativeLoad(env, self, path);
+    if (base) g_engine_version.store(PEERLINK_ENGINE_1120, std::memory_order_relaxed);
+    return base;
+}
+
+static bool matches_updated_database_lab(uint32_t expected_players) {
+    const uintptr_t owner = entry<uintptr_t (*)()>(0x847fb58)();
+    if (!owner || *reinterpret_cast<const uint32_t *>(owner + 0x30) != 4) return false;
+    const uintptr_t work = *reinterpret_cast<const uintptr_t *>(owner + 0x40);
+    const uintptr_t edit = *reinterpret_cast<const uintptr_t *>(owner + 0x50);
+    if (!work || !edit || *reinterpret_cast<const uint32_t *>(work + 0x2686098) != expected_players ||
+        *reinterpret_cast<const uint32_t *>(edit + 0x66b0c4) != expected_players) return false;
+    struct PlayerIdentity { uint32_t id, padding; uint64_t key; };
+    return entry<PlayerIdentity (*)(uintptr_t)>(0x6a5135c)(work + 29 * 0x1d0).key == 15431;
+}
+
+JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeApplyUpdatedDatabaseLab(
+        JNIEnv *env, jobject self, jlong base, jint expected_players) {
+    if (!valid(base) || !g_core_ready || g_client || g_match_stage || expected_players <= 0 ||
+        peerlink_engine_version() != PEERLINK_ENGINE_1120) return -1;
+    if (g_saved_database_ready) {
+        TaskLock lock;
+        return lock.manager && matches_updated_database_lab(static_cast<uint32_t>(expected_players)) ? 1 : -5;
+    }
+    if (g_saved_database_attempted) return -7;
+    g_saved_database_attempted = true;
+    const jint result = Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labApplyUpdatedArchive(
+        env, self, base, expected_players);
+    if (result == 1) g_saved_database_ready = true;
+    return result;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeVerifyUpdatedDatabaseLab(
+        JNIEnv *, jobject, jlong base, jint expected_players) {
+    if (!valid(base) || !g_saved_database_ready || !g_client || g_match_stage || expected_players <= 0 ||
+        peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
+    TaskLock lock;
+    return lock.manager && matches_updated_database_lab(static_cast<uint32_t>(expected_players)) ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labConfigureLocalDiscovery(
         JNIEnv *env, jobject self, jlong base, jstring address) {
     if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;

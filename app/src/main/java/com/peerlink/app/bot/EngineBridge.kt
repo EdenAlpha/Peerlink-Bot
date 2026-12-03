@@ -154,12 +154,16 @@ object EngineBridge {
         null
     }
 
-    internal fun requireSupportedInstallation(context: Context): GameInstallation =
-        requireSupportedInstallation(installedGame(context))
+    internal fun updatedRoomLab(context: Context): Boolean =
+        com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB && context.packageName == "com.peerlink.app.enginetest"
 
-    internal fun requireSupportedInstallation(installation: GameInstallation?): GameInstallation {
+    internal fun requireSupportedInstallation(context: Context): GameInstallation =
+        requireSupportedInstallation(installedGame(context), updatedRoomLab(context))
+
+    internal fun requireSupportedInstallation(installation: GameInstallation?, updatedLab: Boolean = false): GameInstallation {
         val game = installation ?: throw InstallationUnavailable("Install eFootball before creating a bot room.")
-        if (game.versionName != GameDatabaseSchema.LEGACY_VERSION) {
+        if (game.versionName != GameDatabaseSchema.LEGACY_VERSION &&
+            !(updatedLab && game.versionName == GameDatabaseSchema.CURRENT_VERSION)) {
             throw InstallationUnavailable("Installed eFootball ${game.versionName ?: "version unknown"} is unsupported for bot rooms. " +
                 "This version of PeerLink supports eFootball ${GameDatabaseSchema.LEGACY_VERSION}.")
         }
@@ -261,7 +265,7 @@ object EngineBridge {
         if (!active()) return false
         val installed = installedGame(context)
         EngineHost.stopIfInstallationChanged(installed)
-        val installation = requireSupportedInstallation(installed)
+        val installation = requireSupportedInstallation(installed, updatedRoomLab(context))
         val staged = File(stageDir(context), "libUE4.so")
         val stagedBytes = if (staged.isFile) staged.length() else 0L
         val loaded = EngineHost.isReady
@@ -283,14 +287,17 @@ object EngineBridge {
         }
         // Reject an unsupported executable before offering or copying large
         // resource sets for a different engine build.
-        if (stagedFingerprint.sha256 != EngineRuntime.ENGINE_SHA256) {
+        val expectedSha = if (updatedRoomLab(context) && installation.versionName == GameDatabaseSchema.CURRENT_VERSION)
+            EngineRuntime.UPDATED_ENGINE_LAB_SHA256 else EngineRuntime.ENGINE_SHA256
+        if (stagedFingerprint.sha256 != expectedSha) {
             throw InstallationUnavailable(
                 "This bot test supports the verified eFootball 11.1.1 engine; no match-resource download was started")
         }
         // Reuse verified files already on this phone before native startup.
         // Match resources are never downloaded by this preparation path.
         if (!active()) return false
-        GameResourcePacks.prepare(context, allowResourceDownload)
+        if (installation.versionName == GameDatabaseSchema.LEGACY_VERSION)
+            GameResourcePacks.prepare(context, allowResourceDownload)
         val up = prepareWithRetries(context, uid, installation, active)
         log(if (up) "the engine is up for this session" else "the engine did NOT come up this session")
         return up
