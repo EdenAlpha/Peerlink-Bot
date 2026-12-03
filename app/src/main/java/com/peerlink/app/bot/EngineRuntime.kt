@@ -13,6 +13,8 @@ import java.util.zip.GZIPInputStream
 /** Original game runtime, confined to the private :botengine process. */
 internal object EngineRuntime {
     const val ENGINE_SHA256 = "2cea0c85344d7d7f295aea1c2353621f02db78dbccd888a0a21a0508ac330659"
+    var gameplayTimingAvailable = false
+        private set
     const val BLOCK_SIZE = 0x80
     const val RECORD_SIZE = 0x218
 
@@ -216,6 +218,7 @@ internal object EngineRuntime {
                     error("The graphics-free bot could not start. Export diagnostics for the startup details.")
                 }
             }
+            if (headless) gameplayTimingAvailable = nativeInstallGameplayTiming(base)
             report("Starting bot simulation")
             check(nativeConfigureFiles(base, File(files.root, "assets").absolutePath)) { "Bot asset directory is unavailable" }
             // NativeActivity creates its own NativeCode. Its surface belongs
@@ -498,6 +501,7 @@ internal object EngineRuntime {
     }
 
     private external fun nativeLoad(path: String): Long
+    private external fun nativeInstallGameplayTiming(base: Long): Boolean
     private external fun nativeOpenJournal(path: String): Boolean
     private external fun nativeOpenKeeperJournal(path: String): Boolean
     private external fun nativeOpenRestartJournal(path: String): Boolean

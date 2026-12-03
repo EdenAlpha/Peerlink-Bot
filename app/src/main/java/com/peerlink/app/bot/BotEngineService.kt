@@ -22,7 +22,7 @@ class BotEngineService : Service() {
         private val SCHEDSTAT_FIELDS = Regex("\\s+")
         const val ENGINE_CHANNEL = "peerlink_bot_engine"
         const val ENGINE_NOTIFICATION_ID = 2011
-        const val MATCH_THREAD_NICE = -14
+        const val MATCH_THREAD_NICE = -16
     }
 
     @Volatile private var foregroundStatus = "bound"
@@ -66,8 +66,9 @@ class BotEngineService : Service() {
     private val matchPriority = MatchThreadPriority(
         MATCH_THREAD_NICE, Process::getThreadPriority, Process::setThreadPriority,
         { tid -> File("/proc/self/task/$tid").isDirectory }, EngineRuntime::journal,
-        fallbackTarget = Process.THREAD_PRIORITY_DISPLAY,
+        fallbackTargets = listOf(-14, Process.THREAD_PRIORITY_DISPLAY),
     )
+    private val performanceHints = if (Build.VERSION.SDK_INT >= 31) BotPerformanceHints(this) else null
     private var nextSchedulerSample = 0L
     private var checkedExclusiveCores = false // Only read and written on the memory worker.
     private val gameThreadWait = GameThreadWait()
@@ -217,6 +218,7 @@ class BotEngineService : Service() {
                     diagnosticTask?.cancel(false)
                     automaticPlay = false
                     pollTask?.cancel(false)
+                    performanceHints?.update(0)
                     matchPriority.update(0, SystemClock.elapsedRealtime())
                     stopPlaying()
                     EngineRuntime.stopPreview()
@@ -253,6 +255,7 @@ class BotEngineService : Service() {
             data = Bundle().apply { putInt("pid", Process.myPid()); putString("end", end.name) }
         }) }.onSuccess {
             reportedRoundEnd = end
+            performanceHints?.update(0)
             matchPriority.update(0, SystemClock.elapsedRealtime())
             automaticPlay = false
             stopPlaying()
@@ -279,6 +282,10 @@ class BotEngineService : Service() {
         val tid = values.getOrNull(33) ?: 0L
         val needsMatchCpu = state.needsMatchCpu(enteredGameplay, reportedRoundEnd != null || pollTask?.isCancelled == true)
         matchPriority.update(if (needsMatchCpu) tid.toInt() else 0, now)
+        if (EngineRuntime.gameplayTimingAvailable) {
+            val needsHints = needsMatchCpu && state.matchConstructed && state.commandFrame > 0
+            performanceHints?.update(if (needsHints) tid.toInt() else 0)
+        }
         val sampleMemory = now >= nextMemorySample
         val sampleScheduler = needsMatchCpu && tid > 0 && now >= nextSchedulerSample
         if ((sampleMemory || sampleScheduler) && memorySample?.isDone != false) {
@@ -578,6 +585,7 @@ class BotEngineService : Service() {
         } catch (error: Exception) {
             automaticPlay = false
             pollTask?.cancel(false)
+            performanceHints?.update(0)
             stopPlaying()
             // A checksum stop can occur inside the normal five-second sample
             // interval. Export its exact comparison even if throttled state
@@ -721,6 +729,7 @@ class BotEngineService : Service() {
         return true
     }
     override fun onDestroy() {
+        performanceHints?.close()
         if (foregroundStatus == "active") stopForeground(STOP_FOREGROUND_REMOVE)
         diagnostic("PEERLINK_STOP component=engine_service reason=android_onDestroy action=close_host_and_exit")
         diagnosticTask?.cancel(false)

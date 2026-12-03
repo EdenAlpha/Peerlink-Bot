@@ -58,6 +58,7 @@ add_library(peerlinkbackend SHARED
         game/match_state_diagnostics.cpp
         game/restart_diagnostics.cpp
         game/match_frame_hooks.cpp
+        game/game_work_timing.cpp
         game/diagnostic_journal.cpp
         game/network_socket_diagnostics.cpp
         game/null_ui_guard.cpp)

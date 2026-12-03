@@ -7,10 +7,11 @@ internal class MatchThreadPriority(
     private val writeNice: (Int, Int) -> Unit,
     private val isOwnThread: (Int) -> Boolean,
     private val journal: (String) -> Unit,
-    private val fallbackTarget: Int = target,
+    fallbackTargets: List<Int> = emptyList(),
 ) {
+    private val targets = listOf(target) + fallbackTargets
     private var tid = 0
-    private var activeTarget = target
+    private var targetIndex = 0
     private var priorityChange: Pair<Int, Int>? = null
     private var nextCheckMs = 0L
     private var failed = false
@@ -26,7 +27,7 @@ internal class MatchThreadPriority(
                 }
             }
             tid = nextTid
-            activeTarget = target
+            targetIndex = 0
             priorityChange = null
             nextCheckMs = 0
             failed = false
@@ -36,23 +37,21 @@ internal class MatchThreadPriority(
         try {
             if (!isOwnThread(tid)) return
             val before = readNice(tid)
-            val needsBoost = before > activeTarget
-            if (needsBoost) {
+            val needsBoost = before > targets[targetIndex]
+            while (before > targets[targetIndex]) {
+                val activeTarget = targets[targetIndex]
                 try {
                     writeNice(tid, activeTarget)
                     priorityChange = before to activeTarget
+                    break
                 } catch (error: SecurityException) {
-                    if (activeTarget == fallbackTarget) throw error
-                    activeTarget = fallbackTarget
-                    if (before > activeTarget) {
-                        writeNice(tid, activeTarget)
-                        priorityChange = before to activeTarget
-                    }
+                    if (targetIndex == targets.lastIndex) throw error
+                    targetIndex++
                 }
             }
             if (changed || needsBoost || failed) {
                 journal("BOT_CPU_PRIORITY tid=$tid beforeNice=$before actualNice=${readNice(tid)} " +
-                    "requestedNice=$target selectedTargetNice=$activeTarget")
+                    "requestedNice=$target selectedTargetNice=${targets[targetIndex]}")
             }
             failed = false
         } catch (error: RuntimeException) {
