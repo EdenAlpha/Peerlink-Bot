@@ -396,3 +396,10 @@ the exact actor-field instructions used by the observer. The local ferry,
 lab setup adaptations and partially staged resources still apply. Kickoff,
 actual player control, a stock-game opponent and a completed match remain
 unverified; this is not a release APK.
+
+The post-preview observation showed both original engines enter the online
+introduction with their peer session and both data channels still connected.
+The next test used the old host's headless introduction action after both
+settings tasks finished. Both engines accepted their original proceed event
+and completed the introduction callback. The phone test passed. The test
+ended at the introduction transition, before checking the pitch or play.

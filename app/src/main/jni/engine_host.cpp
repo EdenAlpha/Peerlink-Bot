@@ -2657,6 +2657,31 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_
     return Java_com_peerlink_app_bot_EngineRuntime_nativePreviewLab(env, self, base, diagnostics);
 }
 
+// Once the native settings exchange has actually finished, exercise the old
+// host's headless introduction action on the mapped updated flow.
+JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeIntroLab(
+        JNIEnv *, jobject, jlong base, jboolean diagnostics) {
+    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client ||
+        !g_channel_peer || !g_lab_pre_menu_queued || !g_lab_match_rules_ready || g_match_stage ||
+        g_lab_settings_sync_state.load(std::memory_order_acquire) != 4) return -1;
+    TaskLock lock;
+    if (!lock.manager || !peerlink_null_client_rhi_ready(g_base)) return -2;
+    const long result = peerlink_demo_drive(g_base);
+    if (diagnostics) {
+        char details[1024]{};
+        peerlink_preview_diagnostics(details, sizeof(details));
+        const uintptr_t match = *reinterpret_cast<uintptr_t *>(g_base + 0xa7eec10);
+        const int phase = match ? *reinterpret_cast<const unsigned char *>(match + 0x138) : -1;
+        __android_log_print(ANDROID_LOG_INFO, TAG, "LAB_INTRO result=%ld phase=%d %s", result, phase, details);
+    }
+    return result;
+}
+
+JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labIntro(
+        JNIEnv *env, jobject self, jlong base, jboolean diagnostics) {
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeIntroLab(env, self, base, diagnostics);
+}
+
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labConfigureLocalDiscovery(
         JNIEnv *env, jobject self, jlong base, jstring address) {
     if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;

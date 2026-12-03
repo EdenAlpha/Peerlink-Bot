@@ -2,7 +2,7 @@
 """Check the old and new original preview-menu tick used by the lab hook."""
 import sys
 
-from verify_native_client_layout import Binary
+from verify_native_client_layout import Binary, global_address
 
 if len(sys.argv) != 3:
     raise SystemExit("usage: verify_preview_1120_layout.py OLD_ENGINE NEW_ENGINE")
@@ -30,3 +30,13 @@ assert tuple(map(normalize, old.words(old_tick, size // 4))) == tuple(
 for offset in (0x2c, 0x38, 0x64, 0x12c, 0x198, 0x2b4, 0x304, 0x3a4):
     assert old.words(old_tick + offset, 1) == new.words(new_tick + offset, 1)
 print("Pinned preview menu ticks match; actor-field instructions are unchanged.")
+
+# Both constructors publish their match object in the profile's global slot.
+# The first setup instruction also references the same phase-field offset.
+for image, ctor, adrp, slot in (
+    (old, 0x6971e8c, 0x69722fc, 0xa533ec0),
+    (new, 0x6ac4ac8, 0x6ac4f3c, 0xa7eec10),
+):
+    assert global_address(adrp, image.words(adrp, 1)[0], image.words(adrp + 0x10, 1)[0]) == slot
+    assert image.words(ctor + 0x6c, 2) == (0x9104e269, 0xf900b67f)
+print("Pinned match constructors publish the expected globals and use phase offset 0x138.")

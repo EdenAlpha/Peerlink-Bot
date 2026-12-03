@@ -50,6 +50,7 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labMatchReporting(base: Long, start: Boolean): Int
     private external fun labPreMenu(base: Long, start: Boolean): Int
     private external fun labPreview(base: Long, diagnostics: Boolean): Long
+    private external fun labIntro(base: Long, diagnostics: Boolean): Long
     private external fun labDatabaseDiagnostics(base: Long): String
     private external fun labLoadingDiagnostics(base: Long): String
     private external fun labSnapshot(base: Long): LongArray?
@@ -84,10 +85,14 @@ class UpdatedEngineStartupPhoneTest {
         val ownedSquadFixture = args.getString("ownedSquadFixture") == "true"
         val authenticatedPair = args.getString("authenticatedPair") == "true"
         val inspectPreview = args.getString("inspectPreview") == "true"
+        val inspectPostPreview = args.getString("inspectPostPreview") == "true"
+        val inspectIntro = args.getString("inspectIntro") == "true"
         check(!authenticatedPair || (secondEngine && connectTwo && inspectPreMenu && !combinedRoom)) {
             "An authenticated lab pair requires the complete two-engine pre-menu test"
         }
         check(!inspectPreview || authenticatedPair) { "Preview test requires the authenticated lab pair" }
+        check(!inspectPostPreview || inspectPreview) { "Post-preview observation requires the preview test" }
+        check(!inspectIntro || inspectPreview) { "Introduction test requires the preview test" }
         val pair = if (authenticatedPair) UpdatedAuthenticatedPair.login(context) else null
         val firstUid = pair?.owner?.uid ?: 123L
         val secondUid = pair?.guest?.uid ?: 456L
@@ -689,6 +694,54 @@ class UpdatedEngineStartupPhoneTest {
                                                                                         assertEquals("The first settings synchronization did not complete", 4, settingsA)
                                                                                         assertEquals("The second settings synchronization did not complete", 4, settingsB)
                                                                                         Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_PREVIEW_COMPLETE")
+                                                                                        if (inspectPostPreview) {
+                                                                                            var last = ""
+                                                                                            repeat(40) {
+                                                                                                val sceneA = labPreMenu(base, false)
+                                                                                                val sceneB = EngineHost.preMenuLab(false)
+                                                                                                val a = requireNotNull(labSnapshot(base))
+                                                                                                val b = EngineHost.snapshot().values
+                                                                                                val current = "scene=$sceneA,$sceneB session=${a[2]},${b[2]} " +
+                                                                                                    "channels=${a[3]},${a[4]},${b[3]},${b[4]}"
+                                                                                                if (current != last) {
+                                                                                                    Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_POST_PREVIEW $current")
+                                                                                                    last = current
+                                                                                                }
+                                                                                                assertTrue("The first engine stopped after preview", labApplicationReady(base))
+                                                                                                assertTrue("The second engine stopped after preview", EngineHost.isReady)
+                                                                                                Thread.sleep(500)
+                                                                                            }
+                                                                                            Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_POST_PREVIEW_OBSERVED")
+                                                                                        }
+                                                                                        if (inspectIntro) {
+                                                                                            assertEquals(-1L, labIntro(base + 4, false))
+                                                                                            val introDeadline = SystemClock.elapsedRealtime() + 90_000
+                                                                                            var introA = 0L
+                                                                                            var introB = 0L
+                                                                                            var previousIntro = ""
+                                                                                            var introPolls = 0
+                                                                                            while ((introA != 1L || introB != 1L) &&
+                                                                                                SystemClock.elapsedRealtime() < introDeadline) {
+                                                                                                val diagnostics = ++introPolls % 10 == 0
+                                                                                                introA = labIntro(base, diagnostics)
+                                                                                                introB = EngineHost.introLab(diagnostics)
+                                                                                                val sceneA = labPreMenu(base, false)
+                                                                                                val sceneB = EngineHost.preMenuLab(false)
+                                                                                                val state = "intro=$introA,$introB scene=$sceneA,$sceneB"
+                                                                                                if (state != previousIntro) {
+                                                                                                    Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_INTRO $state")
+                                                                                                    previousIntro = state
+                                                                                                }
+                                                                                                assertTrue("The first introduction driver failed", introA >= 0)
+                                                                                                assertTrue("The second introduction driver failed", introB >= 0)
+                                                                                                assertTrue("The first engine stopped during the introduction", labApplicationReady(base))
+                                                                                                assertTrue("The second engine stopped during the introduction", EngineHost.isReady)
+                                                                                                Thread.sleep(500)
+                                                                                            }
+                                                                                            assertEquals("The first introduction did not complete", 1L, introA)
+                                                                                            assertEquals("The second introduction did not complete", 1L, introB)
+                                                                                            Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_INTRO_COMPLETE")
+                                                                                        }
                                                                                     }
                                                                                 }
                                                                             }
