@@ -242,3 +242,16 @@ normalized routine structure for the old and updated initializers,
 controller discovery and input dispatch. This is initialization only; it
 does not prove that match assets loaded, player controls work, or kickoff was
 reached. The lab still contains some older game resources.
+
+After user synchronization and match initialization, each test engine was
+given a synthetic game ID, session string, category and updated-version
+keyword. The original context setters accepted the inputs and verified the
+client ID, login ID, game ID, reporting ID and category on both sides:
+
+UPDATED_PAIR_MATCH_CONTEXT_A_RESULT result=1
+UPDATED_PAIR_MATCH_CONTEXT_B_RESULT result=1
+UPDATED_PAIR_MATCH_CONTEXT_READY
+
+Android reported OK (1 test). These were deliberately made-up values, not
+server-authorized match credentials. This verifies the adapter on local
+fixtures only; it does not establish a live match, kickoff, or gameplay.
