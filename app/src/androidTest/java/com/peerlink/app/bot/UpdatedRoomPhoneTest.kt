@@ -46,7 +46,7 @@ internal object UpdatedRoomLab {
         return identity to gate
     }
 
-    fun create(gate: KgsGate) {
+    fun create(gate: KgsGate): Long {
         val response = gate.createRoom()
         val result = (response["result"] as? String)?.takeIf {
             it.matches(Regex("[A-Z0-9_]{1,64}"))
@@ -55,6 +55,7 @@ internal object UpdatedRoomLab {
         Log.i("PeerlinkUpdatedRoomTest", "BOT_ROOM_CREATE $result valid_id=${roomId > 0}")
         assertEquals("The gate did not create a room", "NOERR", result)
         assertTrue("The gate did not return a valid room number", roomId > 0 && gate.roomNumberOf(response).isNotBlank())
+        return roomId
     }
 
     fun verifyOwnedSquad(gate: KgsGate) {
