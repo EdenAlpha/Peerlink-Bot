@@ -18,3 +18,8 @@ game asset packs because its complete 11.2 resource download was unavailable;
 the 11.2 executable and data archive were independently hash verified.
 This did not exercise the normal Create Room button, the room driver, an
 opponent joining, or gameplay. Production 11.2 compatibility remains guarded.
+
+Follow-up: the same combined test fetched the disposable bot's actual squad
+from the updated server. It returned 23 players with 149 parameters each, and
+SquadInput successfully encoded it with the 11.2.0 format. Android reported
+OK (1 test). No squad contents or credentials were saved to the evidence.
