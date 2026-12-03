@@ -1979,6 +1979,74 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTe
         ? JNI_TRUE : JNI_FALSE;
 }
 
+// A disposable 11.2-only experiment: follow the engine's archive load and
+// database reload calls, then check both player and appearance record counts.
+// Production's saved-pack path remains explicitly limited to 11.1.1.
+JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labApplyUpdatedArchive(
+        JNIEnv *, jobject, jlong base, jint expected_players) {
+    if (!valid(base) || !g_core_ready || g_client || g_match_stage || expected_players <= 0 ||
+        peerlink_engine_version() != PEERLINK_ENGINE_1120) return -1;
+    enum class Phase { Register, Archive, Data, Database };
+    Phase phase = Phase::Register;
+    uint32_t binding = 0;
+    const uint64_t deadline = monotonic_ms() + 45'000;
+    while (monotonic_ms() < deadline) {
+        {
+            TaskLock lock;
+            if (!lock.manager) return -1;
+            const uintptr_t owner = entry<uintptr_t (*)()>(0x847fb58)();
+            if (!owner) return -1;
+            const uint32_t stage = *reinterpret_cast<const uint32_t *>(owner + 0x30);
+            switch (phase) {
+                case Phase::Register: {
+                    const auto binder = *reinterpret_cast<const uintptr_t *>(g_base + 0xa7f33d0);
+                    if (stage != 4 || !binder) return -1;
+                    binding = entry<uint32_t (*)(uintptr_t, const char *, const char *)>(0x844b9ec)(
+                        binder, "dt870", "dt870_mobile_and.cpk");
+                    if (!binding) return -2;
+                    phase = Phase::Archive;
+                    break;
+                }
+                case Phase::Archive: {
+                    unsigned status = 0;
+                    const int result = entry<int (*)(uint32_t, unsigned *)>(0x8e57590)(binding, &status);
+                    if (result != 0 || status > 2) return -3;
+                    if (status == 2) {
+                        entry<void (*)(uint32_t)>(0x8427f14)(1);
+                        entry<void (*)(uint32_t)>(0x8427e60)(1);
+                        phase = Phase::Data;
+                    }
+                    break;
+                }
+                case Phase::Data:
+                    if ((entry<uint32_t (*)(uint32_t)>(0x8427fc8)(1) & 1) != 0) {
+                        if (stage != 4 || (entry<uint32_t (*)(uintptr_t, uint32_t)>(0x847fc68)(owner, 0) & 1) == 0)
+                            return -4;
+                        phase = Phase::Database;
+                    }
+                    break;
+                case Phase::Database: {
+                    if (stage != 4) break;
+                    const uintptr_t work = *reinterpret_cast<const uintptr_t *>(owner + 0x40);
+                    const uintptr_t edit = *reinterpret_cast<const uintptr_t *>(owner + 0x50);
+                    const uint32_t players = work ? *reinterpret_cast<const uint32_t *>(work + 0x2686098) : 0;
+                    const uint32_t appearances = edit ? *reinterpret_cast<const uint32_t *>(edit + 0x66b0c4) : 0;
+                    if (players != static_cast<uint32_t>(expected_players) ||
+                        appearances != static_cast<uint32_t>(expected_players)) break;
+                    const uintptr_t consumer = entry<uintptr_t (*)()>(0x7d1b9b8)();
+                    if (consumer) entry<void (*)(uintptr_t)>(0x7d1ba58)(consumer);
+                    __android_log_print(ANDROID_LOG_INFO, TAG,
+                        "LAB_UPDATED_ARCHIVE_VERIFIED players=%u appearances=%u", players, appearances);
+                    return 1;
+                }
+            }
+        }
+        usleep(10'000);
+    }
+    __android_log_print(ANDROID_LOG_WARN, TAG, "LAB_UPDATED_ARCHIVE_TIMEOUT phase=%u", unsigned(phase));
+    return -6;
+}
+
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labConfigureLocalDiscovery(
         JNIEnv *env, jobject self, jlong base, jstring address) {
     if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;

@@ -27,6 +27,7 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labLoadDatabase(base: Long, directory: String): Boolean
     private external fun labDatabaseHasStadiums(base: Long): Boolean
     private external fun labDatabaseImportUsed(base: Long): Boolean
+    private external fun labApplyUpdatedArchive(base: Long, expectedPlayers: Int): Int
     private external fun labConfigureLocalDiscovery(base: Long, address: String): Boolean
     private external fun labStartClient(base: Long, uid: Long): Long
     private external fun labConfigureServerSettings(base: Long, revision: Boolean, protocol: String,
@@ -41,6 +42,15 @@ class UpdatedEngineStartupPhoneTest {
         val files = GameAssets.prepare(context, {}, allowMissingMatchResources = true,
             engineVersion = GameDatabaseSchema.CURRENT_VERSION)
         val updatedData = InstrumentationRegistry.getArguments().getString("updatedDataTables") == "true"
+        val updatedArchive = InstrumentationRegistry.getArguments().getString("updatedArchive") == "true"
+        check(!updatedData || !updatedArchive) { "Use one database test mode at a time" }
+        val stagedArchive = File(files.root, "internal/Download/dt870_mobile_and.cpk")
+        if (updatedArchive) {
+            check(stagedArchive.parentFile?.let { it.isDirectory || it.mkdirs() } == true)
+            updatedPack(context).copyTo(stagedArchive, overwrite = true)
+        } else {
+            check(!stagedArchive.exists() || stagedArchive.delete())
+        }
         val database = if (updatedData) extractUpdatedDataTables(context) else files.database
         val engine = File(files.game.applicationInfo.nativeLibraryDir, "libUE4.so")
         assertEquals("1549fbfb7d1db03ddf226751396e6e26524de737179c86d16e93e0cb46a498c4",
@@ -71,6 +81,13 @@ class UpdatedEngineStartupPhoneTest {
                 assertTrue("The engine used its existing database instead of the downloaded update",
                     labDatabaseImportUsed(base))
                 Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_DOWNLOADED_TABLES_IMPORTED tables=44")
+            }
+            if (updatedArchive) {
+                assertEquals(-1, labApplyUpdatedArchive(base + 4, 42557))
+                assertEquals(-1, labApplyUpdatedArchive(base, 0))
+                val result = labApplyUpdatedArchive(base, 42557)
+                assertEquals("Original update archive loader failed with $result", 1, result)
+                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_DOWNLOADED_ARCHIVE_IMPORTED players=42557 appearances=42557")
             }
             Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_DATABASE_READY")
             if (InstrumentationRegistry.getArguments().getString("localDiscovery") == "true") {
@@ -152,11 +169,16 @@ class UpdatedEngineStartupPhoneTest {
     }
 
     /** Extract a pinned, disposable-lab update; never replace the installed game's files. */
-    private fun extractUpdatedDataTables(context: android.content.Context): File {
+    private fun updatedPack(context: android.content.Context): File {
         val pack = File(checkNotNull(context.getExternalFilesDir(null)), "dt870-1120.cpk")
         assertEquals("The test update is not the expected downloaded game data",
             "d70df022cf6667be805d45cb67fcdf772a5ff270b4ae592afac4d7c78eb9fdde",
             GameFileIntegrity.fingerprintFile(pack).sha256)
+        return pack
+    }
+
+    private fun extractUpdatedDataTables(context: android.content.Context): File {
+        val pack = updatedPack(context)
         val target = File(context.cacheDir, "downloaded-database-lab")
         check(target.isDirectory || target.mkdirs())
         val strides = GameDatabaseSchema.stridesFor(GameDatabaseSchema.CURRENT_VERSION)
