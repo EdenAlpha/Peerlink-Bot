@@ -44,6 +44,7 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labContextProbe(base: Long): Int
     private external fun labBindLoginUid(base: Long): Int
     private external fun labMatchResources(base: Long): Int
+    private external fun labMatchContext(base: Long, path: String): Long
     private external fun labSnapshot(base: Long): LongArray?
     private external fun labConfigureServerSettings(base: Long, revision: Boolean, protocol: String,
         online: String, thresholds: IntArray): Boolean
@@ -68,6 +69,7 @@ class UpdatedEngineStartupPhoneTest {
         val inspectMatchContext = args.getString("inspectMatchContext") == "true"
         val bindLoginUid = args.getString("bindLoginUid") == "true"
         val verifyMatchResources = args.getString("verifyMatchResources") == "true"
+        val verifyMatchContext = args.getString("verifyMatchContext") == "true"
         check(args.getString("verifyLivePlayerCache") != "true" || args.getString("verifyLiveSquadMetadata") == "true") {
             "A player-cache test requires the synthetic live-team lab"
         }
@@ -77,6 +79,7 @@ class UpdatedEngineStartupPhoneTest {
         check(!inspectMatchContext || verifyUserSync) { "A context inspection requires completed user synchronization" }
         check(!bindLoginUid || inspectMatchContext) { "A login ID test requires context inspection" }
         check(!verifyMatchResources || bindLoginUid) { "A match-resource test requires the login ID check" }
+        check(!verifyMatchContext || verifyMatchResources) { "A match-context test requires match initialization" }
         check(!connectTwo || secondEngine) { "A connection test requires two engines" }
         if (secondEngine) {
             check(!combinedRoom && args.getString("updatedArchive") == "true" &&
@@ -466,6 +469,27 @@ class UpdatedEngineStartupPhoneTest {
                                                         assertTrue("The first engine stopped during match-resource initialization", labApplicationReady(base))
                                                         assertTrue("The second engine stopped during match-resource initialization", EngineHost.isReady)
                                                         Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_MATCH_RESOURCES_READY")
+                                                        if (verifyMatchContext) {
+                                                            val contextA = syntheticMatchContext(123, 456)
+                                                            val contextB = syntheticMatchContext(456, 457)
+                                                            val input = File.createTempFile("synthetic-match-context-", ".dto", context.cacheDir)
+                                                            try {
+                                                                input.writeBytes(contextA)
+                                                                assertEquals(-100L, labMatchContext(base + 4, input.absolutePath))
+                                                                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_MATCH_CONTEXT_A_START")
+                                                                val resultA = labMatchContext(base, input.absolutePath)
+                                                                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_MATCH_CONTEXT_A_RESULT result=$resultA")
+                                                                assertEquals("The first engine rejected synthetic match context", 1L, resultA)
+                                                                val resultB = EngineHost.matchContextLab(contextB)
+                                                                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_MATCH_CONTEXT_B_RESULT result=$resultB")
+                                                                assertEquals("The second engine rejected synthetic match context", 1L, resultB)
+                                                                assertTrue("The first engine stopped after context setup", labApplicationReady(base))
+                                                                assertTrue("The second engine stopped after context setup", EngineHost.isReady)
+                                                                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_MATCH_CONTEXT_READY")
+                                                            } finally {
+                                                                input.delete()
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -625,5 +649,18 @@ class UpdatedEngineStartupPhoneTest {
                 "team_name" to if (variant == 0) "Synthetic lab squad" else "Synthetic second squad",
                 "team_name_short" to if (variant == 0) "SYN" else "ALT"),
         )
+    }
+
+    private fun syntheticMatchContext(uid: Int, teamId: Int): ByteArray {
+        val sid = "lab-session-$uid".toByteArray(Charsets.UTF_8)
+        val category = "MYCLUB_LOBBY_ROOM_MATCH_1VS1".toByteArray(Charsets.UTF_8)
+        val protocol = GateProtocol.EFOOTBALL_11_2
+        val keyword = GateCodec.sKeyword(protocol.clientVersion, protocol.build).toByteArray(Charsets.ISO_8859_1)
+        check(keyword.size == 8)
+        return ByteBuffer.allocate(32 + sid.size + category.size + keyword.size).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put(byteArrayOf(82, 71, 73, 49)).putInt(uid).putLong(12345L).putInt(teamId)
+            putInt(sid.size).putInt(category.size).putInt(keyword.size)
+            put(sid).put(category).put(keyword)
+        }.array()
     }
 }

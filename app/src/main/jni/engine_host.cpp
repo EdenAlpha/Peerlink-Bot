@@ -2289,6 +2289,30 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_l
     return Java_com_peerlink_app_bot_EngineRuntime_nativeMatchResourcesLab(env, self, base);
 }
 
+// The fixture supplies synthetic values to the original context setters;
+// this test does not claim a server-authorized game ID or start a match.
+JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeMatchContextLab(
+        JNIEnv *env, jobject, jlong base, jstring path) {
+    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client ||
+        !g_channel_peer || !g_user_sync_task || !g_lab_match_resources_ready || g_match_stage || !path) return -100;
+    const char *file = env->GetStringUTFChars(path, nullptr);
+    if (!file) return -101;
+    long result = -102;
+    {
+        TaskLock lock;
+        const uintptr_t task = lock.manager ? attached_task(lock.manager, g_user_sync_task, g_base + 0x9ba9370) : 0;
+        if (task && *reinterpret_cast<uint32_t *>(task + 0x70) == 4)
+            result = peerlink_live_match_context_input(g_base, file);
+    }
+    env->ReleaseStringUTFChars(path, file);
+    return result;
+}
+
+JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labMatchContext(
+        JNIEnv *env, jobject self, jlong base, jstring path) {
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeMatchContextLab(env, self, base, path);
+}
+
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labConfigureLocalDiscovery(
         JNIEnv *env, jobject self, jlong base, jstring address) {
     if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;

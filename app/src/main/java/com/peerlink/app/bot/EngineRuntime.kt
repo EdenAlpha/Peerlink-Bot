@@ -363,6 +363,18 @@ internal object EngineRuntime {
         if (!com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB || client == 0L) -1
         else nativeMatchResourcesLab(base)
     }
+    internal fun matchContextLab(input: ByteArray): Long = onRuntime {
+        if (!com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB || client == 0L || input.size !in 42..616)
+            return@onRuntime -100L
+        val cache = gameHost?.activity()?.cacheDir ?: return@onRuntime -101L
+        val file = File.createTempFile("lab-match-context-", ".dto", cache)
+        try {
+            file.writeBytes(input)
+            nativeMatchContextLab(base, file.absolutePath)
+        } finally {
+            file.delete()
+        }
+    }
 
     fun configureTurn(input: ByteArray): Boolean = onRuntime {
         client != 0L && nativeConfigureTurn(base, input)
@@ -579,6 +591,7 @@ internal object EngineRuntime {
     private external fun nativeContextProbeLab(base: Long): Int
     private external fun nativeBindLoginUidLab(base: Long): Int
     private external fun nativeMatchResourcesLab(base: Long): Int
+    private external fun nativeMatchContextLab(base: Long, path: String): Long
     private external fun nativePrepareChannels(base: Long, peer: Long, home: Long, squad: String): Boolean
     private external fun nativeSetupMatch(base: Long, peer: Long, squad: String, context: String, roomRules: String): Boolean
     private external fun nativeSnapshot(base: Long, passive: Boolean): LongArray
