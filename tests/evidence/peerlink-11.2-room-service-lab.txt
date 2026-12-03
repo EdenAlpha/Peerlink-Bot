@@ -14,3 +14,14 @@ The test phone contained some older staged game asset packs. No opponent joined
 and no gameplay was attempted. The unmodified production app still rejects
 11.2 until the remaining compatibility work is verified. This lab result is
 not a match or a user-facing APK release.
+
+Follow-up: an instrumentation test pressed the actual Create Room button in
+the isolated app, observed the returned room number on screen, and waited
+until the bot room driver reported that it was waiting for an opponent.
+The engine was still running. Android reported OK (1 test):
+
+LAB_ROOM_BUTTON_SHOWED_NUMBER
+LAB_ROOM_BUTTON_BOT_WAITING
+
+This used the same test-only 11.2 guards and partially staged assets. No
+opponent joined; the UI test does not establish match compatibility.
