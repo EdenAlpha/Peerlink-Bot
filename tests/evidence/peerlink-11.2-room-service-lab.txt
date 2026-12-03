@@ -190,3 +190,19 @@ the native login object existed, but its own ID did not match. This local
 fixture has no real gate login; the result alone does not establish whether
 the authenticated room backend has the same condition. No IDs or session
 credentials are written to the log.
+
+The real isolated room backend, using a server-created disposable bot, showed
+the same situation immediately after login, room creation, and authenticated
+transport configuration: flags 11 meant that the SDK ID was present, the
+login object existed, and its ID field was empty. The updated engine's own
+ID setter was then called with that same SDK ID; the getter agreed afterward
+and a repeated call was idempotent. Android reported OK (1 test):
+
+LAB_ROOM_BACKEND_CONTEXT_FLAGS flags=11
+LAB_ROOM_BACKEND_LOGIN_ID_BOUND previousEmpty=true
+
+The signed 11.2 executable independently verified the setter and getter.
+The isolated two-engine fixture also passed binding and idempotence on both
+sides. A guarded automatic startup integration has been prepared in the lab;
+it still needs its own phone test. These observations identify a missing
+match-context prerequisite, not proof that every loading issue is resolved.

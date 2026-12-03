@@ -9,6 +9,7 @@ import com.peerlink.app.core.AppState
 import com.peerlink.app.service.PeerBotService
 import java.io.File
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -51,6 +52,15 @@ class UpdatedRoomServicePhoneTest {
                 val flags = EngineHost.contextProbeLab()
                 assertTrue("The bot engine's context could not be inspected", flags >= 0)
                 Log.i("PeerlinkUpdatedRoomServiceTest", "LAB_ROOM_BACKEND_CONTEXT_FLAGS flags=$flags")
+                if (InstrumentationRegistry.getArguments().getString("expectAutoLoginUid") == "true")
+                    assertEquals("The native login did not receive the bot ID during startup", 7, flags)
+                if (InstrumentationRegistry.getArguments().getString("bindLoginUid") == "true") {
+                    val bound = EngineHost.bindLoginUidLab()
+                    assertTrue("The bot's native login ID could not be bound safely", bound == 1 || bound == 2)
+                    assertEquals(7, EngineHost.contextProbeLab())
+                    assertEquals("Binding the same ID must be idempotent", 2, EngineHost.bindLoginUidLab())
+                    Log.i("PeerlinkUpdatedRoomServiceTest", "LAB_ROOM_BACKEND_LOGIN_ID_BOUND previousEmpty=${bound == 1}")
+                }
             }
         } finally {
             BotMatchDriver.stop("test_complete")

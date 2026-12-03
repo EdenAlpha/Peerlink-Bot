@@ -42,6 +42,7 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labPrepareChannels(base: Long, peer: Long, home: Long, path: String): Boolean
     private external fun labUserSync(base: Long, start: Boolean): Int
     private external fun labContextProbe(base: Long): Int
+    private external fun labBindLoginUid(base: Long): Int
     private external fun labSnapshot(base: Long): LongArray?
     private external fun labConfigureServerSettings(base: Long, revision: Boolean, protocol: String,
         online: String, thresholds: IntArray): Boolean
@@ -64,6 +65,7 @@ class UpdatedEngineStartupPhoneTest {
         val verifyMetadata = args.getString("verifyMetadata") == "true"
         val verifyUserSync = args.getString("verifyUserSync") == "true"
         val inspectMatchContext = args.getString("inspectMatchContext") == "true"
+        val bindLoginUid = args.getString("bindLoginUid") == "true"
         check(args.getString("verifyLivePlayerCache") != "true" || args.getString("verifyLiveSquadMetadata") == "true") {
             "A player-cache test requires the synthetic live-team lab"
         }
@@ -71,6 +73,7 @@ class UpdatedEngineStartupPhoneTest {
         check(!verifyMetadata || verifyDataChannels) { "A metadata test requires connected data channels" }
         check(!verifyUserSync || verifyMetadata) { "A user-sync test requires initial metadata" }
         check(!inspectMatchContext || verifyUserSync) { "A context inspection requires completed user synchronization" }
+        check(!bindLoginUid || inspectMatchContext) { "A login ID test requires context inspection" }
         check(!connectTwo || secondEngine) { "A connection test requires two engines" }
         if (secondEngine) {
             check(!combinedRoom && args.getString("updatedArchive") == "true" &&
@@ -434,6 +437,22 @@ class UpdatedEngineStartupPhoneTest {
                                                 assertTrue("The second engine's context was unavailable", contextB >= 0)
                                                 Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_CONTEXT_FLAGS a=$contextA b=$contextB")
                                                 Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_CONTEXT_INSPECTED")
+                                                if (args.getString("expectAutoLoginUid") == "true") {
+                                                    assertEquals("The first engine did not bind the bot ID at startup", 7, contextA)
+                                                    assertEquals("The second engine did not bind the bot ID at startup", 7, contextB)
+                                                }
+                                                if (bindLoginUid) {
+                                                    assertEquals(-1, labBindLoginUid(base + 4))
+                                                    val boundA = labBindLoginUid(base)
+                                                    val boundB = EngineHost.bindLoginUidLab()
+                                                    assertTrue("The first native login ID could not be bound safely", boundA == 1 || boundA == 2)
+                                                    assertTrue("The second native login ID could not be bound safely", boundB == 1 || boundB == 2)
+                                                    assertEquals(7, labContextProbe(base))
+                                                    assertEquals(7, EngineHost.contextProbeLab())
+                                                    assertEquals(2, labBindLoginUid(base))
+                                                    assertEquals(2, EngineHost.bindLoginUidLab())
+                                                    Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_LOGIN_IDS_BOUND")
+                                                }
                                             }
                                         }
                                     }

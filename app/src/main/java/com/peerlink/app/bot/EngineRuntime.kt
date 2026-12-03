@@ -355,6 +355,10 @@ internal object EngineRuntime {
         if (!com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB || client == 0L) -1
         else nativeContextProbeLab(base)
     }
+    internal fun bindLoginUidLab(): Int = onRuntime {
+        if (!com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB || client == 0L) -1
+        else nativeBindLoginUidLab(base)
+    }
 
     fun configureTurn(input: ByteArray): Boolean = onRuntime {
         client != 0L && nativeConfigureTurn(base, input)
@@ -569,6 +573,7 @@ internal object EngineRuntime {
     private external fun nativeVerifySavedDatabase(base: Long, expectedPlayers: Int): Boolean
     private external fun nativeUserSyncLab(base: Long, start: Boolean): Int
     private external fun nativeContextProbeLab(base: Long): Int
+    private external fun nativeBindLoginUidLab(base: Long): Int
     private external fun nativePrepareChannels(base: Long, peer: Long, home: Long, squad: String): Boolean
     private external fun nativeSetupMatch(base: Long, peer: Long, squad: String, context: String, roomRules: String): Boolean
     private external fun nativeSnapshot(base: Long, passive: Boolean): LongArray

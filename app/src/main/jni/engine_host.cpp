@@ -195,6 +195,21 @@ uintptr_t turn_service() {
     uintptr_t services = entry<uintptr_t (*)()>(build_offset(0x7e0afbc, 0x7fc99b8))();
     return services ? *reinterpret_cast<uintptr_t *>(services + 0x50) : 0;
 }
+#ifdef PEERLINK_ENGINE_LAB
+// Use only the same ID already installed on the SDK client. The native login
+// object may be empty, but a different nonzero account must never be replaced.
+int bind_login_uid_1120(uintptr_t client, uint32_t uid) {
+    if (!client || !uid || *reinterpret_cast<uint32_t *>(client + 0x948) != uid) return -2;
+    const uintptr_t services = entry<uintptr_t (*)()>(0x7fc99b8)();
+    const uintptr_t login = services ? *reinterpret_cast<uintptr_t *>(services + 8) : 0;
+    if (!login) return -3;
+    const auto get_uid = entry<uint32_t (*)(uintptr_t)>(0x7fd41ac);
+    const uint32_t previous = get_uid(login);
+    if (previous && previous != uid) return -4;
+    if (!previous) entry<void (*)(uintptr_t, uint32_t)>(0x7fd4198)(login, uid);
+    return get_uid(login) == uid ? (previous ? 2 : 1) : -5;
+}
+#endif
 bool begin_introduction(uint32_t peer, uint32_t connecting_start) {
     if (g_introduction_peer)
         return g_introduction_peer == peer && g_introduction_start == connecting_start;
@@ -1772,6 +1787,12 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeStart(
             client, 1, 0, 0, 0) & 1)) return 0;
     entry<void (*)(uintptr_t, uint32_t)>(build_offset(0x7db9730, 0x7f78150))(0, static_cast<uint32_t>(uid));
     if (*reinterpret_cast<uint32_t *>(client + 0x948) != static_cast<uint32_t>(uid)) return 0;
+#ifdef PEERLINK_ENGINE_LAB
+    if (version == PEERLINK_ENGINE_1120) {
+        TaskLock lock;
+        if (!lock.manager || bind_login_uid_1120(client, static_cast<uint32_t>(uid)) < 1) return 0;
+    }
+#endif
     g_client = client;
     g_uid = static_cast<uint32_t>(uid);
     return static_cast<jlong>(client);
@@ -2215,7 +2236,9 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeContextProb
     const uintptr_t login = services ? *reinterpret_cast<uintptr_t *>(services + 8) : 0;
     if (login) {
         flags |= 2;
-        if (entry<uint32_t (*)(uintptr_t)>(0x7fd41ac)(login) == g_uid) flags |= 4;
+        const uint32_t login_uid = entry<uint32_t (*)(uintptr_t)>(0x7fd41ac)(login);
+        if (login_uid == g_uid) flags |= 4;
+        if (!login_uid) flags |= 8;
     }
     return flags;
 }
@@ -2223,6 +2246,20 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeContextProb
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labContextProbe(
         JNIEnv *env, jobject self, jlong base) {
     return Java_com_peerlink_app_bot_EngineRuntime_nativeContextProbeLab(env, self, base);
+}
+
+// Only copy the already selected bot's verified SDK identity into an empty
+// original login object. Never replace a nonzero different identity.
+JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeBindLoginUidLab(
+        JNIEnv *, jobject, jlong base) {
+    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client || !g_uid || g_match_stage) return -1;
+    TaskLock lock;
+    return lock.manager ? bind_login_uid_1120(g_client, g_uid) : -2;
+}
+
+JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labBindLoginUid(
+        JNIEnv *env, jobject self, jlong base) {
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeBindLoginUidLab(env, self, base);
 }
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labConfigureLocalDiscovery(
