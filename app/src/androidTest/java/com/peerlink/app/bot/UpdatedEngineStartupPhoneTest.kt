@@ -53,8 +53,19 @@ class UpdatedEngineStartupPhoneTest {
             Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_READY ${labStartupInfo(base)}")
             assertTrue("Updated database could not start", labLoadDatabase(base, files.database.absolutePath))
             Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_DATABASE_READY")
+            // Production delivers the game-side resume after database startup.
+            // Exercise the same lifecycle before ending this isolated test.
+            host.engineReady()
+            Thread.sleep(5_000)
+            assertTrue("Engine stopped after resume: ${labStartupInfo(base)}", labApplicationReady(base))
+            assertEquals(labHeadlessDiagnostics(), 1, labHeadlessState(base))
+            Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_RESUME_READY")
         } finally {
-            host.close()
+            // This disposable test runs the engine in the instrumentation
+            // process. Production stops that isolated process on service
+            // destruction, so let the test runner end it instead of blocking
+            // its main thread in a synthetic surface teardown.
+            Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_TEST_PROCESS_OWNS_CLEANUP")
         }
     }
 }
