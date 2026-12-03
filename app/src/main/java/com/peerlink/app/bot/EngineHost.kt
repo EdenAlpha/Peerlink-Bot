@@ -220,6 +220,16 @@ object EngineHost {
         PeerBotService.status(lastError)
     }
 
+    fun prepare(owner: Context, uid: Long): Boolean {
+        val installation = try {
+            EngineBridge.requireSupportedInstallation(owner)
+        } catch (error: EngineBridge.InstallationUnavailable) {
+            reportInstallationFailure(error)
+            return false
+        }
+        return prepare(owner, uid, installation)
+    }
+
     internal fun prepare(owner: Context, uid: Long, installation: EngineBridge.GameInstallation): Boolean = synchronized(preparation) {
         try {
             EngineBridge.checkInstallation(owner, installation)

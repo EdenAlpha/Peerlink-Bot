@@ -30,7 +30,12 @@ android {
         // years are arm64-v8a; dropping the other three cuts the download
         // users keep re-paying for on every fix (user complaint 2026-10-16).
         externalNativeBuild {
-            cmake { arguments += listOf("-DANDROID_STL=c++_shared") }
+            cmake {
+                arguments += "-DANDROID_STL=c++_shared"
+                if (providers.gradleProperty("engineHostTestBuild").orNull == "true") {
+                    arguments += "-DPEERLINK_ENGINE_LAB=ON"
+                }
+            }
         }
         ndk {
             abiFilters += listOf("arm64-v8a")

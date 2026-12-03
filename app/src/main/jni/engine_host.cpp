@@ -1888,4 +1888,50 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeBuildBlock
     env->ReleaseStringUTFChars(address, text);
     return result ? 1 : 0;
 }
+
+#ifdef PEERLINK_ENGINE_LAB
+// These entry points exist only in the isolated engine test build.
+JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labLoad(
+        JNIEnv *env, jobject self, jstring path) {
+    if (g_base) return 0;
+    const jlong base = Java_com_peerlink_app_bot_EngineRuntime_nativeLoad(env, self, path);
+    if (base) g_engine_version.store(PEERLINK_ENGINE_1120, std::memory_order_relaxed);
+    return base;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labEnableHeadless(
+        JNIEnv *env, jobject self, jlong base) {
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeEnableHeadless(env, self, base, JNI_TRUE);
+}
+
+JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labHeadlessState(
+        JNIEnv *env, jobject self, jlong base) {
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeHeadlessState(env, self, base);
+}
+
+JNIEXPORT jstring JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labHeadlessDiagnostics(
+        JNIEnv *env, jobject self) {
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeHeadlessDiagnostics(env, self, g_base);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labConfigureFiles(
+        JNIEnv *env, jobject self, jlong base, jstring assets) {
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeConfigureFiles(env, self, base, assets);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labApplicationReady(
+        JNIEnv *env, jobject self, jlong base) {
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeApplicationReady(env, self, base);
+}
+
+JNIEXPORT jstring JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labStartupInfo(
+        JNIEnv *env, jobject self, jlong base) {
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeStartupInfo(env, self, base);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labLoadDatabase(
+        JNIEnv *env, jobject self, jlong base, jstring directory) {
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeLoadDatabase(env, self, base, directory);
+}
+#endif
 }

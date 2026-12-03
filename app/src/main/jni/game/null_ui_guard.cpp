@@ -97,9 +97,10 @@ bool install_graphics_guards() {
     struct Patch {
         Address offset;
         size_t words;
-        uint32_t before[6];
-        uint32_t after[6];
+        uint32_t before[14];
+        uint32_t after[14];
         bool sparse_only = false;
+        bool updated_only = false;
     };
     const auto &rhi = *profile;
     const Address factory = rhi.null_factory;
@@ -139,8 +140,21 @@ bool install_graphics_guards() {
           branch(rhi.manager_body_second + 20, rhi.name_to_string, true)},
          {manager_load & ~31U, 0xb4000720, 0xf8418c08, 0x9100a3e1, 0xf90053e8,
           branch(rhi.manager_body_second + 20, rhi.name_to_string, true)}, true},
+        // In 11.2.0 a sparse installation can queue a texture upload before
+        // its optional graphics resource exists. Release the queued data by
+        // following the function's own cleanup path when the texture is null.
+        // The single page replacement keeps the non-null path's arguments and
+        // the original lock, upload and unlock calls unchanged.
+        {0x557aea0, 14,
+         {0x90023857, 0x9002384a, 0x910013e5, 0x2a1f03e3, 0x52800024, 0x2a1f03e6,
+          0xf9436af7, 0x52800027, 0xf9400402, 0xf94002e8, 0xf9400109, 0xaa0803e0,
+          0xf9429529, 0xf943614a},
+         {0x90023857, 0xf94362ea, 0x910013e5, 0x2a1f03e3, 0x52800024, 0x2a1f03e6,
+          0xf9436af7, 0xf9400402, 0xb4000322, 0xf94002e8, 0xf9400109, 0xaa0803e0,
+          0xf9429529, 0x52800027}, true, true},
     };
     const size_t patch_count = sizeof(patches) / sizeof(patches[0]);
+    const bool updated = peerlink_engine_version() == PEERLINK_ENGINE_1120;
     constexpr uint32_t resume_actor[] = {0xf9400268, 0xaa1303e0};
     if (*reinterpret_cast<const uint32_t *>(engine + rhi.visual_resource + 0x3c) != visual_load ||
         (skip_missing_mesh_wait &&
@@ -151,7 +165,7 @@ bool install_graphics_guards() {
     }
     for (size_t i = 0; i < patch_count; ++i) {
         const auto &patch = patches[i];
-        if (patch.sparse_only && !skip_missing_mesh_wait) continue;
+        if ((patch.sparse_only && !skip_missing_mesh_wait) || (patch.updated_only && !updated)) continue;
         if (memcmp(reinterpret_cast<const void *>(engine + patch.offset), patch.before, patch.words * sizeof(uint32_t))) {
             record_error("operation=graphics_guard_verify result=unexpected_instructions offset=" +
                          std::to_string(patch.offset));
@@ -160,11 +174,11 @@ bool install_graphics_guards() {
     }
     for (size_t i = 0; i < patch_count; ++i) {
         const auto &patch = patches[i];
-        if (patch.sparse_only && !skip_missing_mesh_wait) continue;
+        if ((patch.sparse_only && !skip_missing_mesh_wait) || (patch.updated_only && !updated)) continue;
         if (set_code(patch.offset, patch.after, patch.words * sizeof(uint32_t))) continue;
         while (i) {
             const auto &previous = patches[--i];
-            if (previous.sparse_only && !skip_missing_mesh_wait) continue;
+            if ((previous.sparse_only && !skip_missing_mesh_wait) || (previous.updated_only && !updated)) continue;
             set_code(previous.offset, previous.before, previous.words * sizeof(uint32_t));
         }
         return false;

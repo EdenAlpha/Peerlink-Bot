@@ -66,9 +66,10 @@ class BotEngineTurnPairPhoneTest {
                 "The bot's local discovery service was not ready before network startup",
                 startupAudit.contains("localStunReady=true"))
             Log.i("PeerlinkTurnTest", "NETWORK_STARTUP_${role}_EXPORTED_BEFORE_MATCH_SETUP")
-            val revisionCheck = MatchServerSettings.revisionCheck(mapOf("result" to "NOERR",
+            val settings = MatchServerSettings.fromResponse(mapOf("result" to "NOERR",
                 "is_revision_check" to args.getString("revisionCheck", "YES")))
-            assertTrue("Could not apply the server revision policy", EngineHost.configureRevisionCheck(revisionCheck))
+            val revisionCheck = settings.revisionCheck
+            assertTrue("Could not apply the server revision policy", EngineHost.configureServerSettings(settings))
             val nativeTurnRequest = EngineHost.turnRequest()
             assertTrue(nativeTurnRequest.size in 5..1028)
             File(root, "turn-request.dto").writeBytes(nativeTurnRequest)
@@ -140,13 +141,14 @@ class BotEngineTurnPairPhoneTest {
             Thread.sleep(3000)
             val connected = EngineHost.snapshot()
             assertTrue(connected.connected)
-            assertEquals(30, connected.values.size)
+            assertEquals(35, connected.values.size)
             assertEquals(0L, connected.values[23])
             assertEquals(1L, connected.values[26])
             assertEquals(2L, connected.values[28])
             assertEquals("Original model did not inherit the configured server policy", if (revisionCheck) 1L else 0L, connected.values[25])
             assertTrue("Native metadata synchronization did not complete", connected.metadataReady)
-            assertFalse("Changing policy during an active match must be refused", EngineHost.configureRevisionCheck(!revisionCheck))
+            assertFalse("Changing policy during an active match must be refused",
+                EngineHost.configureServerSettings(settings.copy(revisionCheck = !revisionCheck)))
             assertEquals(if (revisionCheck) 1L else 0L, EngineHost.snapshot().values[25])
             Log.i("PeerlinkTurnTest", "ORIGINAL_SERVER_REVISION_POLICY_${role}_VERIFIED enabled=$revisionCheck")
             val side = if (role == "A") 0 else 1
@@ -270,7 +272,8 @@ class BotEngineTurnPairPhoneTest {
                     assertEquals("Only the home bot may receive automatic test inputs", role == "A", inputSent)
                     Log.i("PeerlinkTurnTest", "AUTOMATIC_PASS_VERIFIED_$role ballMotion=true originalSimulationGate=true inputsSent=$inputSent manualControllerProbe=false")
                     if (role == "A") {
-                        val wire = requireNotNull(BotWireRecorder.snapshot(context)).readText()
+                        val wire = requireNotNull(BotWireRecorder.snapshots(context)
+                            .firstOrNull { it.name == "bot_transport.csv" }).readText()
                         for (point in PacketFlowTrace.Point.entries) assertTrue("Missing ferry boundary $point", wire.contains(",${point.name},"))
                         assertTrue("Capture lost payloads", wire.contains("queueOrCapDrops=0 writeErrors=0 capped=false"))
                         assertTrue("Capture snapshot did not finish flushing", wire.contains("flushCompleted=true"))

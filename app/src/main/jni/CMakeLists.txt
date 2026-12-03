@@ -65,6 +65,10 @@ add_library(peerlinkbackend SHARED
 
 target_link_libraries(peerlinkbackend c++_shared log android dl)
 
+if (PEERLINK_ENGINE_LAB)
+    target_compile_definitions(peerlinkbackend PRIVATE "$<$<CONFIG:Debug>:PEERLINK_ENGINE_LAB=1>")
+endif()
+
 # The diagnostic APK needs run-as and symbols. Optimize PeerLink's native
 # match host and observers as well as its packet transport in this build.
 target_compile_options(peerlinkbackend PRIVATE "$<$<CONFIG:Debug>:-O2>")
