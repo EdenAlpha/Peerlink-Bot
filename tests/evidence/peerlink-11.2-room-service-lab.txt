@@ -292,3 +292,23 @@ Android reported OK (1 test); the lab build and JVM tests passed. State 2 is
 not completion. The old host allows its preview action while this task waits;
 this isolated fixture has not entered that preview. Full setup exchange,
 team transfer, kickoff and real-game compatibility remain unverified.
+
+The lab subsequently performed the old host's next coordinator preparation
+in each synthetic 11.2 engine: original online setup, platform-service
+initialization if absent, and the same queued coordinator state used by the
+old host. This is a deliberate lab adaptation of the old host, not evidence
+that the stock game uses this exact entry path. The original coordinator tick
+created its own required child objects and advanced to state 8 on both sides:
+
+UPDATED_PAIR_REPORTING_A_RESULT result=1
+UPDATED_PAIR_REPORTING_B_RESULT result=1
+UPDATED_PAIR_REPORTING_STATES a=8 b=8
+UPDATED_PAIR_REPORTING_READY
+
+The test was repeated after adding a guard that refuses to proceed if the
+observed settings task disappeared or failed. Android reported OK (1 test)
+on both runs. Pinned-binary checks compare selected old/new code and verify
+the updated coordinator vtable, attached-child branch and state field. This
+only establishes local coordinator initialization with synthetic data. It
+does not establish server reporting, completion of the waiting settings
+exchange, match loading or actual gameplay.

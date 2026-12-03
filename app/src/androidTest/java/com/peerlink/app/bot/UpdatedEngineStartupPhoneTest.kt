@@ -47,6 +47,7 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labMatchContext(base: Long, path: String): Long
     private external fun labMatchRules(base: Long, path: String): Long
     private external fun labSettingsSync(base: Long, start: Boolean): Int
+    private external fun labMatchReporting(base: Long, start: Boolean): Int
     private external fun labSnapshot(base: Long): LongArray?
     private external fun labConfigureServerSettings(base: Long, revision: Boolean, protocol: String,
         online: String, thresholds: IntArray): Boolean
@@ -74,6 +75,7 @@ class UpdatedEngineStartupPhoneTest {
         val verifyMatchContext = args.getString("verifyMatchContext") == "true"
         val verifyMatchRules = args.getString("verifyMatchRules") == "true"
         val inspectSettingsSync = args.getString("inspectSettingsSync") == "true"
+        val inspectMatchReporting = args.getString("inspectMatchReporting") == "true"
         check(args.getString("verifyLivePlayerCache") != "true" || args.getString("verifyLiveSquadMetadata") == "true") {
             "A player-cache test requires the synthetic live-team lab"
         }
@@ -86,6 +88,7 @@ class UpdatedEngineStartupPhoneTest {
         check(!verifyMatchContext || verifyMatchResources) { "A match-context test requires match initialization" }
         check(!verifyMatchRules || verifyMatchContext) { "A rules test requires match context" }
         check(!inspectSettingsSync || verifyMatchRules) { "A settings-sync probe requires match rules" }
+        check(!inspectMatchReporting || inspectSettingsSync) { "A reporting probe requires settings sync" }
         check(!connectTwo || secondEngine) { "A connection test requires two engines" }
         if (secondEngine) {
             check(!combinedRoom && args.getString("updatedArchive") == "true" &&
@@ -535,6 +538,32 @@ class UpdatedEngineStartupPhoneTest {
                                                                             assertTrue("The first engine stopped after settings sync started", labApplicationReady(base))
                                                                             assertTrue("The second engine stopped after settings sync started", EngineHost.isReady)
                                                                             Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_SETTINGS_SYNC_INSPECTED")
+                                                                            if (inspectMatchReporting) {
+                                                                                assertEquals(-1, labMatchReporting(base + 4, true))
+                                                                                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_REPORTING_A_START")
+                                                                                val reportingA = labMatchReporting(base, true)
+                                                                                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_REPORTING_A_RESULT result=$reportingA")
+                                                                                assertEquals("The first coordinator rejected reporting setup", 1, reportingA)
+                                                                                val reportingB = EngineHost.matchReportingLab(true)
+                                                                                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_REPORTING_B_RESULT result=$reportingB")
+                                                                                assertEquals("The second coordinator rejected reporting setup", 1, reportingB)
+                                                                                assertEquals(-5, labMatchReporting(base, true))
+                                                                                val reportingDeadline = SystemClock.elapsedRealtime() + 15_000
+                                                                                var stateA = labMatchReporting(base, false)
+                                                                                var stateB = EngineHost.matchReportingLab(false)
+                                                                                while ((stateA == 7 || stateB == 7) && stateA >= 0 && stateB >= 0 &&
+                                                                                    SystemClock.elapsedRealtime() < reportingDeadline) {
+                                                                                    Thread.sleep(200)
+                                                                                    stateA = labMatchReporting(base, false)
+                                                                                    stateB = EngineHost.matchReportingLab(false)
+                                                                                }
+                                                                                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_REPORTING_STATES a=$stateA b=$stateB")
+                                                                                assertEquals("The first original coordinator did not create its reporting children", 8, stateA)
+                                                                                assertEquals("The second original coordinator did not create its reporting children", 8, stateB)
+                                                                                assertTrue(labApplicationReady(base))
+                                                                                assertTrue(EngineHost.isReady)
+                                                                                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_REPORTING_READY")
+                                                                            }
                                                                         }
                                                                     } finally {
                                                                         rulesFile.delete()

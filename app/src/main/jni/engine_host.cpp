@@ -135,6 +135,7 @@ bool g_lab_match_rules_ready = false;
 uintptr_t g_lab_settings_sync_task = 0;
 std::atomic<uint32_t> g_lab_settings_sync_state{0};
 std::array<uintptr_t, 10> g_lab_settings_sync_vtable{};
+bool g_lab_reporting_queued = false;
 
 void lab_settings_sync_tick(uintptr_t task) {
     // Match the old host's observation point: never write the task's state.
@@ -2403,6 +2404,58 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSettingsSyn
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labSettingsSync(
         JNIEnv *env, jobject self, jlong base, jboolean start) {
     return Java_com_peerlink_app_bot_EngineRuntime_nativeSettingsSyncLab(env, self, base, start);
+}
+
+// Exercise the old host's next reporting-initialization step only with
+// disposable engines and synthetic context. The original coordinator must
+// create its own child tasks and advance itself after the queued state.
+JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeMatchReportingLab(
+        JNIEnv *, jobject, jlong base, jboolean start) {
+    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client ||
+        !g_channel_peer || !g_lab_match_rules_ready || !g_lab_settings_sync_task || g_match_stage) return -1;
+    TaskLock lock;
+    if (!lock.manager) return -2;
+    const uintptr_t commissioner = entry<uintptr_t (*)()>(0x7cec434)();
+    if (!attached_task(lock.manager, commissioner, g_base + 0x9ba73c8)) return -3;
+    auto &state = *reinterpret_cast<uint32_t *>(commissioner + 0xac);
+    if (!start) {
+        if (!g_lab_reporting_queued) return -4;
+        if (state == 8 && (!*reinterpret_cast<uintptr_t *>(commissioner + 0x80) ||
+            !*reinterpret_cast<uintptr_t *>(commissioner + 0x90) ||
+            (*reinterpret_cast<unsigned char *>(commissioner + 0xa9) &&
+             !*reinterpret_cast<uintptr_t *>(commissioner + 0x88)))) return -13;
+        return static_cast<jint>(state);
+    }
+    if (g_lab_reporting_queued || state != 0) return -5;
+    const uint32_t sync_state = g_lab_settings_sync_state.load(std::memory_order_acquire);
+    if (sync_state >= 5) return -6;
+    if (sync_state < 4 && (*reinterpret_cast<uintptr_t *>(g_base + 0xa884b28) != g_lab_settings_sync_task ||
+        !attached_task(lock.manager, g_lab_settings_sync_task,
+            reinterpret_cast<uintptr_t>(g_lab_settings_sync_vtable.data() + 2)))) return -14;
+    for (uintptr_t offset : {0x80u, 0x88u, 0x90u, 0x98u, 0xa0u})
+        if (*reinterpret_cast<uintptr_t *>(commissioner + offset)) return -7;
+    if (*reinterpret_cast<unsigned char *>(commissioner + 0xc1) ||
+        *reinterpret_cast<unsigned char *>(commissioner + 0xc2)) return -8;
+    const uintptr_t root = entry<uintptr_t (*)()>(0x7c46718)();
+    if (!root || !*reinterpret_cast<uintptr_t *>(root + 0x20)) return -9;
+    const uintptr_t online = entry<uintptr_t (*)()>(0x7bccdf0)();
+    if (!online) return -10;
+    entry<void (*)(uintptr_t)>(0x7bd3bbc)(online);
+    if (!entry<uintptr_t (*)()>(0x800645c)()) {
+        const uintptr_t task_root = entry<uintptr_t (*)(uintptr_t, uint32_t)>(0x8461a2c)(lock.manager, 0);
+        if (!task_root) return -11;
+        const uintptr_t service = entry<uintptr_t (*)()>(0x8006308)();
+        if (!service) return -12;
+        entry<void (*)(uintptr_t, uintptr_t)>(0x84639d0)(task_root, service);
+    }
+    state = 7;
+    g_lab_reporting_queued = true;
+    return 1;
+}
+
+JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labMatchReporting(
+        JNIEnv *env, jobject self, jlong base, jboolean start) {
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeMatchReportingLab(env, self, base, start);
 }
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labConfigureLocalDiscovery(
