@@ -215,7 +215,7 @@ internal object EngineRuntime {
                             }
                         }
                     }
-                })
+                }, engineVersion = checkNotNull(installation.versionName))
             journal("BOT_MEMORY_CACHE phase=verification_read advisedBytes=$readCacheAdvised")
             check(EngineBridge.installedGame(app) == installation) { "eFootball changed during bot startup." }
             val installedEngine = files.game.applicationInfo.nativeLibraryDir?.let { File(it, "libUE4.so") }
@@ -284,7 +284,7 @@ internal object EngineRuntime {
                 }
                 savedDatabasePack = selectedPack
                 startupRetryable = true
-            } else {
+            } else if (installation.versionName == GameDatabaseSchema.LEGACY_VERSION) {
                 val editSupplement = stageEditSupplement(app)
                 try {
                     check(onRuntime { nativeMergeEditRecords(base, editSupplement.absolutePath) }) {
@@ -293,6 +293,8 @@ internal object EngineRuntime {
                 } finally {
                     editSupplement.delete()
                 }
+            } else {
+                error("The updated game's player data has not yet been verified for the bot.")
             }
             // The original Java resume callback checks kernel phase == 1.
             // Framework onResume runs before our native window is attached;

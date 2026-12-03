@@ -512,7 +512,9 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeLoadDat
 
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeApplySavedDatabase(
         JNIEnv *, jobject, jlong base, jint expected_players) {
-    if (!valid(base) || !g_core_ready || g_client || g_match_stage || expected_players <= 0) return -1;
+    // The saved-pack loader and record offsets below are verified for 11.1.1 only.
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1111 || !valid(base) || !g_core_ready ||
+        g_client || g_match_stage || expected_players <= 0) return -1;
     if (g_saved_database_ready) {
         TaskLock lock;
         return lock.manager && matches_saved_database(entry<uintptr_t (*)()>(0x82468d4)(), expected_players) ? 1 : -5;
@@ -590,14 +592,17 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeApplySavedD
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeVerifySavedDatabase(
         JNIEnv *, jobject, jlong base, jint expected_players) {
-    if (!valid(base) || !g_saved_database_ready || !g_client || g_match_stage || expected_players <= 0) return JNI_FALSE;
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1111 || !valid(base) || !g_saved_database_ready ||
+        !g_client || g_match_stage || expected_players <= 0) return JNI_FALSE;
     TaskLock lock;
     return lock.manager && matches_saved_database(entry<uintptr_t (*)()>(0x82468d4)(), expected_players) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeMergeEditRecords(
         JNIEnv *env, jobject, jlong base, jstring path) {
-    if (!valid(base) || !g_core_ready || g_client || g_match_stage || !path) return JNI_FALSE;
+    // These work-object offsets and the bundled supplement belong to 11.1.1.
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1111 || !valid(base) || !g_core_ready ||
+        g_client || g_match_stage || !path) return JNI_FALSE;
     const char *filename = env->GetStringUTFChars(path, nullptr);
     if (!filename) return JNI_FALSE;
     FILE *file = fopen(filename, "rb");
