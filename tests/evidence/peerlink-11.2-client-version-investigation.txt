@@ -1,0 +1,21 @@
+eFootball 11.2.0 gate investigation, 2026-12-03
+
+Engine SHA-256: 1549fbfb7d1db03ddf226751396e6e26524de737179c86d16e93e0cb46a498c4
+
+The updated login task passes its request's client-version field to the engine
+function at ELF offset 0x78349c8. The account-creation task calls the same
+function. Static analysis shows that the function formats three version bytes
+from the initialized version manager; it does not simply use the APK's
+11.2.0 package version as the gate client version.
+
+On the isolated Android test phone, a read-only probe checked the engine build
+and the relevant instructions, then read only the version-manager state. Its
+selected, initialized version was 6.2.0 (the override entry). No real account,
+transfer, credentials, session, or other request data was read or copied.
+
+The disposable bot account-creation probe sent client version 6.2.0, an 11.2.0
+user agent, and the previous s_keyword implementation. The server answered
+ERR_DEFCLIENTVER. Thus using 6.2.0 alone did not make this request work. This
+result does not identify which other request field or server condition is
+responsible, and it does not establish whether an existing bot login fails.
+Production compatibility remains guarded until the gate and room flow work.
