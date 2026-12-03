@@ -218,3 +218,13 @@ LAB_ROOM_BACKEND_LOGIN_ID_BOUND previousEmpty=false
 
 This remains isolated to the engine-test build. It does not establish that a
 real opponent or complete match will connect or run.
+
+The automatic startup integration also passed the two-engine local test
+through base connection, both match-data channels, initial metadata and the
+native user-data task. Both engines independently reported matching SDK and
+login identities before the test's idempotent bind check:
+
+UPDATED_PAIR_CONTEXT_FLAGS a=7 b=7
+UPDATED_PAIR_LOGIN_IDS_BOUND
+
+Android reported OK (1 test). Full match context and gameplay remain untested.
