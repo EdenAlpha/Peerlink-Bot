@@ -38,11 +38,14 @@ constexpr RhiProfile kRhi1111{
 constexpr RhiProfile kRhi1120{
     0x4abd3ac, 0x4aba3e4, 0x4ab83a0, 0x4ab87d8, 0x964db78,
     0xa2cbf38, 0x9d22930, 0x9d22928,
-    0x9c82908, 0x9c82bb8, 0x9c82bc0, 0x9c82c18,
+    0x9c82908, 0x9c82bb8, 0x9c82bc0, 0x9c82928,
     0x8e56750, 0x4ab8700, 0x5584458, 0x300d8b8,
     0x3aca6e0, 0x3acae84, 0x3acc1d8, 0x6099794,
     0x3ace004, 0x3acda18, 0x456bc08, 0x1910,
 };
+// This is a different global from GUsingNullRHI. The original NullDrv
+// initializer sets it, and render resources require it to remain set.
+constexpr Address kRhiInitializedSlot1120 = 0x9c82c18;
 const RhiProfile *profile = nullptr;
 Address engine = 0;
 Init original_init = nullptr;
@@ -286,7 +289,9 @@ void initialize_null_for_android(Address instance) {
     Address feature = pointer(profile->feature_slot);
     Address mapping = pointer(profile->mapping_slot);
     Address null_flag = pointer(profile->null_flag_slot);
-    bool globals_ready = platform && feature && mapping && null_flag;
+    const bool updated = peerlink_engine_version() == PEERLINK_ENGINE_1120;
+    Address initialized = updated ? pointer(kRhiInitializedSlot1120) : 0;
+    bool globals_ready = platform && feature && mapping && null_flag && (!updated || initialized);
     bool restored = set_slot(reinterpret_cast<Address>(call));
     if (!selected || !normal_client || !globals_ready || !restored) {
         record_error("operation=initializer_verify selected=" + std::to_string(selected) +
@@ -307,7 +312,8 @@ void initialize_null_for_android(Address instance) {
     table[0] = 49; table[1] = 24; table[2] = 49; table[3] = 49;
     call(instance); // The original NullDrv initializer fills its shader mapping.
     bool profile_matches = *reinterpret_cast<uint32_t *>(platform) == 24 &&
-        *reinterpret_cast<uint32_t *>(feature) == 1 && table[1] == 24;
+        *reinterpret_cast<uint32_t *>(feature) == 1 && table[1] == 24 &&
+        (!updated || *reinterpret_cast<uint8_t *>(initialized) == 1);
     if (profile_matches && install_graphics_guards()) {
         // Keep normal client/UI logic enabled. Actual rendering still uses
         // the verified original NullDrv vtable.
@@ -368,6 +374,10 @@ extern "C" bool peerlink_null_client_rhi_ready(uintptr_t base) {
     Address feature = pointer(profile->feature_slot);
     Address platform = pointer(profile->platform_slot);
     if (!null_flag || !feature || !platform) return false;
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1120) {
+        Address initialized = pointer(kRhiInitializedSlot1120);
+        if (!initialized || *reinterpret_cast<uint8_t *>(initialized) != 1) return false;
+    }
     return instance && *reinterpret_cast<Address *>(instance) == engine + profile->null_vtable &&
         *reinterpret_cast<uint8_t *>(null_flag) == 0 &&
         *reinterpret_cast<uint32_t *>(feature) == 1 &&
