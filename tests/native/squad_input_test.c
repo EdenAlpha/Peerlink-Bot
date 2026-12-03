@@ -161,8 +161,14 @@ int main(void)
     assert(peerlink_squad_import(1, 0, 123, path) == -6);
     assert(peerlink_squad_parameters_verify_1120(1, 123, path) == -1);
     assert(peerlink_squad_metadata_verify_1120(1, 123, path) == -1);
+    assert(peerlink_squad_metadata_install_1120_lab(1, 0, 123, path) == -1);
+    assert(peerlink_squad_metadata_verify_live_1120_lab(1, 0, 123, path) == -1);
 
     engine_version = PEERLINK_ENGINE_1120;
+    assert(peerlink_squad_metadata_install_1120_lab(1, 2, 123, path) == -1);
+    assert(peerlink_squad_metadata_verify_live_1120_lab(1, 2, 123, path) == -1);
+    assert(peerlink_squad_metadata_install_1120_lab(1, 0, 123, path) == -3);
+    assert(peerlink_squad_metadata_verify_live_1120_lab(1, 0, 123, path) == -3);
     assert(peerlink_squad_parameters_verify_1120(1, 123, path) == -3);
     assert(peerlink_squad_metadata_verify_1120(1, 123, path) == -3);
     assert(peerlink_squad_import(1, 0, 123, path) == -1);

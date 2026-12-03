@@ -49,6 +49,8 @@ int peerlink_player_cache_import(uintptr_t, uint32_t, const char *);
 #ifdef PEERLINK_ENGINE_LAB
 int peerlink_squad_metadata_verify_1120(uintptr_t, uint32_t, const char *);
 int peerlink_squad_parameters_verify_1120(uintptr_t, uint32_t, const char *);
+int peerlink_squad_metadata_install_1120_lab(uintptr_t, uint32_t, uint32_t, const char *);
+int peerlink_squad_metadata_verify_live_1120_lab(uintptr_t, uint32_t, uint32_t, const char *);
 #endif
 uint32_t peerlink_lab_uid_participants(uintptr_t, uint32_t, uint32_t, uint32_t);
 uintptr_t peerlink_original_online_inputs_v224(uintptr_t, uint32_t, uint32_t);
@@ -2264,6 +2266,25 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_l
     const char *file = env->GetStringUTFChars(path, nullptr);
     if (!file) return -2;
     const int result = peerlink_squad_parameters_verify_1120(g_base, static_cast<uint32_t>(account), file);
+    env->ReleaseStringUTFChars(path, file);
+    return result;
+}
+
+JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labLiveSquadMetadata(
+        JNIEnv *env, jobject, jlong base, jint side, jint account, jstring path, jboolean install) {
+    if (!valid(base) || !g_core_ready || g_client || g_match_stage || account <= 0 || side < 0 || side > 1 ||
+        !path || peerlink_engine_version() != PEERLINK_ENGINE_1120) return -1;
+    const char *file = env->GetStringUTFChars(path, nullptr);
+    if (!file) return -2;
+    int result = -8;
+    {
+        TaskLock lock;
+        if (lock.manager) result = install ?
+            peerlink_squad_metadata_install_1120_lab(g_base, static_cast<uint32_t>(side),
+                                                     static_cast<uint32_t>(account), file) :
+            peerlink_squad_metadata_verify_live_1120_lab(g_base, static_cast<uint32_t>(side),
+                                                         static_cast<uint32_t>(account), file);
+    }
     env->ReleaseStringUTFChars(path, file);
     return result;
 }

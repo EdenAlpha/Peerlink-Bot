@@ -45,6 +45,7 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labServerSettingsState(base: Long): IntArray?
     private external fun labVerifySquadMetadata(base: Long, account: Int, path: String): Int
     private external fun labVerifySquadParameters(base: Long, account: Int, path: String): Int
+    private external fun labLiveSquadMetadata(base: Long, side: Int, account: Int, path: String, install: Boolean): Int
 
     @Test(timeout = 240_000)
     fun initializesUpdatedEngineAndDatabase() {
@@ -154,6 +155,33 @@ class UpdatedEngineStartupPhoneTest {
             assertTrue("Engine stopped after resume: ${labStartupInfo(base)}", labApplicationReady(base))
             assertEquals(labHeadlessDiagnostics(), 1, labHeadlessState(base))
             Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_RESUME_READY")
+            if (args.getString("verifyLiveSquadMetadata") == "true") {
+                check(updatedArchive && !secondEngine && !combinedRoom && args.getString("localClient") != "true") {
+                    "Live squad installation is restricted to the single-engine, offline lab"
+                }
+                val first = File.createTempFile("synthetic-home-", ".dto", context.cacheDir)
+                val second = File.createTempFile("synthetic-away-", ".dto", context.cacheDir)
+                try {
+                    val alternate = syntheticSquad().toMutableMap()
+                    alternate["team_data"] = mapOf("base_team_id" to 457,
+                        "team_name" to "Synthetic second squad", "team_name_short" to "ALT")
+                    first.writeBytes(SquadInput.encode(syntheticSquad(), 123L, GameDatabaseSchema.CURRENT_VERSION))
+                    second.writeBytes(SquadInput.encode(alternate, 123L, GameDatabaseSchema.CURRENT_VERSION))
+                    assertEquals(-1, labLiveSquadMetadata(base + 4, 0, 123, first.absolutePath, true))
+                    assertEquals(-1, labLiveSquadMetadata(base, 2, 123, first.absolutePath, true))
+                    assertEquals(40, labLiveSquadMetadata(base, 0, 123, first.absolutePath, true))
+                    assertEquals(40, labLiveSquadMetadata(base, 1, 123, second.absolutePath, true))
+                    assertEquals(40, labLiveSquadMetadata(base, 0, 123, first.absolutePath, false))
+                    assertEquals(40, labLiveSquadMetadata(base, 1, 123, second.absolutePath, false))
+                    assertEquals(0, labLiveSquadMetadata(base, 0, 123, second.absolutePath, false))
+                    assertEquals(0, labLiveSquadMetadata(base, 1, 123, first.absolutePath, false))
+                    assertTrue("Engine stopped after synthetic team installation", labApplicationReady(base))
+                    Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_SYNTHETIC_LIVE_TEAMS_READY teams=2 players=80")
+                } finally {
+                    first.delete()
+                    second.delete()
+                }
+            }
             if (args.getString("verifyOwnedSquadNative") == "true") {
                 val gate = requireNotNull(session) { "A disposable bot session is required" }.second
                 val flow = BotMatchFlow(gate, gate, BotMatchFlow.SquadSource { emptyList() })

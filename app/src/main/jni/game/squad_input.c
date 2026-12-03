@@ -488,12 +488,10 @@ static int updated_team_metadata_matches(const UpdatedTeamApi *api, const unsign
     return 1;
 }
 
-static int updated_team_metadata_roundtrip(const UpdatedTeamApi *api, unsigned char *team,
-                                           unsigned char *copy, const SquadHeader *header,
-                                           const UpdatedPlayer *players)
+static void updated_team_metadata_construct(const UpdatedTeamApi *api, unsigned char *team,
+                                             const SquadHeader *header, const UpdatedPlayer *players)
 {
     api->construct(team);
-    api->construct(copy);
     const u32 club_flags = 0;
     api->set_club(team, &club_flags, &header->base_team);
     memcpy(team + 4, header->name, strlen(header->name) + 1);
@@ -523,10 +521,34 @@ static int updated_team_metadata_roundtrip(const UpdatedTeamApi *api, unsigned c
             }
         }
 
+}
+
+static int updated_team_metadata_roundtrip(const UpdatedTeamApi *api, unsigned char *team,
+                                           unsigned char *copy, const SquadHeader *header,
+                                           const UpdatedPlayer *players)
+{
+    updated_team_metadata_construct(api, team, header, players);
+    api->construct(copy);
     int valid = api->copy(copy, team) == copy && updated_team_metadata_matches(api, copy, header, players);
     api->destroy(copy);
     api->destroy(team);
     return valid;
+}
+
+static UpdatedTeamApi updated_team_api(uintptr_t base)
+{
+    return (UpdatedTeamApi) {
+        .construct = (void (*)(void *))(base + 0x6bedb0c),
+        .destroy = (void (*)(void *))(base + 0x6bedd38),
+        .copy = (void *(*)(void *, const void *))(base + 0x6b1579c),
+        .set_club = (void (*)(void *, const u32 *, const u32 *))(base + 0x6a58808),
+        .set_identity = (void (*)(void *, u64, u64))(base + 0x6a4b088),
+        .set_role = (void (*)(void *, u32, u32))(base + 0x84f06f4),
+        .position = (void (*)(void *, u32, u32))(base + 0x720aa00),
+        .set_position = (void (*)(void *, u32, const void *))(base + 0x84f070c),
+        .get_role = (u32 (*)(const void *, u32))(base + 0x84f0728),
+        .get_position = (const unsigned char *(*)(const void *, u32))(base + 0x84f0748),
+    };
 }
 
 /* Verify the pinned 11.2 team constructor and copy on two private scratch
@@ -550,24 +572,65 @@ int peerlink_squad_metadata_verify_1120(uintptr_t base, u32 account, const char 
         free(players);
         return -4;
     }
-    const UpdatedTeamApi api = {
-        .construct = (void (*)(void *))(base + 0x6bedb0c),
-        .destroy = (void (*)(void *))(base + 0x6bedd38),
-        .copy = (void *(*)(void *, const void *))(base + 0x6b1579c),
-        .set_club = (void (*)(void *, const u32 *, const u32 *))(base + 0x6a58808),
-        .set_identity = (void (*)(void *, u64, u64))(base + 0x6a4b088),
-        .set_role = (void (*)(void *, u32, u32))(base + 0x84f06f4),
-        .position = (void (*)(void *, u32, u32))(base + 0x720aa00),
-        .set_position = (void (*)(void *, u32, const void *))(base + 0x84f070c),
-        .get_role = (u32 (*)(const void *, u32))(base + 0x84f0728),
-        .get_position = (const unsigned char *(*)(const void *, u32))(base + 0x84f0748),
-    };
+    const UpdatedTeamApi api = updated_team_api(base);
     result = updated_team_metadata_roundtrip(&api, teams, teams + UPDATED_TEAM_SIZE, &header, players)
         ? (int)header.count : -7;
     if (result > 0)
         dprintf(2, "SQUAD_METADATA_SCRATCH_VERIFIED version=11.2.0 players=%u positions=44 order_slots=40\n",
                 header.count);
     free(teams);
+    free(players);
+    return result;
+}
+
+/* Test-only installation into an already initialized disposable 11.2 engine.
+ * The two slots and size are read from original function 0x7ced9bc; the
+ * destination is owned by the engine and must not be destroyed here. */
+__attribute__((visibility("default")))
+int peerlink_squad_metadata_install_1120_lab(uintptr_t base, u32 side, u32 account, const char *path)
+{
+    if (!base || side > 1 || !account || !path || peerlink_engine_version() != PEERLINK_ENGINE_1120) return -1;
+    SquadHeader header;
+    UpdatedPlayer *players;
+    int result = read_updated_squad_dto(path, account, &header, &players);
+    if (result < 0) return result;
+    if (!updated_team_metadata_valid(&header, players)) { free(players); return -6; }
+    unsigned char *team = calloc(1, UPDATED_TEAM_SIZE);
+    if (!team) { free(players); return -4; }
+    const UpdatedTeamApi api = updated_team_api(base);
+    uintptr_t owner = ((uintptr_t (*)(void))(base + 0x847fb58))();
+    uintptr_t work = owner ? *(uintptr_t *)(owner + 0x40) : 0;
+    if (!work) {
+        result = -8;
+    } else {
+        unsigned char *destination = (unsigned char *)(work + 0x3195ce8 + side * UPDATED_TEAM_SIZE);
+        updated_team_metadata_construct(&api, team, &header, players);
+        result = api.copy(destination, team) == destination &&
+            updated_team_metadata_matches(&api, destination, &header, players) ? (int)header.count : -9;
+        api.destroy(team);
+    }
+    free(team);
+    free(players);
+    return result;
+}
+
+__attribute__((visibility("default")))
+int peerlink_squad_metadata_verify_live_1120_lab(uintptr_t base, u32 side, u32 account, const char *path)
+{
+    if (!base || side > 1 || !account || !path || peerlink_engine_version() != PEERLINK_ENGINE_1120) return -1;
+    SquadHeader header;
+    UpdatedPlayer *players;
+    int result = read_updated_squad_dto(path, account, &header, &players);
+    if (result < 0) return result;
+    if (!updated_team_metadata_valid(&header, players)) { free(players); return -6; }
+    const UpdatedTeamApi api = updated_team_api(base);
+    uintptr_t owner = ((uintptr_t (*)(void))(base + 0x847fb58))();
+    uintptr_t work = owner ? *(uintptr_t *)(owner + 0x40) : 0;
+    if (!work) result = -8;
+    else {
+        const unsigned char *team = (const unsigned char *)(work + 0x3195ce8 + side * UPDATED_TEAM_SIZE);
+        result = updated_team_metadata_matches(&api, team, &header, players) ? (int)header.count : 0;
+    }
     free(players);
     return result;
 }

@@ -115,3 +115,15 @@ connection using the SDK's fallback transport. It does not establish that
 authenticated TURN, match-data channels, team exchange, kickoff, or gameplay
 work against a stock eFootball opponent. Some pre-existing resource files in
 the disposable phone are from 11.1.1. The production app remains guarded.
+
+A separate isolated single-engine test imported two different synthetic
+40-player metadata fixtures into the two original 11.2 team slots. It read
+both back after both imports, verified their 44 formation positions and
+rejected cross-slot comparisons and invalid inputs:
+
+UPDATED_ENGINE_SYNTHETIC_LIVE_TEAMS_READY teams=2 players=80
+
+Android reported OK (1 test). A signed-ELF check independently verified the
+original 11.1.1 and 11.2.0 slot locations, team sizes, owner getter and copy
+routine. This experiment has not inserted player attributes into the live
+cache, exchanged a team with an opponent, or tested gameplay.
