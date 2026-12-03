@@ -68,3 +68,13 @@ UPDATED_ENGINE_SYNTHETIC_PEER_INPUT_READY
 
 The peer was synthetic. This does not show a network handshake, opponent
 engine, completed match setup, or synchronized gameplay.
+
+The next isolated test started the local discovery service, waited for the
+11.2 engine's network-I/O handles, and passed a synthetic session input to
+the version-matched native session provider. The engine accepted the input
+and stayed alive; Android reported OK (1 test):
+
+UPDATED_ENGINE_SYNTHETIC_SESSION_INPUT_READY
+
+The synthetic opponent did not run a second engine. A successful session
+input is not a completed connection or a playable match.
