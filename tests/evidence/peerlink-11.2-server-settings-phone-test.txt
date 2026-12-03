@@ -1,0 +1,8 @@
+Isolated eFootball 11.2.0 server settings test
+Game engine SHA-256: 1549fbfb7d1db03ddf226751396e6e26524de737179c86d16e93e0cb46a498c4
+Test package: com.peerlink.app.enginetest; settings and bot ID are synthetic
+12-03 11:26:45.883 85279 19786 I PeerlinkUpdatedEngineTest: UPDATED_ENGINE_LOCAL_CLIENT_READY
+12-03 11:26:45.883 85279 19786 I PeerlinkUpdatedEngineTest: UPDATED_ENGINE_SERVER_SETTINGS_READY synthetic=1
+OK (1 test)
+8dc101c8350c45647ad634681fd525d3cec1f8ceaf4039cfa2e7334f466477f1 /tmp/peerlink-1120-test/peerlink-test.apk
+7b7730ebfcb6e2e7c6f3f375273db0858a2c93ee9bae25a46c81510011f04b40 /tmp/peerlink-1120-test/peerlink-instrumentation.apk
