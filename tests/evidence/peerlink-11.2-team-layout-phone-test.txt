@@ -1,0 +1,7 @@
+Isolated eFootball 11.2.0 team-layout test
+Game engine SHA-256: 1549fbfb7d1db03ddf226751396e6e26524de737179c86d16e93e0cb46a498c4
+Test package: com.peerlink.app.enginetest
+12-03 10:47:22.126 64433 64479 I PeerlinkUpdatedEngineTest: UPDATED_ENGINE_SCRATCH_METADATA_READY players=40 positions=44
+OK (1 test)
+050a8735c740833ee3a5e3c9a7dbe09604d57d8c043b0e59f4d9d3ccf74ffbd6 /tmp/peerlink-1120-test/peerlink-test.apk
+676b93bb9bc4cd3dbb69588ab54763db2f6dcdc45bc37c207f88abdb558e5002 /tmp/peerlink-1120-test/peerlink-instrumentation.apk
