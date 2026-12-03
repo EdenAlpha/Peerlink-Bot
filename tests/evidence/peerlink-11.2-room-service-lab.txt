@@ -274,3 +274,21 @@ data offset differ between versions. Normalized similarity does not prove
 all rule fields or a real game work. These are synthetic two-engine inputs,
 not a server-authorized match; the setup exchange, asset loading, kickoff and
 actual gameplay remain to be verified. This code is engine-test-only.
+
+The old host's next original match-settings synchronization factory, task
+constructor and update routine have identifiable 11.2 counterparts. Pinned
+binary checks verify the task owner, global slot, vtable update entry and
+state field as well as relocation-normalized instruction structure. The
+engine-test-only probe invokes the original factory and observes the
+original task's state without changing it. Both synthetic engines created
+the task, remained alive and had state 2 after five seconds:
+
+UPDATED_PAIR_SETTINGS_SYNC_A_RESULT result=1
+UPDATED_PAIR_SETTINGS_SYNC_B_RESULT result=1
+UPDATED_PAIR_SETTINGS_SYNC_STATES a=2 b=2
+UPDATED_PAIR_SETTINGS_SYNC_INSPECTED
+
+Android reported OK (1 test); the lab build and JVM tests passed. State 2 is
+not completion. The old host allows its preview action while this task waits;
+this isolated fixture has not entered that preview. Full setup exchange,
+team transfer, kickoff and real-game compatibility remain unverified.

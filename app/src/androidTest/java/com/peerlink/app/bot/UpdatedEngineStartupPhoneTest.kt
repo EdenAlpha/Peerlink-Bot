@@ -46,6 +46,7 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labMatchResources(base: Long): Int
     private external fun labMatchContext(base: Long, path: String): Long
     private external fun labMatchRules(base: Long, path: String): Long
+    private external fun labSettingsSync(base: Long, start: Boolean): Int
     private external fun labSnapshot(base: Long): LongArray?
     private external fun labConfigureServerSettings(base: Long, revision: Boolean, protocol: String,
         online: String, thresholds: IntArray): Boolean
@@ -72,6 +73,7 @@ class UpdatedEngineStartupPhoneTest {
         val verifyMatchResources = args.getString("verifyMatchResources") == "true"
         val verifyMatchContext = args.getString("verifyMatchContext") == "true"
         val verifyMatchRules = args.getString("verifyMatchRules") == "true"
+        val inspectSettingsSync = args.getString("inspectSettingsSync") == "true"
         check(args.getString("verifyLivePlayerCache") != "true" || args.getString("verifyLiveSquadMetadata") == "true") {
             "A player-cache test requires the synthetic live-team lab"
         }
@@ -83,6 +85,7 @@ class UpdatedEngineStartupPhoneTest {
         check(!verifyMatchResources || bindLoginUid) { "A match-resource test requires the login ID check" }
         check(!verifyMatchContext || verifyMatchResources) { "A match-context test requires match initialization" }
         check(!verifyMatchRules || verifyMatchContext) { "A rules test requires match context" }
+        check(!inspectSettingsSync || verifyMatchRules) { "A settings-sync probe requires match rules" }
         check(!connectTwo || secondEngine) { "A connection test requires two engines" }
         if (secondEngine) {
             check(!combinedRoom && args.getString("updatedArchive") == "true" &&
@@ -513,6 +516,26 @@ class UpdatedEngineStartupPhoneTest {
                                                                         assertTrue("The first engine stopped after applying match rules", labApplicationReady(base))
                                                                         assertTrue("The second engine stopped after applying match rules", EngineHost.isReady)
                                                                         Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_MATCH_RULES_READY")
+                                                                        if (inspectSettingsSync) {
+                                                                            assertEquals(-1, labSettingsSync(base + 4, true))
+                                                                            Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_SETTINGS_SYNC_A_START")
+                                                                            val startedA = labSettingsSync(base, true)
+                                                                            Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_SETTINGS_SYNC_A_RESULT result=$startedA")
+                                                                            assertEquals("The first settings-sync task did not start", 1, startedA)
+                                                                            val startedB = EngineHost.settingsSyncLab(true)
+                                                                            Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_SETTINGS_SYNC_B_RESULT result=$startedB")
+                                                                            assertEquals("The second settings-sync task did not start", 1, startedB)
+                                                                            assertEquals(-3, labSettingsSync(base, true))
+                                                                            Thread.sleep(5_000)
+                                                                            val syncA = labSettingsSync(base, false)
+                                                                            val syncB = EngineHost.settingsSyncLab(false)
+                                                                            Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_SETTINGS_SYNC_STATES a=$syncA b=$syncB")
+                                                                            assertTrue("The first settings-sync task failed or disappeared", syncA in 0..4)
+                                                                            assertTrue("The second settings-sync task failed or disappeared", syncB in 0..4)
+                                                                            assertTrue("The first engine stopped after settings sync started", labApplicationReady(base))
+                                                                            assertTrue("The second engine stopped after settings sync started", EngineHost.isReady)
+                                                                            Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_SETTINGS_SYNC_INSPECTED")
+                                                                        }
                                                                     } finally {
                                                                         rulesFile.delete()
                                                                     }

@@ -387,6 +387,10 @@ internal object EngineRuntime {
             file.delete()
         }
     }
+    internal fun settingsSyncLab(start: Boolean): Int = onRuntime {
+        if (!com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB || client == 0L) return@onRuntime -1
+        nativeSettingsSyncLab(base, start)
+    }
 
     fun configureTurn(input: ByteArray): Boolean = onRuntime {
         client != 0L && nativeConfigureTurn(base, input)
@@ -605,6 +609,7 @@ internal object EngineRuntime {
     private external fun nativeMatchResourcesLab(base: Long): Int
     private external fun nativeMatchContextLab(base: Long, path: String): Long
     private external fun nativeMatchRulesLab(base: Long, path: String): Long
+    private external fun nativeSettingsSyncLab(base: Long, start: Boolean): Int
     private external fun nativePrepareChannels(base: Long, peer: Long, home: Long, squad: String): Boolean
     private external fun nativeSetupMatch(base: Long, peer: Long, squad: String, context: String, roomRules: String): Boolean
     private external fun nativeSnapshot(base: Long, passive: Boolean): LongArray

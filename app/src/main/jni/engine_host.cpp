@@ -132,6 +132,18 @@ bool g_controller_scanned = false;
 bool g_lab_match_resources_ready = false;
 bool g_lab_match_context_ready = false;
 bool g_lab_match_rules_ready = false;
+uintptr_t g_lab_settings_sync_task = 0;
+std::atomic<uint32_t> g_lab_settings_sync_state{0};
+std::array<uintptr_t, 10> g_lab_settings_sync_vtable{};
+
+void lab_settings_sync_tick(uintptr_t task) {
+    // Match the old host's observation point: never write the task's state.
+    reinterpret_cast<void (*)(uintptr_t)>(g_base + 0x7d011cc)(task);
+    const uint32_t state = *reinterpret_cast<uint32_t *>(task + 0x70);
+    g_lab_settings_sync_state.store(state, std::memory_order_release);
+    if (state >= 4)
+        __atomic_store_n(reinterpret_cast<uintptr_t *>(task), g_base + 0x9ba8120, __ATOMIC_RELEASE);
+}
 #endif
 int g_eager_memory_release = 0;
 uint32_t g_channel_peer = 0;
@@ -2349,6 +2361,48 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeMatchRules
 JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labMatchRules(
         JNIEnv *env, jobject self, jlong base, jstring path) {
     return Java_com_peerlink_app_bot_EngineRuntime_nativeMatchRulesLab(env, self, base, path);
+}
+
+// Probe the original match-settings exchange only in the disposable lab. Its
+// original tick owns all state transitions; completion is never fabricated.
+JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSettingsSyncLab(
+        JNIEnv *, jobject, jlong base, jboolean start) {
+    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client ||
+        !g_channel_peer || !g_lab_match_rules_ready || g_match_stage) return -1;
+    TaskLock lock;
+    if (!lock.manager) return -2;
+    const uintptr_t table = g_base + 0x9ba8120;
+    if (start) {
+        if (g_lab_settings_sync_task || *reinterpret_cast<uintptr_t *>(g_base + 0xa884b28)) return -3;
+        const uintptr_t commissioner = entry<uintptr_t (*)()>(0x7cec434)();
+        if (!attached_task(lock.manager, commissioner, g_base + 0x9ba73c8)) return -4;
+        if (*reinterpret_cast<uintptr_t *>(table) != g_base + 0x7d011cc) return -5;
+        const uintptr_t task = entry<uintptr_t (*)()>(0x7d0034c)();
+        if (!task || *reinterpret_cast<uintptr_t *>(g_base + 0xa884b28) != task) return -6;
+        if (!attached_task(lock.manager, task, table)) return -7;
+        const uint32_t state = *reinterpret_cast<uint32_t *>(task + 0x70);
+        if (state >= 4) return -8 - static_cast<jint>(state);
+        std::memcpy(g_lab_settings_sync_vtable.data(),
+            reinterpret_cast<void *>(table - 2 * sizeof(uintptr_t)), sizeof(g_lab_settings_sync_vtable));
+        g_lab_settings_sync_vtable[2] = reinterpret_cast<uintptr_t>(&lab_settings_sync_tick);
+        g_lab_settings_sync_task = task;
+        g_lab_settings_sync_state.store(state, std::memory_order_release);
+        __atomic_store_n(reinterpret_cast<uintptr_t *>(task),
+            reinterpret_cast<uintptr_t>(g_lab_settings_sync_vtable.data() + 2), __ATOMIC_RELEASE);
+        return 1;
+    }
+    if (!g_lab_settings_sync_task) return -3;
+    const uint32_t state = g_lab_settings_sync_state.load(std::memory_order_acquire);
+    if (state >= 4) return static_cast<jint>(state);
+    if (*reinterpret_cast<uintptr_t *>(g_base + 0xa884b28) != g_lab_settings_sync_task ||
+        !attached_task(lock.manager, g_lab_settings_sync_task,
+            reinterpret_cast<uintptr_t>(g_lab_settings_sync_vtable.data() + 2))) return -7;
+    return static_cast<jint>(state);
+}
+
+JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labSettingsSync(
+        JNIEnv *env, jobject self, jlong base, jboolean start) {
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeSettingsSyncLab(env, self, base, start);
 }
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labConfigureLocalDiscovery(
