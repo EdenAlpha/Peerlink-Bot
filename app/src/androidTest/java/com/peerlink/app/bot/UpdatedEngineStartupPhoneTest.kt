@@ -36,6 +36,7 @@ class UpdatedEngineStartupPhoneTest {
         online: String, thresholds: IntArray): Boolean
     private external fun labServerSettingsState(base: Long): IntArray?
     private external fun labVerifySquadMetadata(base: Long, account: Int, path: String): Int
+    private external fun labVerifySquadParameters(base: Long, account: Int, path: String): Int
 
     @Test(timeout = 240_000)
     fun initializesUpdatedEngineAndDatabase() {
@@ -123,6 +124,27 @@ class UpdatedEngineStartupPhoneTest {
             assertTrue("Engine stopped after resume: ${labStartupInfo(base)}", labApplicationReady(base))
             assertEquals(labHeadlessDiagnostics(), 1, labHeadlessState(base))
             Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_RESUME_READY")
+            if (args.getString("verifyOwnedSquadNative") == "true") {
+                val gate = requireNotNull(session) { "A disposable bot session is required" }.second
+                val flow = BotMatchFlow(gate, gate, BotMatchFlow.SquadSource { emptyList() })
+                val response = flow.userSquad(gate, gate.uid)
+                assertEquals("The disposable bot squad was unavailable", "NOERR", response["result"])
+                val squad = response["squad_data"] as? Map<*, *> ?: error("Missing bot squad")
+                val selected = squad["player_list"] as? List<*> ?: error("Missing selected bot players")
+                val fixture = File.createTempFile("live-squad-scratch-", ".dto", context.cacheDir)
+                try {
+                    // Use a synthetic account header; only the disposable bot's
+                    // team structure and attributes are tested in scratch memory.
+                    fixture.writeBytes(SquadInput.encode(response, 123L, GameDatabaseSchema.CURRENT_VERSION))
+                    assertEquals("Updated engine rejected the live squad metadata", selected.size,
+                        labVerifySquadMetadata(base, 123, fixture.absolutePath))
+                    assertEquals("Updated engine rejected live squad parameters", selected.size,
+                        labVerifySquadParameters(base, 123, fixture.absolutePath))
+                    Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_LIVE_SQUAD_SCRATCH_READY players=${selected.size}")
+                } finally {
+                    fixture.delete()
+                }
+            }
             if (InstrumentationRegistry.getArguments().getString("localClient") == "true") {
                 assertEquals("The local discovery override must be verified first", "true",
                     InstrumentationRegistry.getArguments().getString("localDiscovery"))
