@@ -1,6 +1,7 @@
-// Pinned 11.1.1 menu inputs, dispatched on the original menu actor's tick.
+// Pinned engine menu inputs, dispatched on the original menu actor's tick.
 // The temporary slot is restored before calling the original tick. No engine
 // readiness, network verdict or match-progress field is assigned here.
+#include "preview_engine_profile.h"
 #include "preview_policy.h"
 #include "diagnostic_journal.h"
 #include <atomic>
@@ -22,6 +23,7 @@ using Tick = void (*)(uptr, float);
 uptr base_address = 0, target = 0;
 uptr *slot = nullptr;
 Tick original = nullptr;
+const PeerlinkPreviewProfile *active_profile = nullptr;
 std::atomic<int> active{0}, mode{0}, sent{0}, retry_count{0}, restored{1};
 std::atomic<int> demo_sent{0};
 std::atomic<int> demo_finished{0};
@@ -39,8 +41,9 @@ std::atomic<int> reference_visual_stop_requested{0}, reference_visual_start_sent
 std::atomic<uint64_t> reference_visual_idle_since{0};
 
 bool preview_inputs_ready(uptr base) {
-    if (!inputs_synchronized.load(std::memory_order_acquire)) return false;
-    uptr model = *reinterpret_cast<uptr *>(base + 0xa5bb188);
+    const auto *profile = peerlink_preview_engine_profile();
+    if (!profile || !inputs_synchronized.load(std::memory_order_acquire)) return false;
+    uptr model = *reinterpret_cast<uptr *>(base + profile->input_model);
     if (!model || *reinterpret_cast<unsigned *>(model + 0x7b8) != 5 ||
         !*reinterpret_cast<unsigned char *>(model + 0x7f1) ||
         *reinterpret_cast<unsigned char *>(model + 0x7f2)) return false;
@@ -66,7 +69,9 @@ bool exact16(uptr object, const char *text) {
     return true;
 }
 bool flow_leaf(uptr base, const char *name, unsigned &flow_state, bool *completed = nullptr) {
-    uptr flow = *reinterpret_cast<uptr *>(base + 0xa53b6e8);
+    const auto *profile = peerlink_preview_engine_profile();
+    if (!profile) return false;
+    uptr flow = *reinterpret_cast<uptr *>(base + profile->flow);
     uptr task = flow ? *reinterpret_cast<uptr *>(flow + 0x190) : 0;
     if (!task) return false;
     flow_state = *reinterpret_cast<unsigned *>(flow + 0x120);
@@ -84,25 +89,29 @@ bool preview_leaf(uptr base, unsigned &flow_state) {
     return flow_leaf(base, "Match/Settings/MatchPreview", flow_state);
 }
 bool match_scene_handoff_ready(uptr base) {
-    const uptr controller = *reinterpret_cast<uptr *>(base + 0xa53b6e8);
+    const auto *profile = peerlink_preview_engine_profile();
+    if (!profile) return false;
+    const uptr controller = *reinterpret_cast<uptr *>(base + profile->flow);
     if (!controller || *reinterpret_cast<uptr *>(controller + 0x178) !=
                        *reinterpret_cast<uptr *>(controller + 0x180)) return false;
     unsigned flow = 0;
     bool completed = false;
     const bool intro = flow_leaf(base, "Match/Enter/MatchEnterDemoOnline", flow, &completed);
-    const uptr match = *reinterpret_cast<uptr *>(base + 0xa533ec0);
+    const uptr match = *reinterpret_cast<uptr *>(base + profile->match);
     return match && peerlink_preview::should_enter_match_scene(
         visual_start_sent.load(std::memory_order_acquire), intro && completed, flow,
         *reinterpret_cast<unsigned char *>(match + 0x138));
 }
 bool visual_start_ready(uptr base, bool settled) {
+    const auto *profile = peerlink_preview_engine_profile();
+    if (!profile) return false;
     unsigned flow = 0;
     bool completed = false;
     bool intro = flow_leaf(base, "Match/Enter/MatchEnterDemoOnline", flow, &completed);
-    uptr match = *reinterpret_cast<uptr *>(base + 0xa533ec0);
-    uptr hud = match ? *reinterpret_cast<uptr *>(match + 0x16478) : 0;
-    uptr visual = *reinterpret_cast<uptr *>(base + 0xa59e1b0);
-    uptr events = *reinterpret_cast<uptr *>(base + 0xa5fb038);
+    uptr match = *reinterpret_cast<uptr *>(base + profile->match);
+    uptr hud = match ? *reinterpret_cast<uptr *>(match + profile->match_hud) : 0;
+    uptr visual = *reinterpret_cast<uptr *>(base + profile->visual);
+    uptr events = *reinterpret_cast<uptr *>(base + profile->event_slots);
     return peerlink_preview::should_complete_visual_start({
         demo_finished.load(std::memory_order_acquire) != 0,
         intro && completed,
@@ -116,13 +125,15 @@ bool visual_start_ready(uptr base, bool settled) {
     });
 }
 bool reference_visual_start_ready(uptr base, bool settled) {
+    const auto *profile = peerlink_preview_engine_profile();
+    if (!profile) return false;
     unsigned flow = 0;
     const bool intro = flow_leaf(base, "Match/Enter/MatchEnterDemoOnline", flow);
-    uptr match = *reinterpret_cast<uptr *>(base + 0xa533ec0);
-    uptr hud = match ? *reinterpret_cast<uptr *>(match + 0x16478) : 0;
-    uptr visual = *reinterpret_cast<uptr *>(base + 0xa59e1b0);
-    uptr rhi = *reinterpret_cast<uptr *>(base + 0xa0111f8);
-    uptr holder = *reinterpret_cast<uptr *>(base + 0x99e6830);
+    uptr match = *reinterpret_cast<uptr *>(base + profile->match);
+    uptr hud = match ? *reinterpret_cast<uptr *>(match + profile->match_hud) : 0;
+    uptr visual = *reinterpret_cast<uptr *>(base + profile->visual);
+    uptr rhi = *reinterpret_cast<uptr *>(base + profile->rhi);
+    uptr holder = *reinterpret_cast<uptr *>(base + profile->menu_actor_slot);
     uptr actor = holder ? *reinterpret_cast<uptr *>(holder) : 0;
     uptr manager = actor ? *reinterpret_cast<uptr *>(actor + 0x290) : 0;
     bool stranded = actor && *reinterpret_cast<unsigned *>(actor + 0x28c) == 0 &&
@@ -130,14 +141,14 @@ bool reference_visual_start_ready(uptr base, bool settled) {
         manager && !*reinterpret_cast<unsigned *>(manager + 0x398) &&
         !*reinterpret_cast<unsigned *>(manager + 0x4d0) && !*reinterpret_cast<unsigned *>(manager + 0x4e0);
     return peerlink_preview::should_drive_rendered_start({
-        rhi && *reinterpret_cast<uptr *>(rhi) != base + 0x93b6e98,
+        rhi && *reinterpret_cast<uptr *>(rhi) != base + profile->null_vtable,
         preview_inputs_ready(base), intro, flow,
         match ? static_cast<unsigned>(*reinterpret_cast<unsigned char *>(match + 0x138)) : 0U,
         match && *reinterpret_cast<unsigned char *>(match + 0x140),
         match && *reinterpret_cast<unsigned char *>(match + 0x149),
         hud && *reinterpret_cast<unsigned char *>(hud + 0x4a1b),
         visual ? *reinterpret_cast<unsigned *>(visual + 0x59c) : ~0U,
-        *reinterpret_cast<uptr *>(base + 0xa5fb038) != 0,
+        *reinterpret_cast<uptr *>(base + profile->event_slots) != 0,
         stranded, reference_visual_stop_requested.load() != 0, settled
     });
 }
@@ -149,8 +160,8 @@ void reopen_requested_menu(uptr actor) {
     struct { uint16_t *data; unsigned length, capacity; } saved{copy, count, count};
     unsigned first = *reinterpret_cast<unsigned char *>(actor + 0x2a8);
     unsigned second = *reinterpret_cast<unsigned char *>(actor + 0x2a9);
-    reinterpret_cast<void (*)(uptr, unsigned)>(base_address + 0x3ad094c)(actor, first);
-    reinterpret_cast<void (*)(uptr, void *, unsigned, unsigned)>(base_address + 0x3ad089c)(actor, &saved, first, second);
+    reinterpret_cast<void (*)(uptr, unsigned)>(base_address + active_profile->close_menu)(actor, first);
+    reinterpret_cast<void (*)(uptr, void *, unsigned, unsigned)>(base_address + active_profile->open_menu)(actor, &saved, first, second);
 }
 bool writable(bool yes) {
     long size = sysconf(_SC_PAGESIZE);
@@ -168,10 +179,10 @@ bool restore() {
 }
 struct Lock {
     uptr manager;
-    Lock() : manager(reinterpret_cast<uptr (*)(unsigned)>(base_address + 0x822933c)(1)) {
-        if (manager) reinterpret_cast<void (*)(uptr)>(base_address + 0x82298c8)(manager);
+    Lock() : manager(reinterpret_cast<uptr (*)(unsigned)>(base_address + active_profile->task_manager)(1)) {
+        if (manager) reinterpret_cast<void (*)(uptr)>(base_address + active_profile->task_lock)(manager);
     }
-    ~Lock() { if (manager) reinterpret_cast<void (*)(uptr)>(base_address + 0x82298d0)(manager); }
+    ~Lock() { if (manager) reinterpret_cast<void (*)(uptr)>(base_address + active_profile->task_unlock)(manager); }
 };
 void menu_tick(uptr actor, float delta) {
     Tick tick = original;
@@ -199,9 +210,9 @@ void menu_tick(uptr actor, float delta) {
             // The intro's normal proceed maps to MatchIdle. The idle flow
             // has no pending transition to rename, so request the scene via
             // the original routing entry used by the recovered preview.
-            const uptr controller = *reinterpret_cast<uptr *>(base_address + 0xa53b6e8);
-            auto route = reinterpret_cast<void (*)(uptr, const char *)>(base_address + 0x6aa70a8);
-            route(controller + 0x118, reinterpret_cast<const char *>(base_address + 0xad3954));
+            const uptr controller = *reinterpret_cast<uptr *>(base_address + active_profile->flow);
+            auto route = reinterpret_cast<void (*)(uptr, const char *)>(base_address + active_profile->route_scene);
+            route(controller + 0x118, reinterpret_cast<const char *>(base_address + active_profile->match_idle_name));
             match_scene_requested.store(true, std::memory_order_release);
             peerlink_journal("MATCH_SCENE_REQUEST scene=Match/MatchIdle from=completed_headless_intro gameThreadTid=%d", gettid());
         }
@@ -215,16 +226,16 @@ void menu_tick(uptr actor, float delta) {
                 // Exact calls made by the original visual-start task's
                 // start/tick methods at 33c8620 and 33c872c. They request
                 // completion of the presentation; they do not start play.
-                reinterpret_cast<void (*)()>(base_address + 0x389d078)();
-                reinterpret_cast<void (*)()>(base_address + 0x389d0f8)();
+                reinterpret_cast<void (*)()>(base_address + active_profile->visual_stop)();
+                reinterpret_cast<void (*)()>(base_address + active_profile->visual_stop2)();
                 reference_visual_stop_requested.store(1, std::memory_order_release);
                 dprintf(2, "REFERENCE_VISUAL_STOP_REQUESTED original_ui_task=1 gameThreadTid=%d\n", gettid());
             }
-            uptr visual = *reinterpret_cast<uptr *>(base_address + 0xa59e1b0);
+            uptr visual = *reinterpret_cast<uptr *>(base_address + active_profile->visual);
             if (visual && *reinterpret_cast<unsigned *>(visual + 0x59c) == 0) {
-                uptr events = reinterpret_cast<uptr (*)(unsigned)>(base_address + 0x822933c)(0);
+                uptr events = reinterpret_cast<uptr (*)(unsigned)>(base_address + active_profile->task_manager)(0);
                 if (events) {
-                    reinterpret_cast<void (*)(uptr, unsigned, uptr)>(base_address + 0x8229738)
+                    reinterpret_cast<void (*)(uptr, unsigned, uptr)>(base_address + active_profile->enqueue_event)
                         (events, 0x105001d, 0);
                     reference_visual_start_sent.store(1, std::memory_order_release);
                     dprintf(2, "REFERENCE_VISUAL_START_EVENT original_idle_ack=1 original_ui_task=1 gameThreadTid=%d\n", gettid());
@@ -246,12 +257,12 @@ void menu_tick(uptr actor, float delta) {
         uint64_t since = visual_ready_since.load(std::memory_order_acquire);
         if (!visual_start_sent.load(std::memory_order_acquire) && since &&
             now_ms() - since >= 3000 && visual_start_ready(base_address, true)) {
-            uptr events = reinterpret_cast<uptr (*)(unsigned)>(base_address + 0x822933c)(0);
+            uptr events = reinterpret_cast<uptr (*)(unsigned)>(base_address + active_profile->task_manager)(0);
             if (events) {
                 // Same UI event emitted by the original visual-start task at
                 // 0x33c880c. The original match handler checks its own ready
                 // value; no player, transport or match state is assigned here.
-                reinterpret_cast<void (*)(uptr, unsigned, uptr)>(base_address + 0x8229738)
+                reinterpret_cast<void (*)(uptr, unsigned, uptr)>(base_address + active_profile->enqueue_event)
                     (events, 0x105001d, 0);
                 visual_start_sent.store(1, std::memory_order_release);
                 dprintf(2, "HEADLESS_VISUAL_START_EVENT original_event=1 gameThreadTid=%d\n", gettid());
@@ -327,16 +338,19 @@ void menu_tick(uptr actor, float delta) {
     active.store(0, std::memory_order_release);
 }
 int arm(uptr base, int requested_mode, bool user_data_synchronized = false) {
+    const auto *profile = peerlink_preview_engine_profile();
+    if (!profile) return -1;
     int state = active.load(std::memory_order_acquire);
     if (state < 0) return -1;
     if (state) return 0;
-    uptr holder = *reinterpret_cast<uptr *>(base + 0x99e6830);
+    uptr holder = *reinterpret_cast<uptr *>(base + profile->menu_actor_slot);
     uptr actor = holder ? *reinterpret_cast<uptr *>(holder) : 0;
     if (!actor || (*reinterpret_cast<unsigned *>(actor + 8) & 0x30)) return 0;
     auto *candidate = reinterpret_cast<uptr *>(*reinterpret_cast<uptr *>(actor) + 0x460);
-    if (__atomic_load_n(candidate, __ATOMIC_ACQUIRE) != base + 0x3ac97c8) return -1;
+    if (__atomic_load_n(candidate, __ATOMIC_ACQUIRE) != base + profile->menu_tick) return -1;
     base_address = base; target = actor; slot = candidate;
-    original = reinterpret_cast<Tick>(base + 0x3ac97c8);
+    active_profile = profile;
+    original = reinterpret_cast<Tick>(base + profile->menu_tick);
     inputs_synchronized.store(user_data_synchronized ? 1 : 0, std::memory_order_release);
     mode.store(requested_mode); request_tid.store(gettid());
     if (!writable(true)) return -1;
@@ -353,6 +367,8 @@ extern "C" int peerlink_game_thread_tid() {
 // Called under the task lock. Read both the navigation scene and the menu
 // actor: the scene may still be MatchIdle while the actor opens its menu.
 extern "C" int peerlink_halftime_menu_state(uintptr_t base) {
+    const auto *profile = peerlink_preview_engine_profile();
+    if (!profile) return 0;
     constexpr char menu[] = "Match/HalfTime/MatchHalfTime";
     unsigned flow = 0;
     bool complete = false;
@@ -360,7 +376,7 @@ extern "C" int peerlink_halftime_menu_state(uintptr_t base) {
     if (flow_leaf(base, "Match/HalfTime/MatchHalfTimeTimeUpDemo", flow)) return 6;
     const bool halftime = flow_leaf(base, menu, flow, &complete);
     if (halftime && complete) return 4;
-    const uptr holder = *reinterpret_cast<const uptr *>(base + 0x99e6830);
+    const uptr holder = *reinterpret_cast<const uptr *>(base + profile->menu_actor_slot);
     const uptr actor = holder ? *reinterpret_cast<const uptr *>(holder) : 0;
     const bool open = actor && !(*reinterpret_cast<const unsigned *>(actor + 8) & 0x30) &&
         *reinterpret_cast<const unsigned *>(actor + 0x28c) == 6 && exact16(actor + 0x2b0, menu);
@@ -382,12 +398,13 @@ extern "C" long peerlink_preview_drive(uintptr_t base, bool user_data_synchroniz
     return arm(base, 2, user_data_synchronized);
 }
 extern "C" long peerlink_demo_drive(uintptr_t base) {
-    if (!base) return -1;
+    const auto *profile = peerlink_preview_engine_profile();
+    if (!base || !profile) return -1;
     if (demo_finished.load(std::memory_order_acquire)) return 1;
     unsigned flow = 0;
     if (!flow_leaf(base, "Match/Enter/MatchEnterDemoOnline", flow) || flow != 7) return 0;
     if (demo_sent.load(std::memory_order_acquire)) {
-        uptr match = *reinterpret_cast<uptr *>(base + 0xa533ec0);
+        uptr match = *reinterpret_cast<uptr *>(base + profile->match);
         if (!match) return 0;
         unsigned phase = *reinterpret_cast<unsigned char *>(match + 0x138);
         if (phase != 13 && phase != 12) return 0;

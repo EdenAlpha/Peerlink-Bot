@@ -1,4 +1,5 @@
 #include "restart_diagnostics.h"
+#include "match_diagnostic_layout.h"
 #include "diagnostic_journal.h"
 
 #include <array>
@@ -71,12 +72,14 @@ void append_commands(std::string &line, const Frame &frame) {
 
 void peerlink_record_restart_frame(uintptr_t base, uintptr_t controller, uintptr_t decoded_slots) {
     if (!base || !controller || !decoded_slots || !peerlink_restart_journal_active() ||
-        frozen.load(std::memory_order_acquire) || pointer(controller) != base + 0x98aedd0) return;
-    const uintptr_t match = pointer(base + 0xa533ec0);
+        frozen.load(std::memory_order_acquire)) return;
+    const auto *layout = peerlink::match_diagnostic_layout(peerlink_engine_version());
+    if (!layout || pointer(controller) != base + layout->controller_vtable) return;
+    const uintptr_t match = pointer(base + layout->match);
     const uint32_t outer = match ? byte(match + 0x138) : 0;
     if (outer != 17 && outer != 20) return;
     const uintptr_t core = match ? pointer(match + 0x2f8) : 0;
-    if (!core || pointer(core) != base + 0x9899d50 || word(core + 8) != 54) return;
+    if (!core || pointer(core) != base + layout->core_vtable || word(core + 8) != 54) return;
 
     Frame frame;
     frame.number = word(controller + 0x30);
@@ -86,7 +89,7 @@ void peerlink_record_restart_frame(uintptr_t base, uintptr_t controller, uintptr
     frame.outer = outer;
     // The controller-mode selector (6fa40f8) reads this world through
     // 72c3e80. Log the two native kicker gates separately from ball ownership.
-    const uintptr_t root = pointer(base + 0xa58de28);
+    const uintptr_t root = pointer(base + layout->simulation);
     const uintptr_t world = root ? pointer(root + 0x4d0) : 0;
     if (world) {
         frame.worldPresent = true;
@@ -99,7 +102,7 @@ void peerlink_record_restart_frame(uintptr_t base, uintptr_t controller, uintptr
         frame.secondKickerFlag = byte(world + 0x3351);
     }
     const uintptr_t balls = pointer(core + 0x3c98);
-    if (balls && pointer(balls) == base + 0x989a160) {
+    if (balls && pointer(balls) == base + layout->ball_vtable) {
         const uintptr_t ball = pointer(balls + 0x30);
         const uint32_t slot = word(balls + 0xc);
         if (ball && slot < 8 && pointer(balls + 0x38 + slot * 8) == ball) {
@@ -108,7 +111,7 @@ void peerlink_record_restart_frame(uintptr_t base, uintptr_t controller, uintptr
         }
     }
     for (unsigned i = 0; i < kPlayerCount; ++i) {
-        const uintptr_t player = pointer(base + 0xa5909a0 + 0x170 + i * 8);
+        const uintptr_t player = pointer(base + layout->player_bank + 0x170 + i * 8);
         if (!player) continue;
         frame.present |= 1U << i;
         std::memcpy(frame.positionBits.data() + i * 3, reinterpret_cast<const void *>(player + 0x5dc), 12);

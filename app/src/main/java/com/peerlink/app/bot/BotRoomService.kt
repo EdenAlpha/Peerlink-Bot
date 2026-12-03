@@ -31,6 +31,7 @@ object BotRoomService : BotRoomBackend {
 
     override suspend fun createRoom(ctx: Context, allowResourceDownload: Boolean, verifyEngine: ((Int) -> Unit)?,
                                     onMatchStarting: (() -> Unit)?): String {
+        EngineBridge.requireSupportedInstallation(ctx)
         val loaded = BotIdentity.load(ctx)
         val identity = if (loaded != null) loaded else {
             // First room on this phone: mint the bot's account (the mint.py

@@ -1,5 +1,6 @@
 #include "match_state_diagnostics.h"
 #include "diagnostic_journal.h"
+#include "match_diagnostic_layout.h"
 #include "restart_diagnostics.h"
 #include <array>
 #include <atomic>
@@ -10,7 +11,21 @@
 #include <unistd.h>
 
 namespace {
+struct ChecksumLayout {
+    uintptr_t match, ball, object;
+    std::array<uintptr_t, 3> player;
+    uintptr_t ball_history, mismatch_caller;
+};
+constexpr ChecksumLayout kChecksum1111{
+    0x6b00048, 0x6b00474, 0x6b0050c, {0x6b00650, 0x6b00794, 0x6b00908}, 0x72d9980, 0x70539e4,
+};
+constexpr ChecksumLayout kChecksum1120{
+    0x6c53038, 0x6c53464, 0x6c534fc, {0x6c53640, 0x6c53784, 0x6c538f8}, 0x7432f38, 0x71ab464,
+};
+
 uintptr_t engine = 0;
+const peerlink::MatchDiagnosticLayout *match_layout = nullptr;
+const ChecksumLayout *checksum_layout = nullptr;
 uintptr_t ptr(uintptr_t at) { return *reinterpret_cast<const uintptr_t *>(at); }
 uint32_t word(uintptr_t at) { return *reinterpret_cast<const uint32_t *>(at); }
 uint16_t half(uintptr_t at) { return *reinterpret_cast<const uint16_t *>(at); }
@@ -84,12 +99,12 @@ PlayerHistory recent_players;
 
 uintptr_t command_controller(uintptr_t *checker = nullptr) {
     if (!engine) return 0;
-    uintptr_t service = ptr(engine + 0x9a6a020);
-    if (!service || ptr(service) != engine + 0x98ae9e0) return 0;
+    uintptr_t service = ptr(engine + match_layout->command_service);
+    if (!service || ptr(service) != engine + match_layout->service_vtable) return 0;
     uintptr_t inner = ptr(service + 8);
     if (!inner) return 0;
     uintptr_t controller = ptr(inner + 0xa0);
-    if (!controller || ptr(controller) != engine + 0x98aedd0) return 0;
+    if (!controller || ptr(controller) != engine + match_layout->controller_vtable) return 0;
     if (checker) *checker = ptr(inner + 0xd8); // 7011584 -> 705369c.
     return controller;
 }
@@ -97,7 +112,7 @@ uintptr_t command_controller(uintptr_t *checker = nullptr) {
 uintptr_t checksum_state() {
     // 7053d8c loads the map's service handle; 6affecc dereferences that
     // handle once more before 6afff10/6afff20 receive the checksum state.
-    uintptr_t handle = ptr(engine + 0xa5909a0);
+    uintptr_t handle = ptr(engine + match_layout->player_bank);
     return handle ? ptr(handle) : 0;
 }
 
@@ -110,7 +125,7 @@ bool read_checksum(Checksum &output, uintptr_t state, const char *kind = nullptr
     using Object = void (*)(uintptr_t, uint32_t *, uint32_t *, uint32_t);
     using Player = void (*)(uintptr_t, uint32_t *, uint32_t *, uint32_t, uint32_t);
     uint32_t sum = 0, ordinal = 0;
-    if (!(fn<Match>(0x6b00048)(state, &sum, &ordinal, &output.state_frame) & 1)) return false;
+    if (!(fn<Match>(checksum_layout->match)(state, &sum, &ordinal, &output.state_frame) & 1)) return false;
     if (kind) peerlink_journal("MATCH_STATE_CAPTURE_BEGIN kind=%s commandFrame=%u stateFrame=%u",
         kind, command_frame, output.state_frame);
     size_t index = 0;
@@ -122,15 +137,14 @@ bool read_checksum(Checksum &output, uintptr_t state, const char *kind = nullptr
         previous_ordinal = ordinal;
     };
     record_part();
-    fn<Part>(0x6b00474)(state, &sum, &ordinal);
+    fn<Part>(checksum_layout->ball)(state, &sum, &ordinal);
     record_part();
     for (uint32_t object = 0; object < 3; ++object) {
-        fn<Object>(0x6b0050c)(state, &sum, &ordinal, object);
+        fn<Object>(checksum_layout->object)(state, &sum, &ordinal, object);
         record_part();
     }
-    constexpr uintptr_t player_parts[] = {0x6b00650, 0x6b00794, 0x6b00908};
     for (uint32_t side = 0; side < 2; ++side) for (uint32_t slot = 0; slot < 11; ++slot)
-        for (uintptr_t function : player_parts) {
+        for (uintptr_t function : checksum_layout->player) {
             fn<Player>(function)(state, &sum, &ordinal, side, slot);
             record_part();
         }
@@ -157,7 +171,8 @@ void capture(Snapshot &output, uintptr_t controller, const Checksum *verified = 
     }
     // Only verified scalar options read by the original 6a5d5d4 settings copy.
     // Do not export pointer fields, account identifiers, or session material.
-    uintptr_t owner = ptr(engine + 0xa5fb348), work = owner ? ptr(owner + 0x48) : 0;
+    const uintptr_t owner = match_layout == &peerlink::kMatchDiagnostic1111 ? ptr(engine + 0xa5fb348) : 0;
+    const uintptr_t work = owner ? ptr(owner + 0x48) : 0;
     if (work) {
         uintptr_t source = work + 0x6c4c0;
         constexpr unsigned offsets[] = {0x10c,0x140,0x154,0xbc,0xc0,0xc4,0xc8,0xcc,0x5f0,0x5f4};
@@ -170,17 +185,17 @@ void capture(Snapshot &output, uintptr_t controller, const Checksum *verified = 
     // Original 69c5228 -> 6b01114 -> 6a9d2ac resolves the canonical player
     // position to map[0x170 + player*8] + 0x10 + 0xd8 + 0x4f4.
     for (unsigned player = 0; player < 22; ++player) {
-        uintptr_t object = ptr(engine + 0xa5909a0 + 0x170 + player * 8);
+        uintptr_t object = ptr(engine + match_layout->player_bank + 0x170 + player * 8);
         if (object) {
             std::memcpy(output.player_position_bits.data() + player * 3,
                 reinterpret_cast<const void *>(object + 0x5dc), 12);
             ++output.players;
         }
     }
-    uintptr_t match = ptr(engine + 0xa533ec0), core = match ? ptr(match + 0x2f8) : 0;
-    if (core && ptr(core) == engine + 0x9899d50) {
+    uintptr_t match = ptr(engine + match_layout->match), core = match ? ptr(match + 0x2f8) : 0;
+    if (core && ptr(core) == engine + match_layout->core_vtable) {
         uintptr_t balls = ptr(core + 0x3c98);
-        if (balls && ptr(balls) == engine + 0x989a160) {
+        if (balls && ptr(balls) == engine + match_layout->ball_vtable) {
             uintptr_t ball = ptr(balls + 0x30);
             if (ball) std::memcpy(output.ball_bits.data(), reinterpret_cast<const void *>(ball + 0x30), 24);
         }
@@ -249,7 +264,7 @@ void remember_players(uintptr_t controller, uint32_t frame) {
     RecentPlayers sample;
     sample.frame = frame;
     for (unsigned player = 0; player < 22; ++player) {
-        const uintptr_t object = ptr(engine + 0xa5909a0 + 0x170 + player * 8);
+        const uintptr_t object = ptr(engine + match_layout->player_bank + 0x170 + player * 8);
         if (!object) continue;
         std::memcpy(sample.positions.data() + player * 3, reinterpret_cast<const void *>(object + 0x5dc), 12);
         sample.present_mask |= 1U << player;
@@ -430,15 +445,26 @@ void append_snapshot(std::string &text, const char *name, const Snapshot &state)
         " stateFrame=" + std::to_string(state.check.state_frame) + " checkValue=" + std::to_string(state.check.value) +
         " terms=" + std::to_string(state.check.terms) + " parts=";
     append_array(text, state.check.parts);
-    text += " sourceOptions="; append_array(text, state.options);
-    text += " sourceFlags="; append_array(text, state.flags);
+    if (match_layout == &peerlink::kMatchDiagnostic1111) {
+        text += " sourceOptions="; append_array(text, state.options);
+        text += " sourceFlags="; append_array(text, state.flags);
+    } else text += " sourceOptionsUnavailable=1";
     text += " players=" + std::to_string(state.players) + " playerPositionBits=";
     append_array(text, state.player_position_bits);
     text += " ballBits="; append_array(text, state.ball_bits);
 }
 }
 
-void peerlink_match_state_begin(uintptr_t base) { engine = base; }
+void peerlink_match_state_begin(uintptr_t base) {
+    const int version = peerlink_engine_version();
+    match_layout = peerlink::match_diagnostic_layout(version);
+    switch (version) {
+        case PEERLINK_ENGINE_1111: checksum_layout = &kChecksum1111; break;
+        case PEERLINK_ENGINE_1120: checksum_layout = &kChecksum1120; break;
+        default: checksum_layout = nullptr; break;
+    }
+    engine = match_layout ? base : 0;
+}
 
 PeerLinkKeeperSceneTick peerlink_keeper_scene_enter(uintptr_t scene, uintptr_t context, uintptr_t transition) {
     if (!engine || !context || scene != context + 0x3f0 || !transition || !peerlink_keeper_journal_active()) return {};
@@ -558,13 +584,13 @@ void peerlink_record_check_frame(uint32_t frame, uint32_t value) {
     // Sampling from the host's startup poll can race initialization or
     // teardown and call a checksum helper with a missing simulation object.
     if (!initial.published.load(std::memory_order_acquire)) {
-        const uintptr_t match_state = ptr(engine + 0xa533ec0);
+        const uintptr_t match_state = ptr(engine + match_layout->match);
         const uintptr_t core = match_state ? ptr(match_state + 0x2f8) : 0;
         bool players_ready = true;
         for (unsigned player = 0; player < 22; ++player)
-            if (!ptr(engine + 0xa5909a0 + 0x170 + player * 8)) { players_ready = false; break; }
+            if (!ptr(engine + match_layout->player_bank + 0x170 + player * 8)) { players_ready = false; break; }
         if (controller && match_state && byte(match_state + 0x138) == 17 &&
-            core && ptr(core) == engine + 0x9899d50 && word(core + 8) == 54 && players_ready) {
+            core && ptr(core) == engine + match_layout->core_vtable && word(core + 8) == 54 && players_ready) {
             capture(initial, controller, &check);
             if (initial.published.load(std::memory_order_acquire) == 2)
                 peerlink_journal("%s", peerlink_match_state_diagnostics().c_str());
@@ -572,10 +598,10 @@ void peerlink_record_check_frame(uint32_t frame, uint32_t value) {
     }
     // Native ball contributor 6b00474 -> 6b00d18 -> 72d9980. Its
     // history record is distinct from the ball object's live coordinates.
-    const uintptr_t match = ptr(engine + 0xa58de28);
+    const uintptr_t match = ptr(engine + match_layout->simulation);
     const uint32_t selected = match ? word(match + 0x54) : 3;
     const uintptr_t history = selected < 3 ? ptr(match + 0x70 + selected * 0x50) : 0;
-    const uintptr_t ball = history ? fn<uintptr_t (*)(uintptr_t, uint32_t)>(0x72d9980)(history, 0) : 0;
+    const uintptr_t ball = history ? fn<uintptr_t (*)(uintptr_t, uint32_t)>(checksum_layout->ball_history)(history, 0) : 0;
     std::string details;
     details.reserve(1200);
     details += "parts="; append_array(details, check.parts);
@@ -605,6 +631,7 @@ void peerlink_record_check_frame(uint32_t frame, uint32_t value) {
 }
 
 void peerlink_record_check_comparison(uintptr_t checker, uintptr_t context) {
+    if (!engine || !checker || !context) return;
     const uint32_t frame = word(context + 12);
     if (!frame || frame != word(context + 8)) return;
     const uint32_t stored = half(context + 2), current = half(context + 4);
@@ -734,7 +761,7 @@ void peerlink_record_ball_park(uintptr_t ball, uintptr_t position, uintptr_t gro
 
 void peerlink_match_check_request(uintptr_t controller, uintptr_t checker,
                                  uintptr_t context, uintptr_t caller) {
-    if (!engine || caller != engine + 0x70539e4 || !checker || !context) return;
+    if (!engine || caller != engine + checksum_layout->mismatch_caller || !checker || !context) return;
     uintptr_t actual_checker = 0;
     if (command_controller(&actual_checker) != controller || actual_checker != checker ||
         ptr(context + 0x18) != controller || word(context + 0x10) < 3) return;

@@ -10,20 +10,26 @@ import java.util.zip.ZipInputStream
 /** App-private working files; the installed game and its saved data remain read-only. */
 internal object GameAssets {
     data class Prepared(val game: Context, val root: File, val missingMatchResources: Int = 0,
-                        val savedDatabasePack: GameDatabaseUpdate.Pack? = null) {
+                        val savedDatabasePack: GameDatabaseUpdate.Pack? = null,
+                        val engineVersion: String = GameDatabaseSchema.LEGACY_VERSION) {
         val project get() = File(root, "project/PesMobile")
         val database get() = File(root, "database")
+        val useMissingMatchResourceFallback get() =
+            engineVersion == GameDatabaseSchema.CURRENT_VERSION || missingMatchResources > 0
     }
 
     fun prepare(owner: Context, status: (String) -> Unit, audit: (String) -> Unit = {},
                 allowMissingMatchResources: Boolean = false,
                 releaseVerifiedCache: (File) -> Long = { 0 },
-                fingerprintPrivateFile: (File) -> GameFileIntegrity.Fingerprint = GameFileIntegrity::fingerprintFile): Prepared {
+                fingerprintPrivateFile: (File) -> GameFileIntegrity.Fingerprint = GameFileIntegrity::fingerprintFile,
+                engineVersion: String = GameDatabaseSchema.LEGACY_VERSION): Prepared {
         val report = StringBuilder("PeerLink startup file audit\nstartedAtMillis=${System.currentTimeMillis()}\n" +
             "This is the last startup audit; exporting or reusing an engine does not rerun it.\n")
         val record: (String) -> Unit = { line -> report.appendLine(line); audit(line) }
-        try { return prepareChecked(owner, status, record, allowMissingMatchResources, releaseVerifiedCache, fingerprintPrivateFile) }
-        catch (error: Exception) {
+        try {
+            return prepareChecked(owner, status, record, allowMissingMatchResources, releaseVerifiedCache,
+                fingerprintPrivateFile, engineVersion)
+        } catch (error: Exception) {
             record("[BOT-FILES] SUMMARY result=FAIL error=${error.javaClass.simpleName}: ${error.message}")
             throw error
         } finally {
@@ -51,17 +57,25 @@ internal object GameAssets {
     private fun prepareChecked(owner: Context, status: (String) -> Unit, audit: (String) -> Unit,
                                allowMissingMatchResources: Boolean,
                                releaseVerifiedCache: (File) -> Long,
-                               fingerprintPrivateFile: (File) -> GameFileIntegrity.Fingerprint): Prepared {
-        val game = owner.createPackageContext("jp.konami.pesam", Context.CONTEXT_IGNORE_SECURITY)
-        fun installation(): String {
-            val info = owner.packageManager.getPackageInfo("jp.konami.pesam", 0)
-            val app = owner.packageManager.getApplicationInfo("jp.konami.pesam", 0)
-            return "${info.versionName}:${info.longVersionCode}:${info.lastUpdateTime}:" +
-                (listOf(app.sourceDir) + app.splitSourceDirs.orEmpty()).joinToString("|")
+                               fingerprintPrivateFile: (File) -> GameFileIntegrity.Fingerprint,
+                               engineVersion: String): Prepared {
+        val tableStrides = GameDatabaseSchema.stridesFor(engineVersion)
+        val legacy = engineVersion == GameDatabaseSchema.LEGACY_VERSION
+        val installed = checkNotNull(EngineBridge.installedGame(owner)) { "Installed eFootball package files are unavailable" }
+        check(installed.versionName == engineVersion) {
+            "Installed eFootball ${installed.versionName} does not match the verified $engineVersion engine"
         }
-        val identity = installation()
+        val game = owner.createPackageContext("jp.konami.pesam", Context.CONTEXT_IGNORE_SECURITY)
+        val app = game.applicationInfo
+        val archivePaths = listOf(app.sourceDir) + app.splitSourceDirs.orEmpty().sorted()
+        check(game.packageResourcePath == installed.archivePaths.first() && archivePaths == installed.archivePaths) {
+            "Installed game changed while opening its assets. Retry when the update finishes."
+        }
+        val identity = "${installed.versionName}:${installed.versionCode}:${installed.lastUpdateTime}:" +
+            installed.archivePaths.joinToString("|")
         audit("[BOT-FILES] SOURCE installation=$identity")
-        audit("[BOT-FILES] SCOPE installed_APK_libraries_and_assets plus optional owner_imported_database_update")
+        val optionalSources = if (legacy) " plus optional owner_imported_database_update" else ""
+        audit("[BOT-FILES] SCOPE installed_APK_libraries_and_assets$optionalSources")
         var advisedFiles = 0
         var advisedBytes = 0L
         val integrity = GameFileIntegrity(audit, { file ->
@@ -73,7 +87,7 @@ internal object GameAssets {
                 }
             }
         }, fingerprintPrivateFile)
-        val root = File(owner.filesDir, "bot-game-11.1.1")
+        val root = File(owner.filesDir, "bot-game-$engineVersion")
         check(root.isDirectory || root.mkdirs()) { "Cannot create bot working files" }
         val fingerprints = InstalledAssetFingerprints(File(owner.cacheDir, "bot-installed-assets-v1"), identity)
         var reusedSourceBytes = 0L
@@ -88,9 +102,10 @@ internal object GameAssets {
             if (!sourceOpened) reusedSourceBytes += verified.bytes
             return verified
         }
-        val prepared = Prepared(game, root)
+        val prepared = Prepared(game, root, engineVersion = engineVersion)
         val assets = game.assets
-        val names = assets.list("").orEmpty().filter {
+        val installedAssetNames = assets.list("").orEmpty()
+        val names = installedAssetNames.filter {
             it.endsWith("_all.cpk") || it.endsWith("_and.cpk") || it.contains("_eng_") && it.endsWith(".cpk")
         }.sorted()
         check("dt200_mobile_all.cpk" in names) { "Installed game's database pack is missing" }
@@ -142,26 +157,35 @@ internal object GameAssets {
         prepared.database.mkdirs()
         var databaseTables = 0
         GameArchive(File(assetDir, "dt200_mobile_all.cpk")).use { archive ->
-            val tables = archive.names().filter { it.startsWith("common/etc/pesdb/") && it.endsWith(".bin") }
+            val prefix = "common/etc/pesdb/"
+            val required = if (legacy) tableStrides.keys else tableStrides.keys + GameDatabaseSchema.extraTables
+            val tables = if (legacy) {
+                archive.names().filter { it.startsWith(prefix) && it.endsWith(".bin") }
+            } else {
+                // Digest filenames cannot be reversed to recover logical table names.
+                required.map { prefix + it }.filter(archive::contains)
+            }
             val found = tables.map { it.substringAfterLast('/') }.toSet()
-            check(found.containsAll(GameDatabaseSchema.strides.keys) && tables.size == found.size) {
-                "Required database tables missing or duplicated: missing=${GameDatabaseSchema.strides.keys - found}"
+            check(found.containsAll(required) && tables.size == found.size) {
+                "Required database tables missing or duplicated: missing=${required - found}"
             }
             databaseTables = tables.size
-            audit("[BOT-FILES] DATABASE_SET nativeRequired=44 present=${tables.size} " +
-                "additional=${found - GameDatabaseSchema.strides.keys}")
+            audit("[BOT-FILES] DATABASE_SET nativeRequired=${tableStrides.size} present=${tables.size} " +
+                "additional=${found - tableStrides.keys}")
             for (name in tables.sorted()) {
                 val table = name.substringAfterLast('/')
-                val stride = GameDatabaseSchema.strides[table]
+                val stride = tableStrides[table]
                 val outputName = table.removeSuffix(".bin") + ".decoded"
                 val decoded by lazy(LazyThreadSafetyMode.NONE) {
                     GameArchive.decodeDatabase(archive.read(name)).also {
-                        if (stride != null) GameDatabaseSchema.validate(table, it.size)
+                        if (stride != null) GameDatabaseSchema.validate(table, it.size, engineVersion)
                     }
                 }
                 val verified = ensureInstalled(File(prepared.database, outputName), "database/$outputName",
                     "decoded-v1/$databasePackHash/$outputName") { decoded.inputStream() }
-                val records = if (stride != null) GameDatabaseSchema.validate(table, Math.toIntExact(verified.bytes)) else null
+                val records = if (stride != null) {
+                    GameDatabaseSchema.validate(table, Math.toIntExact(verified.bytes), engineVersion)
+                } else null
                 audit("[BOT-FILES] DATABASE table=$table decodedBytes=${verified.bytes} " +
                     "recordStride=${stride ?: "not_in_native_builder"} records=${records ?: "not_checked"} container=VALID")
             }
@@ -184,21 +208,32 @@ internal object GameAssets {
         val nativePaks = File(nativeRoot, "PesMobile/Content/Paks")
         // The base ZIP has only five files. Other installed IoStore triplets
         // and the original downloaded match packs are separate resources.
-        for (name in assets.list("").orEmpty().filter {
+        for (name in installedAssetNames.filter {
             Regex("pc[0-9]{4}_mobile_and\\.(pak|utoc|ucas)").matches(it) && it != "pc0000_mobile_and.pak"
         }.sorted()) {
             val source = File(prepared.project, "Content/Paks/$name")
             val fingerprint = ensureInstalled(source, "packaged/$name") { assets.open(name) }
             GameResourcePacks.link(source, File(nativePaks, name), fingerprint, audit)
         }
-        val missingMatchResources = GameResourcePacks.verifyAndLink(owner, nativePaks, audit, allowMissingMatchResources)
-        val savedDatabasePack = GameDatabaseUpdate.stage(owner, root, audit)
-        check(installation() == identity) { "Installed game changed during verification; retry with the game update finished" }
+        val missingMatchResources = if (legacy) {
+            GameResourcePacks.verifyAndLink(owner, nativePaks, audit, allowMissingMatchResources)
+        } else {
+            audit("[BOT-FILES] RESOURCE_SET status=installed_assets_only version=$engineVersion")
+            0
+        }
+        val savedDatabasePack = if (legacy) GameDatabaseUpdate.stage(owner, root, audit) else {
+            audit("[BOT-FILES] SAVED_DATABASE_UPDATE status=version_unsupported version=$engineVersion")
+            null
+        }
+        check(EngineBridge.installedGame(owner) == installed) {
+            "Installed game changed during verification. Retry when the update finishes."
+        }
         val cacheSaved = fingerprints.save()
         audit("[BOT-FILES] INSTALLATION_CACHE reusedSourceBytes=$reusedSourceBytes saved=$cacheSaved")
         audit("BOT_MEMORY_CACHE phase=verified_copies advisedFiles=$advisedFiles advisedBytes=$advisedBytes")
         audit("[BOT-FILES] SUMMARY result=PASS verified=${integrity.verified} repaired=${integrity.repaired} " +
-            "cpk=${names.size} resources=${resources.size} nativeResources=${resources.size} databaseTables=$databaseTables nativeDatabaseTables=44 " +
+            "cpk=${names.size} resources=${resources.size} nativeResources=${resources.size} " +
+            "databaseTables=$databaseTables nativeDatabaseTables=${tableStrides.size} " +
             "savedDatabaseUpdateStaged=${savedDatabasePack != null}")
         return prepared.copy(missingMatchResources = missingMatchResources, savedDatabasePack = savedDatabasePack)
     }

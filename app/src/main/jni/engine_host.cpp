@@ -31,6 +31,8 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include "process_memory.h"
+#include "game/database_input.h"
+#include "game/engine_version.h"
 #include "game/network_startup_diagnostics.h"
 #include "game/match_lifecycle_diagnostics.h"
 #include "game/match_stop_diagnostics.h"
@@ -42,7 +44,6 @@
 #include "game/match_pool_memory.h"
 
 extern "C" {
-long peerlink_game_database_input(uintptr_t, const char *);
 int peerlink_squad_import(uintptr_t, uint32_t, uint32_t, const char *);
 int peerlink_player_cache_import(uintptr_t, uint32_t, const char *);
 uint32_t peerlink_lab_uid_participants(uintptr_t, uint32_t, uint32_t, uint32_t);
@@ -70,6 +71,7 @@ const char *peerlink_null_client_rhi_diagnostics();
 namespace {
 constexpr uint64_t kEngineSize = 161937720ULL;
 uintptr_t g_base = 0;
+std::atomic<int> g_engine_version{0};
 uintptr_t g_client = 0;
 uint32_t g_uid = 0;
 bool g_core_ready = false;
@@ -137,9 +139,12 @@ static_assert(offsetof(ANativeActivity, vm) == 8 && offsetof(ANativeActivity, cl
 template <typename Fn> Fn entry(uint64_t offset) {
     return reinterpret_cast<Fn>(g_base + offset);
 }
+uint64_t build_offset(uint64_t legacy, uint64_t current) {
+    return peerlink_engine_version() == PEERLINK_ENGINE_1120 ? current : legacy;
+}
 bool valid(jlong base) { return g_base && static_cast<uintptr_t>(base) == g_base; }
 ANativeActivity *framework_activity() {
-    return g_base ? entry<ANativeActivity *(*)()>(0x2f4ebcc)() : nullptr;
+    return g_base ? entry<ANativeActivity *(*)()>(build_offset(0x2f4ebcc, 0x2f99bdc))() : nullptr;
 }
 void destroy_string(EngineString &value) {
     if (value.words[0] & 1) entry<void (*)(void *)>(0x2f376d4)(reinterpret_cast<void *>(value.words[2]));
@@ -171,7 +176,7 @@ bool build_address(void *destination, int family, const char *address, int port)
     return *static_cast<uint32_t *>(destination) == static_cast<uint32_t>(family);
 }
 uintptr_t session_manager() {
-    uintptr_t holder = *reinterpret_cast<uintptr_t *>(g_base + 0xa535738);
+    uintptr_t holder = *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa535738, 0xa7f0488));
     uintptr_t provider = holder ? *reinterpret_cast<uintptr_t *>(holder) : 0;
     return provider ? *reinterpret_cast<uintptr_t *>(provider + 0x100) : 0;
 }
@@ -214,10 +219,12 @@ struct TurnInputReader {
 
 struct TaskLock {
     uintptr_t manager;
-    TaskLock() : manager(entry<uintptr_t (*)(uint32_t)>(0x822933c)(1)) {
-        if (manager) entry<void (*)(uintptr_t)>(0x82298c8)(manager);
+    TaskLock() : manager(entry<uintptr_t (*)(uint32_t)>(build_offset(0x822933c, 0x846163c))(1)) {
+        if (manager) entry<void (*)(uintptr_t)>(build_offset(0x82298c8, 0x8461bc8))(manager);
     }
-    ~TaskLock() { if (manager) entry<void (*)(uintptr_t)>(0x82298d0)(manager); }
+    ~TaskLock() {
+        if (manager) entry<void (*)(uintptr_t)>(build_offset(0x82298d0, 0x8461bd0))(manager);
+    }
 };
 
 // Compare the active 11.1.1 database with the saved pack after the engine
@@ -376,6 +383,8 @@ int prepare_channel_inputs(uint32_t peer, const char *squad_path, uint32_t home)
 }
 
 extern "C" {
+int peerlink_engine_version(void) { return g_engine_version.load(std::memory_order_relaxed); }
+
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeConfigureFiles(
         JNIEnv *env, jobject, jlong base, jstring assets) {
     if (!valid(base) || !assets) return JNI_FALSE;
@@ -451,9 +460,9 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeApplica
     if (!valid(base)) return JNI_FALSE;
     ANativeActivity *activity = framework_activity();
     if (!activity || !activity->instance) return JNI_FALSE;
-    uintptr_t owner = *reinterpret_cast<uintptr_t *>(g_base + 0xa5fb348);
-    bool ready = *reinterpret_cast<uintptr_t *>(g_base + 0xa364cc0) &&
-        *reinterpret_cast<unsigned char *>(g_base + 0xa53b850) >= 1 &&
+    uintptr_t owner = *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa5fb348, 0xa8b8d68));
+    bool ready = *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa364cc0, 0xa61fa00)) &&
+        *reinterpret_cast<unsigned char *>(g_base + build_offset(0xa53b850, 0xa7f65a0)) >= 1 &&
         owner && *reinterpret_cast<uintptr_t *>(owner + 0x40) && session_manager();
     if (ready) g_core_ready = true;
     return ready ? JNI_TRUE : JNI_FALSE;
@@ -469,21 +478,22 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeLoadDat
     for (unsigned attempt = 0; attempt < 3000; ++attempt) {
         {
             TaskLock lock;
-            uintptr_t owner = *reinterpret_cast<uintptr_t *>(g_base + 0xa5fb348);
             // The application/session objects exist before the asynchronous
             // database callbacks finish. Importing here during stage 1 lets
             // the club-update callback see clubs before their stadium table,
             // causing a null lookup in the original engine. The original
             // loader at 0x8246b3c sets stage 4 only after those callbacks finish.
             // Observe its completion; never assign a native loading flag.
-            if (owner && *reinterpret_cast<volatile uint32_t *>(owner + 0x30) == 4) {
-                uintptr_t work = *reinterpret_cast<uintptr_t *>(owner + 0x40);
-                result = work && *reinterpret_cast<uint32_t *>(work + 0x319db64) ? 44 :
+            if (peerlink_game_database_stage(g_base) == 4) {
+                result = peerlink_game_database_has_stadiums(g_base) ? 44 :
                     peerlink_game_database_input(g_base, directory);
-                uintptr_t services = entry<uintptr_t (*)()>(0x677cfa4)();
+                uintptr_t services = entry<uintptr_t (*)()>(build_offset(0x677cfa4, 0x68cfa80))();
                 uintptr_t data = services ? *reinterpret_cast<uintptr_t *>(services + 9 * 8) : 0;
-                if (result == 44 && data && *reinterpret_cast<uintptr_t *>(data) == g_base + 0x988c270 &&
-                    !*reinterpret_cast<uintptr_t *>(data + 0x80)) entry<void (*)(uintptr_t)>(0x68c3768)(data);
+                if (result == 44 && data &&
+                    *reinterpret_cast<uintptr_t *>(data) == g_base + build_offset(0x988c270, 0x9b22f50) &&
+                    !*reinterpret_cast<uintptr_t *>(data + 0x80)) {
+                    entry<void (*)(uintptr_t)>(build_offset(0x68c3768, 0x6a16634))(data);
+                }
                 break;
             }
         }
@@ -597,7 +607,7 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeMergeEd
     if (!read_ok) return JNI_FALSE;
     TaskLock lock;
     if (!lock.manager) return JNI_FALSE;
-    uintptr_t owner = *reinterpret_cast<uintptr_t *>(g_base + 0xa5fb348);
+    uintptr_t owner = *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa5fb348, 0xa8b8d68));
     if (!owner || *reinterpret_cast<uint32_t *>(owner + 0x30) != 4) return JNI_FALSE;
     uintptr_t work = *reinterpret_cast<uintptr_t *>(owner + 0x50);
     if (!work) return JNI_FALSE;
@@ -620,12 +630,12 @@ JNIEXPORT jstring JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeStartupI
     if (!valid(base)) return env->NewStringUTF("startup: engine not loaded");
     ANativeActivity *activity = framework_activity();
     uintptr_t app = activity ? reinterpret_cast<uintptr_t>(activity->instance) : 0;
-    uintptr_t owner = *reinterpret_cast<uintptr_t *>(g_base + 0xa5fb348);
+    uintptr_t owner = *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa5fb348, 0xa8b8d68));
     char text[256];
     snprintf(text, sizeof(text), "startup: engine=%u objects=%u kernel=%u running=%u activity=%u window=%u database=%u work=%u sessions=%u",
-        *reinterpret_cast<uintptr_t *>(g_base + 0xa364cc0) != 0,
-        *reinterpret_cast<unsigned char *>(g_base + 0x9fe6040),
-        *reinterpret_cast<unsigned char *>(g_base + 0xa53b850),
+        *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa364cc0, 0xa61fa00)) != 0,
+        *reinterpret_cast<unsigned char *>(g_base + build_offset(0x9fe6040, 0xa2a0d80)),
+        *reinterpret_cast<unsigned char *>(g_base + build_offset(0xa53b850, 0xa7f65a0)),
         app ? *reinterpret_cast<uint32_t *>(app + 0x100) : 0,
         app ? *reinterpret_cast<uint32_t *>(app + 0x60) : 0,
         app && *reinterpret_cast<uintptr_t *>(app + 0x48), owner != 0,
@@ -1393,6 +1403,9 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeLoad(
     Dl_info info{};
     void *symbol = dlsym(library, "JNI_OnLoad");
     if (!symbol || !dladdr(symbol, &info) || !info.dli_fbase) return 0;
+    // EngineRuntime verifies the complete digest before loading. Only the
+    // fully supported build reaches this entry point.
+    g_engine_version.store(PEERLINK_ENGINE_1111, std::memory_order_relaxed);
     g_base = reinterpret_cast<uintptr_t>(info.dli_fbase);
     // Loading here only pins and locates the verified binary. Its installed
     // Java class loader and framework NativeActivity perform JNI/lifecycle init.

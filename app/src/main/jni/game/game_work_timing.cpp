@@ -1,5 +1,6 @@
 #include "game_work_mailbox.h"
 #include "diagnostic_journal.h"
+#include "engine_version.h"
 #include "executable_patch.h"
 
 #include <cerrno>
@@ -13,11 +14,12 @@ namespace {
 peerlink::GameWorkMailbox work;
 
 #if defined(__aarch64__)
-constexpr uintptr_t kRateCall = 0x602a328;
-constexpr uintptr_t kConsoleManager = 0x4291e8c;
-constexpr uintptr_t kGameTickCall = 0x2883ac8;
-constexpr uintptr_t kGameEngineTick = 0x5d02d3c;
-constexpr uintptr_t kEngineFrameCounter = 0x9fa9f38;
+struct TimingProfile {
+    uintptr_t rate_call, console_manager, game_tick_call, game_tick, frame_counter;
+};
+constexpr TimingProfile kTiming1111{0x602a328, 0x4291e8c, 0x2883ac8, 0x5d02d3c, 0x9fa9f38};
+constexpr TimingProfile kTiming1120{0x617cd44, 0x43e7edc, 0x28ce7a8, 0x5e55758, 0xa264c78};
+const TimingProfile *timing = nullptr;
 uintptr_t engine_base = 0;
 
 struct PacingBudget {
@@ -28,7 +30,7 @@ struct PacingBudget {
 thread_local PacingBudget budget;
 
 uint64_t engine_frame() {
-    return *reinterpret_cast<const uint64_t *>(engine_base + kEngineFrameCounter);
+    return *reinterpret_cast<const uint64_t *>(engine_base + timing->frame_counter);
 }
 
 int64_t monotonic_ns() {
@@ -51,7 +53,7 @@ uintptr_t peerlink_observe_pacing_budget(float frames_per_second) {
         }
         errno = saved_errno;
     }
-    return reinterpret_cast<uintptr_t (*)()>(engine_base + kConsoleManager)();
+    return reinterpret_cast<uintptr_t (*)()>(engine_base + timing->console_manager)();
 }
 
 // s8 contains the live max tick rate or its fixed-rate override. The replaced
@@ -66,7 +68,7 @@ extern "C" __attribute__((used, noinline, visibility("hidden")))
 void peerlink_observe_game_tick(uintptr_t engine, uint32_t idle, GameTick tick, float delta) {
     const auto token = work.selection();
     if (peerlink::GameWorkMailbox::thread_id(token) == 0 ||
-        reinterpret_cast<uintptr_t>(tick) != engine_base + kGameEngineTick || idle ||
+        reinterpret_cast<uintptr_t>(tick) != engine_base + timing->game_tick || idle ||
         budget.selection != token || budget.frame != engine_frame() || !budget.nanoseconds) {
         tick(engine, delta, idle);
         return;
@@ -104,18 +106,18 @@ constexpr uint32_t branch_link(uintptr_t from, uintptr_t to) {
     return 0x94000000 | (static_cast<uint32_t>(distance / 4) & 0x03ffffff);
 }
 
-bool install_timing(uintptr_t base, peerlink::CodePatchFailure &failure) {
-    constexpr uint32_t rate_code[] = {0x395e9268, 0x2f00e40b, 0xbd47aa61, 0x721a011f,
+bool install_timing(uintptr_t base, const TimingProfile &profile, peerlink::CodePatchFailure &failure) {
+    const uint32_t rate_code[] = {0x395e9268, 0x2f00e40b, 0xbd47aa61, 0x721a011f,
         0x1e210c08, 0x1e202108, 0x540000ed, 0x1e2e1000, 0x2f00e401,
-        0x1e281800, 0x1e293800, 0x1e202008, 0x1e21ac0b, branch_link(kRateCall, kConsoleManager)};
+        0x1e281800, 0x1e293800, 0x1e202008, 0x1e21ac0b, branch_link(profile.rate_call, profile.console_manager)};
     constexpr uint32_t tick_code[] = {0xf9400320, 0x2a1f03e1, 0xfd400380, 0xf9400008,
         0x1e624000, 0xf9415d08, 0xd63f0100};
-    if (!base || std::memcmp(reinterpret_cast<const void *>(base + 0x602a2f4), rate_code, sizeof(rate_code)) ||
-        std::memcmp(reinterpret_cast<const void *>(base + 0x2883ab0), tick_code, sizeof(tick_code))) return false;
+    const auto rate = base + profile.rate_call;
+    const auto tick = base + profile.game_tick_call;
+    if (!base || std::memcmp(reinterpret_cast<const void *>(rate + 4 - sizeof(rate_code)), rate_code, sizeof(rate_code)) ||
+        std::memcmp(reinterpret_cast<const void *>(tick + 4 - sizeof(tick_code)), tick_code, sizeof(tick_code))) return false;
     const long page_size = sysconf(_SC_PAGESIZE);
     if (page_size < 4096 || page_size > 65536 || (page_size & (page_size - 1))) return false;
-    const auto rate = base + kRateCall;
-    const auto tick = base + kGameTickCall;
     const auto lower = rate > kBranchRange ? rate - kBranchRange + 4 : 0x10000;
     void *page = peerlink::reserve_writable_page(lower, tick + kBranchRange, page_size);
     if (page == MAP_FAILED) {
@@ -137,6 +139,7 @@ bool install_timing(uintptr_t base, peerlink::CodePatchFailure &failure) {
     } else {
         __builtin___clear_cache(static_cast<char *>(page), static_cast<char *>(page) + sizeof(thunks));
         engine_base = base;
+        timing = &profile;
         if (peerlink::replace_executable_bytes(rate, &pacing_branch, sizeof(pacing_branch), &failure)) {
             // The first branch owns this mapping. If the second fails, no
             // samples are requested and the first wrapper only forwards.
@@ -155,8 +158,11 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_na
     static bool attempted = false, installed = false;
     if (!attempted) {
         attempted = true;
-        peerlink::CodePatchFailure failure{"instruction_check", 0, 0};
-        installed = install_timing(static_cast<uintptr_t>(base), failure);
+        const int version = peerlink_engine_version();
+        const auto *profile = version == PEERLINK_ENGINE_1111 ? &kTiming1111 :
+            version == PEERLINK_ENGINE_1120 ? &kTiming1120 : nullptr;
+        peerlink::CodePatchFailure failure{profile ? "instruction_check" : "engine_version", 0, 0};
+        if (profile) installed = install_timing(static_cast<uintptr_t>(base), *profile, failure);
         peerlink_journal("BOT_CPU_HINT_TIMING available=%u operation=%s errno=%d",
             unsigned(installed), failure.operation, failure.error);
     }

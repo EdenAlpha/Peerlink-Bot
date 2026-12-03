@@ -2,6 +2,7 @@
 // return value and errno reaches the original caller unchanged; no payloads are
 // inspected or retained. The host/backend's own imports are not intercepted.
 #include "network_startup_diagnostics.h"
+#include "engine_version.h"
 #include <arpa/inet.h>
 #include <atomic>
 #include <cerrno>
@@ -13,6 +14,14 @@
 #include <unistd.h>
 
 namespace {
+struct SocketSlots {
+    uintptr_t socket, bind, connect, sendto, getsockname, getaddrinfo, sendmsg;
+};
+
+// Verified R_AARCH64_JUMP_SLOT relocations for each libc symbol.
+constexpr SocketSlots kSlots1111{0x99f71b8, 0x99f71d8, 0x99f71e0, 0x99f71f8, 0x99f7208, 0x99f7240, 0x99f7b90};
+constexpr SocketSlots kSlots1120{0x9c94e78, 0x9c94e98, 0x9c94ea0, 0x9c94eb8, 0x9c94ec8, 0x9c94f00, 0x9c95888};
+
 struct Calls {
     std::atomic<unsigned> total{0}, failures{0};
     std::atomic<int> error{0};
@@ -121,15 +130,17 @@ bool install(uintptr_t base, uintptr_t offset, const char *symbol, Fn replacemen
 }
 
 void peerlink_observe_network_sockets(uintptr_t base) {
-    if (!base || attempted.exchange(true)) return;
+    const int version = peerlink_engine_version();
+    if (!base || (version != PEERLINK_ENGINE_1111 && version != PEERLINK_ENGINE_1120) || attempted.exchange(true)) return;
+    const auto &slots = version == PEERLINK_ENGINE_1120 ? kSlots1120 : kSlots1111;
     unsigned bits = 0;
-    if (install(base,0x99f71b8,"socket",observe_socket,original_socket)) bits |= 1;
-    if (install(base,0x99f71d8,"bind",observe_bind,original_bind)) bits |= 2;
-    if (install(base,0x99f71e0,"connect",observe_connect,original_connect)) bits |= 4;
-    if (install(base,0x99f71f8,"sendto",observe_sendto,original_sendto)) bits |= 8;
-    if (install(base,0x99f7208,"getsockname",observe_name,original_name)) bits |= 16;
-    if (install(base,0x99f7240,"getaddrinfo",observe_dns,original_dns)) bits |= 32;
-    if (install(base,0x99f7b90,"sendmsg",observe_sendmsg,original_sendmsg)) bits |= 64;
+    if (install(base,slots.socket,"socket",observe_socket,original_socket)) bits |= 1;
+    if (install(base,slots.bind,"bind",observe_bind,original_bind)) bits |= 2;
+    if (install(base,slots.connect,"connect",observe_connect,original_connect)) bits |= 4;
+    if (install(base,slots.sendto,"sendto",observe_sendto,original_sendto)) bits |= 8;
+    if (install(base,slots.getsockname,"getsockname",observe_name,original_name)) bits |= 16;
+    if (install(base,slots.getaddrinfo,"getaddrinfo",observe_dns,original_dns)) bits |= 32;
+    if (install(base,slots.sendmsg,"sendmsg",observe_sendmsg,original_sendmsg)) bits |= 64;
     installed.store(bits,std::memory_order_release);
 }
 

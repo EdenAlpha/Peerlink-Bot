@@ -1,6 +1,8 @@
 package com.peerlink.app.bot
 
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import com.peerlink.app.core.AppState
 import com.peerlink.app.godmode.PrimeClient
 import com.peerlink.app.godmode.PrimeShellRunner
@@ -129,6 +131,41 @@ object EngineBridge {
 
     private const val GAME_PACKAGE = "jp.konami.pesam"
 
+    internal data class GameInstallation(
+        val versionName: String?,
+        val versionCode: Long,
+        val lastUpdateTime: Long,
+        val nativeLibraryDir: String?,
+        val archivePaths: List<String>,
+    )
+
+    internal class InstallationUnavailable(message: String) : IllegalStateException(message)
+
+    @Suppress("DEPRECATION")
+    internal fun installedGame(context: Context): GameInstallation? = try {
+        val info = context.packageManager.getPackageInfo(GAME_PACKAGE, 0)
+        info.applicationInfo?.let { app ->
+            GameInstallation(info.versionName,
+                if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong(),
+                info.lastUpdateTime, app.nativeLibraryDir,
+                listOf(app.sourceDir) + app.splitSourceDirs.orEmpty().sorted())
+        }
+    } catch (_: PackageManager.NameNotFoundException) {
+        null
+    }
+
+    internal fun requireSupportedInstallation(context: Context): GameInstallation =
+        requireSupportedInstallation(installedGame(context))
+
+    internal fun requireSupportedInstallation(installation: GameInstallation?): GameInstallation {
+        val game = installation ?: throw InstallationUnavailable("Install eFootball before creating a bot room.")
+        if (game.versionName != GameDatabaseSchema.LEGACY_VERSION) {
+            throw InstallationUnavailable("Installed eFootball ${game.versionName ?: "version unknown"} is unsupported for bot rooms. " +
+                "This version of PeerLink supports eFootball ${GameDatabaseSchema.LEGACY_VERSION}.")
+        }
+        return game
+    }
+
     /**
      * Have the engine staged where this app can load it.
      *
@@ -144,25 +181,34 @@ object EngineBridge {
      * The old code only tried route 2 and gave up when the helper was not
      * running, which is why the engine was never staged on the phone.
      */
-    fun stageEngine(context: Context): Boolean = stageVerifiedEngine(context) != null
+    fun stageEngine(context: Context): Boolean = try {
+        stageVerifiedEngine(context, requireSupportedInstallation(context)) != null
+    } catch (error: InstallationUnavailable) {
+        log(error.message.orEmpty())
+        false
+    }
 
-    @Synchronized private fun stageVerifiedEngine(context: Context): GameFileIntegrity.Fingerprint? {
+    @Synchronized private fun stageVerifiedEngine(context: Context,
+        installation: GameInstallation): GameFileIntegrity.Fingerprint? {
+        checkInstallation(context, installation)
         val stage = java.io.File(stageDir(context))
         val staged = java.io.File(stage, "libUE4.so")
         AppState.appendLog("[BOT-FILES] ENGINE_CHECK source=installed_game comparison=SHA256 cached_size_is_not_proof")
 
         // ---- route 1: as this app -------------------------------------
-        val gameLibDir = gameLibDir(context)
+        val gameLibDir = gameLibDir(installation)
         if (gameLibDir != null) {
             log("the game's library directory is $gameLibDir")
             copyEngineFrom(File(gameLibDir), stage)?.let { fingerprint ->
+                checkInstallation(context, installation)
                 log("engine staged for the app: ${stage.absolutePath} (route=app)")
                 return fingerprint
             }
         } else {
             log("the game's library directory was not found from this app")
         }
-        copyEngineFromApk(context, stage)?.let { fingerprint ->
+        copyEngineFromApk(installation.archivePaths, stage)?.let { fingerprint ->
+            checkInstallation(context, installation)
             log("engine staged from the game's APK: ${stage.absolutePath} (route=app/apk)")
             return fingerprint
         }
@@ -182,8 +228,12 @@ object EngineBridge {
         if (staged.isFile && staged.length() >= MIN_ENGINE_BYTES) {
             // A helper copy is not proof of source identity. Verify through the
             // installed APK or native directory before accepting it.
-            val fingerprint = gameLibDir?.let { copyEngineFrom(File(it), stage) } ?: copyEngineFromApk(context, stage)
-            if (fingerprint != null) return fingerprint
+            val fingerprint = gameLibDir?.let { copyEngineFrom(File(it), stage) }
+                ?: copyEngineFromApk(installation.archivePaths, stage)
+            if (fingerprint != null) {
+                checkInstallation(context, installation)
+                return fingerprint
+            }
             AppState.appendLog("[BOT-FILES] FAIL file=engine source=unreadable helper_copy_could_not_be_verified")
         }
         log("the helper ran but the engine is still not staged at ${staged.absolutePath}")
@@ -198,22 +248,25 @@ object EngineBridge {
      * it is not up yet, gets it up -- in the log window, where the story can
      * be read afterwards.
      */
-    fun ensureEngineForSession(context: Context, allowResourceDownload: Boolean = false, active: () -> Boolean = { true }): Boolean {
+    fun ensureEngineForSession(context: Context, allowResourceDownload: Boolean = false,
+        active: () -> Boolean = { true }): Boolean = try {
+        ensureInstalledEngineForSession(context, allowResourceDownload, active)
+    } catch (error: InstallationUnavailable) {
+        EngineHost.reportInstallationFailure(error)
+        false
+    }
+
+    private fun ensureInstalledEngineForSession(context: Context, allowResourceDownload: Boolean,
+        active: () -> Boolean): Boolean {
         if (!active()) return false
+        val installed = installedGame(context)
+        EngineHost.stopIfInstallationChanged(installed)
+        val installation = requireSupportedInstallation(installed)
         val staged = File(stageDir(context), "libUE4.so")
         val stagedBytes = if (staged.isFile) staged.length() else 0L
         val loaded = EngineHost.isReady
         log("engine status: staged=$stagedBytes bytes loaded=$loaded")
 
-        if (loaded) {
-            if (EngineHost.savedDatabaseSha256 == GameDatabaseUpdate.selectedPack(context)?.fingerprint?.sha256) return true
-            EngineHost.stop("saved_database_update_changed")
-        }
-        val stagedFingerprint = stageVerifiedEngine(context)
-        if (stagedFingerprint == null) {
-            log("the engine is not staged -- a game connection cannot start")
-            return false
-        }
         val uid = context
             .getSharedPreferences("bot_mode_prefs", Context.MODE_PRIVATE)
             .getLong("uid", 0L)
@@ -221,16 +274,24 @@ object EngineBridge {
             log("the bot's id is not known yet -- the engine waits")
             return false
         }
+        if (loaded && EngineHost.reuseForInstallation(context, installation, uid)) return true
+        val stagedFingerprint = stageVerifiedEngine(context, installation)
+        checkInstallation(context, installation)
+        if (stagedFingerprint == null) {
+            log("the engine is not staged -- a game connection cannot start")
+            return false
+        }
         // Reject an unsupported executable before offering or copying large
         // resource sets for a different engine build.
-        check(stagedFingerprint.sha256 == EngineRuntime.ENGINE_SHA256) {
-            "This bot test supports the verified eFootball 11.1.1 engine; no match-resource download was started"
+        if (stagedFingerprint.sha256 != EngineRuntime.ENGINE_SHA256) {
+            throw InstallationUnavailable(
+                "This bot test supports the verified eFootball 11.1.1 engine; no match-resource download was started")
         }
         // Reuse verified files already on this phone before native startup.
         // Match resources are never downloaded by this preparation path.
         if (!active()) return false
         GameResourcePacks.prepare(context, allowResourceDownload)
-        val up = prepareWithRetries(context, uid, active)
+        val up = prepareWithRetries(context, uid, installation, active)
         log(if (up) "the engine is up for this session" else "the engine did NOT come up this session")
         return up
     }
@@ -245,9 +306,10 @@ object EngineBridge {
      * Three tries, five seconds apart, covers the first seconds of a session
      * without holding anything up; every later ask is a cheap no-op.
      */
-    private fun prepareWithRetries(context: Context, uid: Long, active: () -> Boolean): Boolean {
+    private fun prepareWithRetries(context: Context, uid: Long, installation: GameInstallation,
+        active: () -> Boolean): Boolean {
         if (!active()) return false
-        var up = EngineHost.prepare(context, uid)
+        var up = EngineHost.prepare(context, uid, installation)
         var attempt = 1
         while (!up && active() && EngineHost.startupRetryable && attempt < 3) {
             log("the engine did not come up on try $attempt -- the app's own " +
@@ -259,7 +321,7 @@ object EngineBridge {
             }
             if (!active()) return false
             attempt++
-            up = EngineHost.prepare(context, uid)
+            up = EngineHost.prepare(context, uid, installation)
         }
         return up
     }
@@ -269,17 +331,21 @@ object EngineBridge {
      * of the package manager -- which knows the path an app is not allowed
      * to search for itself.
      */
+    private fun gameLibDir(installation: GameInstallation?) = installation?.nativeLibraryDir
+        ?.takeIf { it.isNotBlank() && File(it, "libUE4.so").isFile }
+
     private fun gameLibDir(context: Context): String? = try {
-        val info = context.packageManager.getApplicationInfo(GAME_PACKAGE, 0)
-        val dir = info.nativeLibraryDir
-        when {
-            dir.isNullOrBlank() -> null
-            java.io.File(dir, "libUE4.so").isFile -> dir
-            else -> null
-        }
+        gameLibDir(installedGame(context))
     } catch (t: Throwable) {
         log("package lookup failed: ${t.javaClass.simpleName}: ${t.message}")
         null
+    }
+
+    internal fun checkInstallation(context: Context, expected: GameInstallation) {
+        val current = installedGame(context)
+        if (current == expected) return
+        EngineHost.stopIfInstallationChanged(current)
+        throw InstallationUnavailable("Installed eFootball changed during bot preparation. Try again after its update finishes.")
     }
 
     /** Copy the engine (and its ad-library dependency) into [stage]. */
@@ -310,9 +376,7 @@ object EngineBridge {
      * Some games keep their libraries inside the APK instead of extracting
      * them.  Same idea, read from the archive.
      */
-    private fun copyEngineFromApk(context: Context, stage: File): GameFileIntegrity.Fingerprint? = try {
-        val info = context.packageManager.getApplicationInfo(GAME_PACKAGE, 0)
-        val archives = listOf(info.sourceDir) + info.splitSourceDirs.orEmpty().toList()
+    private fun copyEngineFromApk(archives: List<String>, stage: File): GameFileIntegrity.Fingerprint? = try {
         if (!stage.isDirectory && !stage.mkdirs()) error("Cannot create engine directory")
         val copied = mutableSetOf<String>()
         var engineFingerprint: GameFileIntegrity.Fingerprint? = null

@@ -2,12 +2,15 @@
 // fixtures emulate both real stop paths and a normal frame, including errno
 // and the input method's return value; an observer must preserve all of them.
 #include "../../app/src/main/jni/game/match_stop_diagnostics.cpp"
+#include "../../app/src/main/jni/game/engine_version.h"
 #include <cassert>
 #include <cstring>
 #include <fstream>
 #include <iterator>
 #include <thread>
 #include <sys/wait.h>
+
+int peerlink_engine_version() { return PEERLINK_ENGINE_1111; }
 
 namespace {
 uintptr_t expected_controller, expected_frame;

@@ -2,6 +2,9 @@ package com.peerlink.app.bot;
 
 import java.io.*;
 import java.nio.*;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.*;
 import java.util.zip.InflaterInputStream;
 
@@ -38,12 +41,37 @@ public final class GameArchive implements Closeable {
         }
     }
     public byte[] read(String name) throws IOException {
-        Entry entry = entries.get(name);
+        Entry entry = findEntry(name);
         if (entry == null) throw new IOException("Missing game data: " + name);
         byte[] result = new byte[entry.size]; file.seek(entry.offset); file.readFully(result);
         return result;
     }
+    public boolean contains(String name) {
+        return findEntry(name) != null;
+    }
     public Set<String> names() { return Collections.unmodifiableSet(entries.keySet()); }
+
+    private Entry findEntry(String name) {
+        Entry entry = entries.get(name);
+        if (entry != null || name.startsWith("/")) return entry;
+
+        // The 11.2.0 CPK stores some logical paths as lowercase digest filenames.
+        // Its input is the uppercase UTF-8 relative path, with forward slashes.
+        byte[] digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256").digest(name.toUpperCase(Locale.ROOT)
+                .getBytes(StandardCharsets.UTF_8));
+        } catch (NoSuchAlgorithmException error) {
+            throw new AssertionError(error);
+        }
+        StringBuilder key = new StringBuilder(1 + digest.length * 2).append('/');
+        for (byte value : digest) {
+            key.append(Character.forDigit((value >>> 4) & 15, 16));
+            key.append(Character.forDigit(value & 15, 16));
+        }
+        return entries.get(key.toString());
+    }
+
     private List<Map<String,Object>> table(long position) throws IOException {
         require(position >= 0 && position <= file.length() - 16, "Invalid UTF position");
         file.seek(position + 8);
@@ -69,9 +97,9 @@ public final class GameArchive implements Closeable {
             flags[i] = Byte.toUnsignedInt(input.get());
             if (flags[i] == 0) { input.position(input.position() + 3); flags[i] = Byte.toUnsignedInt(input.get()); }
             names[i] = string(data, Math.addExact(strings, input.getInt()));
+            if ((flags[i] & 0xf0) == 0x30)
+                constants[i] = value(input, flags[i] & 15, strings, data);
         }
-        for (int i = 0; i < columns; i++) if ((flags[i] & 0xf0) == 0x30)
-            constants[i] = value(input, flags[i] & 15, strings, data);
         require(input.position() <= rows, "UTF schema overlaps rows");
         ArrayList<Map<String,Object>> result = new ArrayList<>(count);
         for (int row = 0; row < count; row++) {

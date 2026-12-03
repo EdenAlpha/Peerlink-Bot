@@ -1,0 +1,26 @@
+package com.peerlink.app.bot
+
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
+import org.junit.Test
+
+class EngineInstallationTest {
+    private val installed = EngineBridge.GameInstallation(
+        "11.1.1", 311010101, 1000, "/data/app/old/lib/arm64",
+        listOf("/data/app/old/base.apk", "/data/app/old/split_config.arm64_v8a.apk"),
+    )
+
+    @Test fun reinstalledGameUsesADifferentEngineIdentityEvenWithTheSameVersion() {
+        assertNotEquals(installed, installed.copy(lastUpdateTime = 2000))
+        assertNotEquals(installed, installed.copy(archivePaths = listOf("/data/app/new/base.apk")))
+    }
+
+    @Test fun updatedGameIsRecognizedBeforeItCanStageTheOldEngine() {
+        assertSame(installed, EngineBridge.requireSupportedInstallation(installed))
+        val updated = installed.copy(versionName = "11.2.0", versionCode = 311020001)
+        assertThrows(EngineBridge.InstallationUnavailable::class.java) {
+            EngineBridge.requireSupportedInstallation(updated)
+        }
+    }
+}

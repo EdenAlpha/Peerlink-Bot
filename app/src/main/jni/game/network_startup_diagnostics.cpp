@@ -1,4 +1,5 @@
 #include "network_startup_diagnostics.h"
+#include "engine_version.h"
 #include <android/log.h>
 #include <atomic>
 #include <cerrno>
@@ -9,12 +10,13 @@
 #include <unistd.h>
 
 namespace {
-// 11.1.1: 7dc25a0 -> 7dc9c84 -> platform vtable+d0 -> 7dfc590.
-// The final function calls getaddrinfo and returns an NTL result. Neither a
+// The platform resolver calls getaddrinfo and returns an NTL result. Neither a
 // pending DNS call nor its failure is exposed by nativeTransportIoReady().
 using Resolve = uint32_t (*)(uintptr_t, uint32_t, int, void *, size_t *, const char *);
-constexpr uintptr_t kResolveSlot = 0x9931a30;
-constexpr uintptr_t kResolveFunction = 0x7dfc590;
+struct ResolveSites { uintptr_t slot, function; };
+// Both builds have this RELATIVE relocation at platform vtable + 0xd0.
+constexpr ResolveSites kResolve1111{0x9931a30, 0x7dfc590};
+constexpr ResolveSites kResolve1120{0x9bcdf80, 0x7fbafb0};
 constexpr uint32_t kSuccess = 0x0e000001;
 std::atomic<Resolve> original_resolve{nullptr};
 std::atomic<int> observer_state{0}; // 0 unavailable, 1 installed, -1 unsupported.
@@ -84,9 +86,12 @@ void resolution_text(const Resolution &record, const char *family, char *text, s
 }
 
 void peerlink_observe_network_startup(uintptr_t base) {
-    if (!base || observer_state.load(std::memory_order_acquire)) return;
-    auto *slot = reinterpret_cast<uintptr_t *>(base + kResolveSlot);
-    const uintptr_t expected = base + kResolveFunction;
+    const int version = peerlink_engine_version();
+    if (!base || (version != PEERLINK_ENGINE_1111 && version != PEERLINK_ENGINE_1120) ||
+        observer_state.load(std::memory_order_acquire)) return;
+    const auto &sites = version == PEERLINK_ENGINE_1120 ? kResolve1120 : kResolve1111;
+    auto *slot = reinterpret_cast<uintptr_t *>(base + sites.slot);
+    const uintptr_t expected = base + sites.function;
     if (__atomic_load_n(slot, __ATOMIC_ACQUIRE) != expected ||
         !protect(reinterpret_cast<uintptr_t>(slot), PROT_READ | PROT_WRITE)) {
         observer_state.store(-1, std::memory_order_release);
@@ -110,8 +115,15 @@ void peerlink_network_startup_diagnostics(uintptr_t client, char *text, size_t s
         snprintf(text, size, "networkStartup=not_started");
         return;
     }
+    const int version = peerlink_engine_version();
+    if (version != PEERLINK_ENGINE_1111 && version != PEERLINK_ENGINE_1120) {
+        snprintf(text, size, "networkStartup=unsupported_engine");
+        return;
+    }
     // Passive scalar reads only. Do not call the SDK's active state/check
     // methods, take its locks, or dereference network objects being replaced.
+    // The NTL client scalar and holder offsets below match the original
+    // reads and writes in both pinned builds.
     auto word = [client](uintptr_t offset) {
         return __atomic_load_n(reinterpret_cast<const uint32_t *>(client + offset), __ATOMIC_RELAXED);
     };

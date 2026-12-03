@@ -5,6 +5,8 @@
  * follows original parameter-cache insertion/lookup APIs. Neither path loads
  * the static game databases or authenticates an account.
  */
+#include "engine_version.h"
+
 typedef __SIZE_TYPE__ size_t;
 typedef __UINTPTR_TYPE__ uintptr_t;
 typedef unsigned int u32;
@@ -23,6 +25,7 @@ typedef struct {
     u32 order[40], coordinates[2][2][11][3];
     u32 captain, set_pieces[6], overlaps[3], extras[6];
 } SquadHeader;
+/* DTO version 1 carries the 11.1.1 engine's 147-value parameter bank. */
 typedef struct { u32 id, uniform; u64 serial; u32 parameters[147], padding; } Player;
 _Static_assert(sizeof(SquadHeader) == 864, "squad DTO header");
 _Static_assert(sizeof(Player) == 608, "player DTO size");
@@ -98,7 +101,7 @@ static u32 verify(uintptr_t base, const unsigned char *team, const SquadHeader *
 __attribute__((visibility("default")))
 int peerlink_team_metadata_verify_at(uintptr_t base, uintptr_t team, u32 account, const char *path)
 {
-    if (!base || !team || !account || !path) return -1;
+    if (!base || !team || !account || !path || peerlink_engine_version() != PEERLINK_ENGINE_1111) return -1;
     int fd = open(path, 0);
     if (fd < 0) return -2;
     SquadHeader header;
@@ -123,7 +126,7 @@ int peerlink_team_metadata_verify_at(uintptr_t base, uintptr_t team, u32 account
 __attribute__((visibility("default")))
 int peerlink_squad_import(uintptr_t base, u32 side, u32 account, const char *path)
 {
-    if (!base || side > 1 || !account || !path) return -1;
+    if (!base || side > 1 || !account || !path || peerlink_engine_version() != PEERLINK_ENGINE_1111) return -1;
     int fd = open(path, 0);
     if (fd < 0) return -2;
     SquadHeader header;
@@ -222,7 +225,7 @@ int peerlink_squad_import(uintptr_t base, u32 side, u32 account, const char *pat
 __attribute__((visibility("default")))
 int peerlink_player_cache_import(uintptr_t base, u32 account, const char *path)
 {
-    if (!base || !account || !path) return -1;
+    if (!base || !account || !path || peerlink_engine_version() != PEERLINK_ENGINE_1111) return -1;
     int fd = open(path, 0);
     if (fd < 0) return -2;
     SquadHeader header;

@@ -1,4 +1,5 @@
 #include "diagnostic_journal.h"
+#include "engine_version.h"
 #include "match_state_diagnostics.h"
 #include <cassert>
 #include <cstdlib>
@@ -20,6 +21,8 @@ std::string find_line(const std::string &log, const std::string &match) {
     return log.substr(start, log.find('\n', start) - start);
 }
 }
+
+int peerlink_engine_version() { return PEERLINK_ENGINE_1111; }
 
 int main() {
     constexpr size_t image_size = 0xa600000;

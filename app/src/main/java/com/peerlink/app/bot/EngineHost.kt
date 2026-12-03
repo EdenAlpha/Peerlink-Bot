@@ -21,6 +21,7 @@ object EngineHost {
     @Volatile internal var savedDatabaseSha256: String? = null
         private set
     @Volatile private var ownerUid = 0L
+    @Volatile private var engineInstallation: EngineBridge.GameInstallation? = null
     @Volatile private var service: Messenger? = null
     @Volatile private var lastRoundEnd: Pair<Int, RoomRoundEnd>? = null
     @Volatile private var pitchLoadedPid = 0
@@ -130,6 +131,7 @@ object EngineHost {
         }
         service = null
         isReady = false
+        engineInstallation = null
         savedDatabaseSha256 = null
         PeerSlot.engineAttached = false
         lastError = "Bot engine stopped"
@@ -195,11 +197,36 @@ object EngineHost {
             return result
         } finally { pending.remove(id) }
     }
-    fun prepare(owner: Context, uid: Long): Boolean = synchronized(preparation) {
-        try {
+    private fun isPreparedFor(installation: EngineBridge.GameInstallation, uid: Long, database: String?): Boolean =
+        isReady && engineInstallation == installation && ownerUid == uid && savedDatabaseSha256 == database
+
+    internal fun reuseForInstallation(owner: Context, installation: EngineBridge.GameInstallation, uid: Long): Boolean =
+        synchronized(preparation) {
+            if (!isReady) return false
             val selected = GameDatabaseUpdate.selectedPack(owner)?.fingerprint?.sha256
-            if (isReady) return ownerUid == uid && savedDatabaseSha256 == selected
+            EngineBridge.checkInstallation(owner, installation)
+            if (isPreparedFor(installation, uid, selected)) return true
+            finishRound("bot_session_inputs_changed")
+            false
+        }
+
+    internal fun stopIfInstallationChanged(installation: EngineBridge.GameInstallation?) = synchronized(preparation) {
+        if (engineInstallation != null && engineInstallation != installation) finishRound("installed_game_changed")
+    }
+
+    internal fun reportInstallationFailure(error: EngineBridge.InstallationUnavailable) {
+        startupRetryable = false
+        lastError = error.message.orEmpty()
+        PeerBotService.status(lastError)
+    }
+
+    internal fun prepare(owner: Context, uid: Long, installation: EngineBridge.GameInstallation): Boolean = synchronized(preparation) {
+        try {
+            EngineBridge.checkInstallation(owner, installation)
+            val selected = GameDatabaseUpdate.selectedPack(owner)?.fingerprint?.sha256
+            if (isReady) return isPreparedFor(installation, uid, selected)
             startupRetryable = true
+            engineInstallation = installation
             stopRequestedAt = 0
             enginePid = 0
             lateForwards.clear()
@@ -213,20 +240,28 @@ object EngineHost {
             enginePid = process.getInt("pid")
             AppState.appendLog("[BOT-DIAG] ENGINE_PROCESS pid=$enginePid " +
                 "foreground=${process.getString("foreground")} importance=${process.getInt("importance")}")
+            EngineBridge.checkInstallation(owner, installation)
             val result = request(EngineProtocol.PREPARE, Bundle().apply {
                 putLong("uid", uid)
                 putBoolean("detailedMemory", BotHeapRecording.requested)
             }, 300)
+            EngineBridge.checkInstallation(owner, installation)
             startupRetryable = result.getBoolean("retryable", true)
             savedDatabaseSha256 = result.getString("savedDatabaseSha256")
-            isReady = result.getBoolean("ok") && savedDatabaseSha256 == selected
-            if (isReady) ownerUid = uid
-            else lastError = result.getString("reason") ?: if (result.getBoolean("ok"))
+            val prepared = result.getBoolean("ok") && savedDatabaseSha256 == selected
+            if (prepared) ownerUid = uid
+            isReady = prepared
+            if (!prepared) lastError = result.getString("reason") ?: if (result.getBoolean("ok"))
                 "The selected eFootball data changed. Start a new bot session."
             else "The bot simulation did not start"
             isReady
         } catch (error: Exception) {
+            if (error is EngineBridge.InstallationUnavailable) {
+                reportInstallationFailure(error)
+                return false
+            }
             if (error is GameDatabaseUpdate.UnsupportedArchive) startupRetryable = false
+            engineInstallation = null
             releaseService()
             lastError = error.cause?.message ?: error.message ?: "Bot startup failed"
             PeerBotService.status(lastError)
@@ -307,15 +342,15 @@ object EngineHost {
     }
 
     /** Wait for this private process to exit before binding a fresh engine in the same room. */
-    internal fun finishRound() {
+    internal fun finishRound(reason: String = "room_rematch"): Unit = synchronized(preparation) {
         val binder = service?.binder ?: return
         val exited = CountDownLatch(1)
         val death = IBinder.DeathRecipient { exited.countDown() }
         val linked = try { binder.linkToDeath(death, 0); true } catch (_: DeadObjectException) { false }
         try {
-            stop("room_rematch")
-            check(!linked || !binder.isBinderAlive || exited.await(15, TimeUnit.SECONDS)) {
-                "The previous bot engine is still closing."
+            stop(reason)
+            if (linked && binder.isBinderAlive && !exited.await(15, TimeUnit.SECONDS)) {
+                throw EngineBridge.InstallationUnavailable("The previous bot engine is still closing.")
             }
         } finally {
             if (linked) runCatching { binder.unlinkToDeath(death, 0) }
@@ -332,6 +367,7 @@ object EngineHost {
         PeerSlot.logFlow("engine_host_stop")
         runCatching { request(EngineProtocol.STOP) }
         isReady = false
+        engineInstallation = null
         savedDatabaseSha256 = null
         ownerUid = 0
         releaseService()

@@ -25,6 +25,7 @@ internal object EngineRuntime {
     @Volatile private var ownerUid = 0L
     private var gameHost: GameAndroidRuntime? = null
     private var loadedEngineFile: File? = null
+    private var loadedInstallation: EngineBridge.GameInstallation? = null
     private var discovery: BotDiscoveryServer? = null
     var report: (String) -> Unit = {}
     var audit: (String) -> Unit = {}
@@ -143,6 +144,18 @@ internal object EngineRuntime {
         startupRetryable = true
         if (!nativeAvailable || uid !in 1..0xffffffffL) return false
         val app = context.applicationContext ?: context
+        val installation = try {
+            EngineBridge.requireSupportedInstallation(app)
+        } catch (error: EngineBridge.InstallationUnavailable) {
+            startupRetryable = false
+            report(error.message.orEmpty())
+            return false
+        }
+        if (loadedInstallation != null && loadedInstallation != installation) {
+            startupRetryable = false
+            report("Restart the bot session after updating eFootball.")
+            return false
+        }
         val selectedPack = try {
             GameDatabaseUpdate.selectedPack(app)
         } catch (error: Exception) {
@@ -204,14 +217,16 @@ internal object EngineRuntime {
                     }
                 })
             journal("BOT_MEMORY_CACHE phase=verification_read advisedBytes=$readCacheAdvised")
+            check(EngineBridge.installedGame(app) == installation) { "eFootball changed during bot startup." }
             val installedEngine = files.game.applicationInfo.nativeLibraryDir?.let { File(it, "libUE4.so") }
             val mappedEngine = onRuntime { load(engine, installedEngine) } ?: return false
+            loadedInstallation = installation
             if (mappedEngine != engine) {
                 val advised = nativeReleaseVerifiedFileCache(engine.absolutePath)
                 audit("BOT_MEMORY_CACHE phase=unused_staged_engine advisedBytes=$advised")
             }
             if (headless) {
-                val enabled = nativeEnableHeadless(base, files.missingMatchResources > 0)
+                val enabled = nativeEnableHeadless(base, files.useMissingMatchResourceFallback)
                 audit("[BOT-FILES] HEADLESS_SETUP result=${if (enabled) "PASS" else "FAIL"} ${nativeHeadlessDiagnostics(base)}")
                 if (!enabled) {
                     startupRetryable = false
@@ -285,6 +300,7 @@ internal object EngineRuntime {
             // startup, matching the successful full-application host.
             gameHost?.engineReady()
             onRuntime {
+                check(EngineBridge.installedGame(app) == installation) { "eFootball changed during bot startup." }
                 if (headless) {
                     if (discovery == null) discovery = BotDiscoveryServer(audit)
                     check(nativeConfigureLocalDiscovery(base, BotDiscoveryServer.ADDRESS)) {

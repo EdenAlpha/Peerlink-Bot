@@ -1,4 +1,4 @@
-// Experimental pinned eFootball 11.1.1 client with the original NullDrv backend.
+// Pinned eFootball client with the original NullDrv backend.
 // Install before NativeActivity startup. This does not modify game flow,
 // native packet handling, simulation state, or input handling.
 #include <android/log.h>
@@ -12,15 +12,37 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include "executable_patch.h"
+#include "engine_version.h"
 #include "fallback_cut_clock.h"
 namespace {
 using Address = uintptr_t;
 using Init = void (*)(Address);
-constexpr Address kFactoryCall = 0x496aa4c;
-constexpr Address kNullVtable = 0x93b6e98;
-constexpr Address kNullInit = 0x4965e78;
-constexpr uint32_t kPlatformFactoryCall = 0x97fff40e;
-constexpr uint32_t kOriginalNullFactoryCall = 0x97ffebfd;
+struct RhiProfile {
+    Address factory_call, platform_factory, null_factory, null_init, null_vtable;
+    Address rhi_instance, client_initialized, client_override;
+    Address platform_slot, feature_slot, mapping_slot, null_flag_slot;
+    Address factory_allocate, factory_construct, texture_size, hud_wait;
+    Address visual_call, visual_resource, mesh_wait, texture_bind;
+    Address manager_body_first, manager_body_second, name_to_string;
+    uint32_t body_offset;
+};
+constexpr RhiProfile kRhi1111{
+    0x496aa4c, 0x4967a84, 0x4965a40, 0x4965e78, 0x93b6e98,
+    0xa0111f8, 0x9a95a70, 0x9a95a68,
+    0x99e4e30, 0x99e50e0, 0x99e50e8, 0x99e4e50,
+    0x8c1bbd0, 0x4965da0, 0x5431af8, 0x2fc27f4,
+    0x39cebfc, 0x39cf3a0, 0x39d06f4, 0x5f46d78,
+    0x39d2520, 0x39d1f34, 0x4415ac8, 0x1900,
+};
+constexpr RhiProfile kRhi1120{
+    0x4abd3ac, 0x4aba3e4, 0x4ab83a0, 0x4ab87d8, 0x964db78,
+    0xa2cbf38, 0x9d22930, 0x9d22928,
+    0x9c82908, 0x9c82bb8, 0x9c82bc0, 0x9c82c18,
+    0x8e56750, 0x4ab8700, 0x5584458, 0x300d8b8,
+    0x3aca6e0, 0x3acae84, 0x3acc1d8, 0x6099794,
+    0x3ace004, 0x3acda18, 0x456bc08, 0x1910,
+};
+const RhiProfile *profile = nullptr;
 Address engine = 0;
 Init original_init = nullptr;
 std::atomic<bool> applied{false};
@@ -41,7 +63,7 @@ bool protect(Address address, int flags) {
                     static_cast<size_t>(size), flags) == 0;
 }
 bool set_slot(Address value) {
-    auto *slot = reinterpret_cast<Address *>(engine + kNullVtable + 16);
+    auto *slot = reinterpret_cast<Address *>(engine + profile->null_vtable + 16);
     Address previous = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
     if (!protect(reinterpret_cast<Address>(slot), PROT_READ | PROT_WRITE)) {
         record_error("operation=initializer_write errno=" + std::to_string(errno));
@@ -55,179 +77,111 @@ bool set_slot(Address value) {
     record_error("operation=initializer_restore errno=" + std::to_string(error));
     return false;
 }
-bool set_code(Address offset, const uint8_t *bytes, size_t length) {
+bool set_code(Address offset, const uint32_t *words, size_t length) {
     peerlink::CodePatchFailure failure;
-    if (peerlink::replace_executable_bytes(engine + offset, bytes, length, &failure)) return true;
+    if (peerlink::replace_executable_bytes(engine + offset, words, length, &failure)) return true;
     char detail[256];
     snprintf(detail, sizeof(detail), "operation=%s offset=0x%lx errno=%d pageSize=%zu memory=anonymous_rx",
              failure.operation, static_cast<unsigned long>(offset), failure.error, failure.page_size);
     record_error(detail);
     return false;
 }
-bool set_factory(uint32_t instruction) {
-    return set_code(kFactoryCall, reinterpret_cast<const uint8_t *>(&instruction), sizeof(instruction));
+constexpr uint32_t branch(Address from, Address to, bool link = false) {
+    const auto delta = static_cast<intptr_t>(to) - static_cast<intptr_t>(from);
+    return (link ? 0x94000000 : 0x14000000) | (static_cast<uint32_t>(delta / 4) & 0x03ffffff);
 }
 
-// The two manager outfit paths compare the current body mesh's name, recolor
-// its material, then call the same mesh updater. The no-pack host can have a
-// manager actor with no body mesh. Resume at the following actor update in
-// that case, including the original cleanup of the temporary strings.
-struct OutfitLookup {
-    Address start;
-    uint32_t original[6];
-    uint32_t checked[5];
-};
-constexpr OutfitLookup kManagerOutfits[] = {
-    {0x39d2520,
-     {0xf94c8268, 0x9100a3e0, 0x910283e1, 0xf9400d08, 0xf90017e8, 0x94290d65},
-     {0xf94c8260, 0xb4000720, 0xf8418c08, 0x910283e1, 0xf90017e8}},
-    {0x39d1f34,
-     {0xf94c8268, 0x910283e0, 0x9100a3e1, 0xf9400d08, 0xf90053e8, 0x94290ee0},
-     {0xf94c8260, 0xb4000720, 0xf8418c08, 0x9100a3e1, 0xf90053e8}},
-};
-
-bool install_manager_outfit_guards() {
-    constexpr uint32_t resume_actor[] = {0xf9400268, 0xaa1303e0};
-    for (const auto &site : kManagerOutfits) {
-        if (memcmp(reinterpret_cast<const void *>(engine + site.start), site.original, sizeof(site.original)) ||
-            memcmp(reinterpret_cast<const void *>(engine + site.start + 0xe8), resume_actor, sizeof(resume_actor))) {
-            record_error("operation=manager_outfit_verify result=unexpected_instructions");
-            return false;
-        }
-    }
-    // ldr x0,[actor,#body]; cbz x0,resume_actor; ldr x8,[x0,#name]!
-    // The remaining two instructions select the original FString output and
-    // save the same FName in its stack slot. The original ToString call takes
-    // a const FName reference and only reads this field on the GameThread.
-    size_t installed_count = 0;
-    for (const auto &site : kManagerOutfits) {
-        if (!set_code(site.start, reinterpret_cast<const uint8_t *>(site.checked), sizeof(site.checked))) {
-            while (installed_count) {
-                const auto &previous = kManagerOutfits[--installed_count];
-                set_code(previous.start, reinterpret_cast<const uint8_t *>(previous.original), sizeof(previous.checked));
-            }
-            return false;
-        }
-        ++installed_count;
-    }
-    return true;
-}
-
+// Reuse the already-returned factory for the three small rendering guards.
+// Check every original instruction before changing any of these sites.
 bool install_graphics_guards() {
-    static constexpr uint8_t factory_original[] = {
-        0xfd,0x7b,0xbe,0xa9,0xf3,0x0b,0x00,0xf9,0xfd,0x03,0x00,0x91,0x00,0x2c,0x80,0x52
+    struct Patch {
+        Address offset;
+        size_t words;
+        uint32_t before[6];
+        uint32_t after[6];
+        bool sparse_only = false;
     };
-    static constexpr uint8_t original[] = {0x88,0x02,0x40,0xf9};
-    static constexpr uint8_t trampoline[] = {
-        0x54,0x00,0x00,0xb5,0x38,0x30,0x2b,0x14,0x88,0x02,0x40,0xf9,0x2c,0x30,0x2b,0x14
+    const auto &rhi = *profile;
+    const Address factory = rhi.null_factory;
+    const uint32_t visual_load = 0xf9400008 | (rhi.body_offset / 8 << 10);
+    const uint32_t manager_load = 0xf9400268 | (rhi.body_offset / 8 << 10);
+    const Patch patches[] = {
+        // Skip texture dimension queries only when the optional texture is absent.
+        {factory, 4,
+         {0xa9be7bfd, 0xf9000bf3, 0x910003fd, 0x52802c00},
+         {0xb5000054, branch(factory + 4, rhi.texture_size + 0x2c),
+          0xf9400288, branch(factory + 12, rhi.texture_size + 4)}},
+        {rhi.texture_size, 1, {0xf9400288}, {branch(rhi.texture_size, factory)}},
+        // A graphics-free host has no HUD widgets to finish loading.
+        {rhi.hud_wait, 1, {0x36000200}, {0xd503201f}},
+        // Forward material setup when the body mesh exists.
+        {factory + 16, 4,
+         {branch(factory + 16, rhi.factory_allocate, true), 0xaa0003f3,
+          branch(factory + 24, rhi.factory_construct, true), 0xaa1303e0},
+         {visual_load, 0xb4000048, branch(factory + 24, rhi.visual_resource), 0xd65f03c0}},
+        {rhi.visual_call, 1, {branch(rhi.visual_call, rhi.visual_resource, true)},
+         {branch(rhi.visual_call, factory + 16, true)}},
+        // Sparse packs leave the optional SkeletalMesh callback without a resource.
+        {rhi.mesh_wait, 1, {0x34000069}, {0x14000003}, true},
+        // Return before creating a stack frame only when the texture is absent.
+        {factory + 32, 3, {0xf9400bf3, 0xa8c27bfd, 0xd65f03c0},
+         {0xb4ffffe2, 0xd10243ff, branch(factory + 40, rhi.texture_bind + 4)}},
+        {rhi.texture_bind, 1, {0xd10243ff}, {branch(rhi.texture_bind, factory + 32)}},
+        // Manager outfit readers continue to the original actor update and cleanup
+        // when their optional body mesh is missing.
+        {rhi.manager_body_first, 6,
+         {manager_load, 0x9100a3e0, 0x910283e1, 0xf9400d08, 0xf90017e8,
+          branch(rhi.manager_body_first + 20, rhi.name_to_string, true)},
+         {manager_load & ~31U, 0xb4000720, 0xf8418c08, 0x910283e1, 0xf90017e8,
+          branch(rhi.manager_body_first + 20, rhi.name_to_string, true)}, true},
+        {rhi.manager_body_second, 6,
+         {manager_load, 0x910283e0, 0x9100a3e1, 0xf9400d08, 0xf90053e8,
+          branch(rhi.manager_body_second + 20, rhi.name_to_string, true)},
+         {manager_load & ~31U, 0xb4000720, 0xf8418c08, 0x9100a3e1, 0xf90053e8,
+          branch(rhi.manager_body_second + 20, rhi.name_to_string, true)}, true},
     };
-    static constexpr uint8_t branch[] = {0xd2,0xcf,0xd4,0x17};
-    static constexpr uint8_t hud_wait[] = {0x00,0x02,0x00,0x36};
-    static constexpr uint8_t nop[] = {0x1f,0x20,0x03,0xd5};
-    static constexpr uint8_t visual_cave_original[] = {
-        0x60,0xd8,0x0a,0x95,0xf3,0x03,0x00,0xaa,0xd2,0x00,0x00,0x94,0xe0,0x03,0x13,0xaa
-    };
-    static constexpr uint8_t visual_call_original[] = {0xe9,0x01,0x00,0x94};
-    static constexpr uint8_t visual_resource_load[] = {0x08,0x80,0x4c,0xf9};
-    static constexpr uint8_t visual_cave[] = {
-        0x08,0x80,0x4c,0xf9, // ldr x8, [x0, #0x1900]
-        0x48,0x00,0x00,0xb4, // cbz x8, return to the original caller
-        0x52,0xa6,0xc1,0x17, // b to the original visual-resource function
-        0xc0,0x03,0x5f,0xd6  // ret
-    };
-    static constexpr uint8_t visual_call[] = {0x95,0x5b,0x3e,0x94};
-    static constexpr uint8_t mesh_wait_original[] = {0x69,0x00,0x00,0x34};
-    static constexpr uint8_t mesh_wait_skip[] = {0x03,0x00,0x00,0x14};
-    static constexpr uint8_t texture_bind_original[] = {0xff,0x43,0x02,0xd1};
-    static constexpr uint8_t texture_bind_branch[] = {0x3a,0x7b,0xa8,0x17};
-    static constexpr uint8_t texture_bind_cave_original[] = {
-        0xf3,0x0b,0x40,0xf9,0xfd,0x7b,0xc2,0xa8,0xc0,0x03,0x5f,0xd6
-    };
-    static constexpr uint8_t texture_bind_cave[] = {
-        0xe2,0xff,0xff,0xb4, // cbz x2, return at 0x4965a5c
-        0xff,0x43,0x02,0xd1, // original sub sp, sp, #0x90
-        0xc5,0x84,0x57,0x14  // b original shader binder + 4
-    };
-    if (memcmp(reinterpret_cast<void *>(engine + 0x4965a40), factory_original, sizeof(factory_original)) ||
-        memcmp(reinterpret_cast<void *>(engine + 0x5431af8), original, sizeof(original)) ||
-        memcmp(reinterpret_cast<void *>(engine + 0x2fc27f4), hud_wait, sizeof(hud_wait)) ||
-        memcmp(reinterpret_cast<void *>(engine + 0x4965a50), visual_cave_original, sizeof(visual_cave_original)) ||
-        memcmp(reinterpret_cast<void *>(engine + 0x39cebfc), visual_call_original, sizeof(visual_call_original)) ||
-        memcmp(reinterpret_cast<void *>(engine + 0x39cf3dc), visual_resource_load, sizeof(visual_resource_load)) ||
-        memcmp(reinterpret_cast<void *>(engine + 0x4965a60), texture_bind_cave_original, sizeof(texture_bind_cave_original)) ||
-        memcmp(reinterpret_cast<void *>(engine + 0x5f46d78), texture_bind_original, sizeof(texture_bind_original)) ||
-        (skip_missing_mesh_wait && memcmp(reinterpret_cast<void *>(engine + 0x39d06f4), mesh_wait_original, sizeof(mesh_wait_original)))) {
+    const size_t patch_count = sizeof(patches) / sizeof(patches[0]);
+    constexpr uint32_t resume_actor[] = {0xf9400268, 0xaa1303e0};
+    if (*reinterpret_cast<const uint32_t *>(engine + rhi.visual_resource + 0x3c) != visual_load ||
+        (skip_missing_mesh_wait &&
+         (memcmp(reinterpret_cast<const void *>(engine + rhi.manager_body_first + 0xe8), resume_actor, sizeof(resume_actor)) ||
+          memcmp(reinterpret_cast<const void *>(engine + rhi.manager_body_second + 0xe8), resume_actor, sizeof(resume_actor))))) {
         record_error("operation=graphics_guard_verify result=unexpected_instructions");
         return false;
     }
-    // The original factory has already returned. Its first four instructions
-    // are now a trampoline: if the optional texture resource is missing, skip
-    // only its graphics-dimension calls; otherwise execute the original load.
-    if (!set_code(0x4965a40, trampoline, sizeof(trampoline))) return false;
-    if (!set_code(0x5431af8, branch, sizeof(branch))) {
-        set_code(0x4965a40, factory_original, sizeof(factory_original));
-        return false;
-    }
-    // The original actor only reaches this check when its match HUD is active.
-    // Its callee checks that each HUD widget finished loading; a headless bot
-    // has no HUD to load. Continue through the original actor's own event and
-    // task updates; never modify the match, players or network verdict here.
-    if (!set_code(0x2fc27f4, nop, sizeof(nop))) {
-        set_code(0x5431af8, original, sizeof(original));
-        set_code(0x4965a40, factory_original, sizeof(factory_original));
-        return false;
-    }
-    // This call loads a visual resource and updates color material values. A
-    // no-pack run crashed because its resource at x0+0x1900 was absent. Skip
-    // only this call in that case; a present resource takes the original path.
-    // The original factory already returned and its entry is the trampoline
-    // above, so its following four instructions are available as this cave.
-    if (!set_code(0x4965a50, visual_cave, sizeof(visual_cave))) {
-        set_code(0x2fc27f4, hud_wait, sizeof(hud_wait));
-        set_code(0x5431af8, original, sizeof(original));
-        set_code(0x4965a40, factory_original, sizeof(factory_original));
-        return false;
-    }
-    if (set_code(0x39cebfc, visual_call, sizeof(visual_call))) {
-        // The original readiness function waits for an asynchronous SkeletalMesh
-        // callback. With NullDrv and no extra packs, that visual callback never
-        // arrives. Skip only this mesh wait; the function still checks its
-        // other dependencies and the game itself advances the player state.
-        if (!skip_missing_mesh_wait || set_code(0x39d06f4, mesh_wait_skip, sizeof(mesh_wait_skip))) {
-            // The observed RenderThread crash at 5f46dd4 dereferences the
-            // missing texture x2+0x28. With no texture to bind on NullDrv,
-            // return before allocating the stack. Present textures replay
-            // the exact prologue and take the original binding path.
-            // This uses only the factory's unused 12-byte epilogue: the
-            // next function at 4965a6c remains untouched.
-            if (set_code(0x4965a60, texture_bind_cave, sizeof(texture_bind_cave))) {
-                if (set_code(0x5f46d78, texture_bind_branch, sizeof(texture_bind_branch))) {
-                    if (!skip_missing_mesh_wait || install_manager_outfit_guards()) return true;
-                    set_code(0x5f46d78, texture_bind_original, sizeof(texture_bind_original));
-                }
-                set_code(0x4965a60, texture_bind_cave_original, sizeof(texture_bind_cave_original));
-            }
-            if (skip_missing_mesh_wait) set_code(0x39d06f4, mesh_wait_original, sizeof(mesh_wait_original));
+    for (size_t i = 0; i < patch_count; ++i) {
+        const auto &patch = patches[i];
+        if (patch.sparse_only && !skip_missing_mesh_wait) continue;
+        if (memcmp(reinterpret_cast<const void *>(engine + patch.offset), patch.before, patch.words * sizeof(uint32_t))) {
+            record_error("operation=graphics_guard_verify result=unexpected_instructions offset=" +
+                         std::to_string(patch.offset));
+            return false;
         }
-        set_code(0x39cebfc, visual_call_original, sizeof(visual_call_original));
     }
-    set_code(0x4965a50, visual_cave_original, sizeof(visual_cave_original));
-    set_code(0x2fc27f4, hud_wait, sizeof(hud_wait));
-    set_code(0x5431af8, original, sizeof(original));
-    set_code(0x4965a40, factory_original, sizeof(factory_original));
-    return false;
+    for (size_t i = 0; i < patch_count; ++i) {
+        const auto &patch = patches[i];
+        if (patch.sparse_only && !skip_missing_mesh_wait) continue;
+        if (set_code(patch.offset, patch.after, patch.words * sizeof(uint32_t))) continue;
+        while (i) {
+            const auto &previous = patches[--i];
+            if (previous.sparse_only && !skip_missing_mesh_wait) continue;
+            set_code(previous.offset, previous.before, previous.words * sizeof(uint32_t));
+        }
+        return false;
+    }
+    return true;
 }
 void initialize_null_for_android(Address instance) {
     Init call = original_init;
     if (!call) return;
-    bool selected = instance && pointer(0xa0111f8) == instance &&
-        *reinterpret_cast<Address *>(instance) == engine + kNullVtable;
-    bool normal_client = (*reinterpret_cast<uint8_t *>(engine + 0x9a95a70) & 1) &&
-        *reinterpret_cast<uint8_t *>(engine + 0x9a95a68) == 0;
-    Address platform = pointer(0x99e4e30);
-    Address feature = pointer(0x99e50e0);
-    Address mapping = pointer(0x99e50e8);
-    Address null_flag = pointer(0x99e4e50);
+    bool selected = instance && pointer(profile->rhi_instance) == instance &&
+        *reinterpret_cast<Address *>(instance) == engine + profile->null_vtable;
+    bool normal_client = (*reinterpret_cast<uint8_t *>(engine + profile->client_initialized) & 1) &&
+        *reinterpret_cast<uint8_t *>(engine + profile->client_override) == 0;
+    Address platform = pointer(profile->platform_slot);
+    Address feature = pointer(profile->feature_slot);
+    Address mapping = pointer(profile->mapping_slot);
+    Address null_flag = pointer(profile->null_flag_slot);
     bool globals_ready = platform && feature && mapping && null_flag;
     bool restored = set_slot(reinterpret_cast<Address>(call));
     if (!selected || !normal_client || !globals_ready || !restored) {
@@ -269,22 +223,32 @@ void initialize_null_for_android(Address instance) {
 extern "C" bool peerlink_install_null_client_rhi(uintptr_t base, bool missing_match_resources) {
     if (!base) { record_error("operation=engine_base result=missing"); return false; }
     if (engine) return engine == base && skip_missing_mesh_wait == missing_match_resources && installed.load(std::memory_order_acquire);
-    auto *factory = reinterpret_cast<const uint32_t *>(base + kFactoryCall);
-    auto *slot = reinterpret_cast<const Address *>(base + kNullVtable + 16);
-    if (*factory != kPlatformFactoryCall || *slot != base + kNullInit) {
+    const int version = peerlink_engine_version();
+    const auto *selected = version == PEERLINK_ENGINE_1111 ? &kRhi1111 :
+        version == PEERLINK_ENGINE_1120 ? &kRhi1120 : nullptr;
+    if (!selected) {
+        record_error("operation=engine_version result=unsupported");
+        return false;
+    }
+    const auto *factory = reinterpret_cast<const uint32_t *>(base + selected->factory_call);
+    const auto *slot = reinterpret_cast<const Address *>(base + selected->null_vtable + 16);
+    const uint32_t platform_call = branch(selected->factory_call, selected->platform_factory, true);
+    if (*factory != platform_call || *slot != base + selected->null_init) {
         char detail[256];
         snprintf(detail, sizeof(detail), "operation=startup_verify factory=0x%x expectedFactory=0x%x initializerMatches=%d",
-                 *factory, kPlatformFactoryCall, *slot == base + kNullInit);
+                 *factory, platform_call, *slot == base + selected->null_init);
         record_error(detail);
         return false;
     }
     engine = base;
+    profile = selected;
     skip_missing_mesh_wait = missing_match_resources;
-    original_init = reinterpret_cast<Init>(base + kNullInit);
+    original_init = reinterpret_cast<Init>(base + profile->null_init);
     if (!set_slot(reinterpret_cast<Address>(&initialize_null_for_android))) {
         engine = 0; original_init = nullptr; skip_missing_mesh_wait = false; return false;
     }
-    if (set_factory(kOriginalNullFactoryCall)) {
+    const uint32_t null_call = branch(profile->factory_call, profile->null_factory, true);
+    if (set_code(profile->factory_call, &null_call, sizeof(null_call))) {
         installed.store(true, std::memory_order_release);
         __android_log_print(ANDROID_LOG_INFO, "PeerlinkEngineHost", "HEADLESS_SETUP installed=1 memory=anonymous_rx pageSize=%ld", sysconf(_SC_PAGESIZE));
         return true;
@@ -295,12 +259,12 @@ extern "C" bool peerlink_install_null_client_rhi(uintptr_t base, bool missing_ma
 }
 extern "C" bool peerlink_null_client_rhi_ready(uintptr_t base) {
     if (base != engine || !applied.load(std::memory_order_acquire)) return false;
-    Address instance = pointer(0xa0111f8);
-    Address null_flag = pointer(0x99e4e50);
-    Address feature = pointer(0x99e50e0);
-    Address platform = pointer(0x99e4e30);
+    Address instance = pointer(profile->rhi_instance);
+    Address null_flag = pointer(profile->null_flag_slot);
+    Address feature = pointer(profile->feature_slot);
+    Address platform = pointer(profile->platform_slot);
     if (!null_flag || !feature || !platform) return false;
-    return instance && *reinterpret_cast<Address *>(instance) == engine + kNullVtable &&
+    return instance && *reinterpret_cast<Address *>(instance) == engine + profile->null_vtable &&
         *reinterpret_cast<uint8_t *>(null_flag) == 0 &&
         *reinterpret_cast<uint32_t *>(feature) == 1 &&
         *reinterpret_cast<uint32_t *>(platform) == 24;

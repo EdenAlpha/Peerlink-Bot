@@ -1,8 +1,10 @@
 package com.peerlink.app.bot
 
-/** Original 11.1.1 table names/strides at libUE4 +0xcd5f20/+0xcd5fd0.
- * Only used with the engine pinned by EngineRuntime.ENGINE_SHA256. */
+/** Record layouts from the verified 11.1.1 and 11.2.0 Android executables. */
 internal object GameDatabaseSchema {
+    const val LEGACY_VERSION = "11.1.1"
+    const val CURRENT_VERSION = "11.2.0"
+
     val strides = linkedMapOf(
         "Ball.bin" to 188,
         "BallCondition.bin" to 8,
@@ -49,8 +51,21 @@ internal object GameDatabaseSchema {
         "Playstyle.bin" to 4,
         "PlayerSkill.bin" to 4,
     )
-    fun validate(name: String, bytes: Int): Int {
-        val stride = requireNotNull(strides[name]) { "Unexpected database table $name" }
+    private val updatedStrides = strides + mapOf(
+        "CompetitionUnit.bin" to 2704,
+        "Country.bin" to 1628,
+        "Team.bin" to 1736,
+    )
+    val extraTables = setOf("Combination.bin", "SpecialPlayerAssignmentKind.bin", "TeamColor.bin")
+
+    fun stridesFor(engineVersion: String): Map<String, Int> = when (engineVersion) {
+        LEGACY_VERSION -> strides
+        CURRENT_VERSION -> updatedStrides
+        else -> throw IllegalArgumentException("Unsupported eFootball database version $engineVersion")
+    }
+
+    fun validate(name: String, bytes: Int, engineVersion: String = LEGACY_VERSION): Int {
+        val stride = requireNotNull(stridesFor(engineVersion)[name]) { "Unexpected database table $name" }
         require(bytes >= 0 && bytes % stride == 0) { "Invalid decoded length for $name: $bytes, record stride $stride" }
         return bytes / stride
     }

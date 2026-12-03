@@ -142,4 +142,15 @@ class GameFileIntegrityTest {
             catch (expected: IllegalArgumentException) { }
         }
     }
+
+    @Test fun updatedDatabaseSchemaUsesTheThreeChangedRecordSizes() {
+        val updated = GameDatabaseSchema.CURRENT_VERSION
+        assertEquals(44, GameDatabaseSchema.stridesFor(updated).size)
+        assertEquals(82, GameDatabaseSchema.validate("CompetitionUnit.bin", 221728, updated))
+        assertEquals(219, GameDatabaseSchema.validate("Country.bin", 356532, updated))
+        assertEquals(984, GameDatabaseSchema.validate("Team.bin", 1708224, updated))
+        assertThrows(IllegalArgumentException::class.java) {
+            GameDatabaseSchema.validate("Team.bin", 1708224)
+        }
+    }
 }
