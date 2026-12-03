@@ -11,6 +11,7 @@
 #include <mutex>
 #include <string>
 #include <sys/mman.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 #include "executable_patch.h"
 #include "engine_version.h"
@@ -46,6 +47,9 @@ constexpr RhiProfile kRhi1120{
 // This is a different global from GUsingNullRHI. The original NullDrv
 // initializer sets it, and render resources require it to remain set.
 constexpr Address kRhiInitializedSlot1120 = 0x9c82c18;
+constexpr Address kAndroidWindowUnlock1120 = 0x28beb30;
+constexpr Address kAndroidWindowReady1120 = 0x9d127fc;
+constexpr Address kAndroidGameThreadId1120 = 0xa264c90;
 const RhiProfile *profile = nullptr;
 Address engine = 0;
 Init original_init = nullptr;
@@ -100,6 +104,42 @@ uint32_t checked_branch(Address from, Address to) {
     const auto delta = static_cast<intptr_t>(to) - static_cast<intptr_t>(from);
     if ((delta % 4) || delta < -range || delta >= range) return 0;
     return branch(from, to);
+}
+
+// The Android renderer factory normally releases the window lock before it
+// returns. Our NullDrv factory replaces that call, so use the game's original
+// release on the same GameThread once the headless patches are installed.
+bool verify_updated_window_release() {
+    constexpr uint32_t original[] = {
+        0x9003a2a8, 0x9003a2a0, 0x911f5000,
+        0x52800029, 0x391ff109, 0x15965f0b,
+    };
+    if (std::memcmp(reinterpret_cast<const void *>(engine + kAndroidWindowUnlock1120),
+                    original, sizeof(original))) {
+        record_error("operation=window_release_verify result=unexpected_instructions");
+        return false;
+    }
+    const auto game_thread = *reinterpret_cast<const uint32_t *>(engine + kAndroidGameThreadId1120);
+    const long caller = syscall(SYS_gettid);
+    const auto ready = *reinterpret_cast<const uint8_t *>(engine + kAndroidWindowReady1120);
+    if (!game_thread || caller <= 0 || static_cast<unsigned long>(caller) != game_thread || ready != 0) {
+        record_error("operation=window_release_verify result=unexpected_thread_or_state");
+        return false;
+    }
+    return true;
+}
+
+bool release_updated_android_window() {
+    // The verified six-instruction helper tail-calls pthread_mutex_unlock,
+    // whose AArch64 return register carries the unlock result.
+    using Unlock = int (*)();
+    const int result = reinterpret_cast<Unlock>(engine + kAndroidWindowUnlock1120)();
+    if (result != 0 || *reinterpret_cast<const uint8_t *>(engine + kAndroidWindowReady1120) != 1) {
+        record_error("operation=window_release result=failed code=" + std::to_string(result));
+        return false;
+    }
+    __android_log_print(ANDROID_LOG_INFO, "PeerlinkEngineHost", "ANDROID_WINDOW_RELEASED version=11.2.0");
+    return true;
 }
 
 // On 11.2.0 a deferred render-target update can arrive when either of the
@@ -314,11 +354,17 @@ void initialize_null_for_android(Address instance) {
     bool profile_matches = *reinterpret_cast<uint32_t *>(platform) == 24 &&
         *reinterpret_cast<uint32_t *>(feature) == 1 && table[1] == 24 &&
         (!updated || *reinterpret_cast<uint8_t *>(initialized) == 1);
-    if (profile_matches && install_graphics_guards()) {
+    const bool window_ready = profile_matches && (!updated || verify_updated_window_release());
+    if (window_ready && install_graphics_guards()) {
         // Keep normal client/UI logic enabled. Actual rendering still uses
         // the verified original NullDrv vtable.
         *reinterpret_cast<uint8_t *>(null_flag) = 0;
         if (skip_missing_mesh_wait) peerlink::install_fallback_cut_clock(engine);
+        if (updated && !release_updated_android_window()) {
+            *reinterpret_cast<uint8_t *>(null_flag) = 1;
+            failed.store(true, std::memory_order_release);
+            return;
+        }
         applied.store(true, std::memory_order_release);
     } else {
         if (!profile_matches) record_error("operation=android_profile_verify result=mismatch");

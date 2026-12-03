@@ -1,10 +1,14 @@
 package com.peerlink.app.bot
 
 import android.os.SystemClock
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -60,6 +64,15 @@ class UpdatedEngineStartupPhoneTest {
             assertTrue("Engine stopped after resume: ${labStartupInfo(base)}", labApplicationReady(base))
             assertEquals(labHeadlessDiagnostics(), 1, labHeadlessState(base))
             Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_RESUME_READY")
+            if (InstrumentationRegistry.getArguments().getString("gracefulClose") == "true") {
+                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_CLOSE_START")
+                host.close()
+                val mainThreadAvailable = CountDownLatch(1)
+                Handler(Looper.getMainLooper()).post { mainThreadAvailable.countDown() }
+                assertTrue("Offscreen host did not close within 15 seconds",
+                    mainThreadAvailable.await(15, TimeUnit.SECONDS))
+                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_CLOSE_COMPLETE")
+            }
         } finally {
             // This disposable test runs the engine in the instrumentation
             // process. Production stops that isolated process on service
