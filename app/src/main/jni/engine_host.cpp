@@ -188,7 +188,7 @@ uintptr_t session_manager() {
     return provider ? *reinterpret_cast<uintptr_t *>(provider + 0x100) : 0;
 }
 uintptr_t turn_service() {
-    uintptr_t services = entry<uintptr_t (*)()>(0x7e0afbc)();
+    uintptr_t services = entry<uintptr_t (*)()>(build_offset(0x7e0afbc, 0x7fc99b8))();
     return services ? *reinterpret_cast<uintptr_t *>(services + 0x50) : 0;
 }
 bool begin_introduction(uint32_t peer, uint32_t connecting_start) {
@@ -1732,12 +1732,12 @@ JNIEXPORT jbyteArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeTurnR
     TaskLock lock;
     uintptr_t turn = turn_service();
     if (!lock.manager || !turn) return nullptr;
-    // The original request preparer at 0x7e90154 uses exactly these getters.
-    EngineString parameter = entry<EngineString (*)(uintptr_t)>(0x7e23024)(turn);
+    // Both builds' original request preparers use these version-specific getters.
+    EngineString parameter = entry<EngineString (*)(uintptr_t)>(build_offset(0x7e23024, 0x7fe1b10))(turn);
     const auto *raw = reinterpret_cast<const unsigned char *>(&parameter);
     size_t size = (raw[0] & 1) ? parameter.words[1] : raw[0] >> 1;
     const auto *text = (raw[0] & 1) ? reinterpret_cast<const unsigned char *>(parameter.words[2]) : raw + 1;
-    uint32_t limit = entry<uint32_t (*)(uintptr_t)>(0x7e23220)(turn);
+    uint32_t limit = entry<uint32_t (*)(uintptr_t)>(build_offset(0x7e23220, 0x7fe1d0c))(turn);
     jbyteArray result = nullptr;
     if (text && size && size <= 1024) {
         std::vector<unsigned char> bytes(size + 4);
@@ -1782,14 +1782,14 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeConfigu
     // The original response callback takes these owned parsed response DTOs.
     // It copies the account/certificate and selects the original TLS endpoints.
     alignas(8) unsigned char account[0x850]{};
-    auto construct = entry<void (*)(void *, const char *, size_t)>(0x2f3877c);
+    auto construct = entry<void (*)(void *, const char *, size_t)>(build_offset(0x2f3877c, 0x2f8378c));
     construct(account, id.data(), id.size());
     construct(account + 0x18, password.data(), password.size());
     construct(account + 0x30, origin.data(), origin.size());
     memcpy(account + 0x48, certificate.data(), certificate.size());
     *reinterpret_cast<uint32_t *>(account + 0x848) = 2048;
     *reinterpret_cast<uint32_t *>(account + 0x84c) = static_cast<uint32_t>(certificate.size());
-    entry<void (*)(const void *)>(0x7e903dc)(account);
+    entry<void (*)(const void *)>(build_offset(0x7e903dc, 0x804f1ec))(account);
     for (size_t offset : {size_t(0), size_t(0x18), size_t(0x30)})
         destroy_string(*reinterpret_cast<EngineString *>(account + offset));
     std::vector<TurnServerRow> rows(inputs.size());
@@ -1800,9 +1800,9 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeConfigu
         construct(&rows[i].address, inputs[i].address.data(), inputs[i].address.size());
     }
     TurnServerRow *begin = rows.data(), *end = begin + rows.size();
-    entry<void (*)(TurnServerRow **, TurnServerRow **)>(0x7e902ec)(&begin, &end);
+    entry<void (*)(TurnServerRow **, TurnServerRow **)>(build_offset(0x7e902ec, 0x804f0fc))(&begin, &end);
     for (auto &row : rows) destroy_string(row.address);
-    uintptr_t list = entry<uintptr_t (*)(uintptr_t)>(0x7e23468)(turn);
+    uintptr_t list = entry<uintptr_t (*)(uintptr_t)>(build_offset(0x7e23468, 0x7fe1f54))(turn);
     bool accepted = list && *reinterpret_cast<uintptr_t *>(list) != *reinterpret_cast<uintptr_t *>(list + 8);
     __android_log_print(ANDROID_LOG_INFO, TAG, "original TURN configuration accepted=%u", accepted);
     return accepted ? JNI_TRUE : JNI_FALSE;
@@ -2063,6 +2063,18 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_
         JNIEnv *env, jobject self, jlong base, jlong uid) {
     if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return 0;
     return Java_com_peerlink_app_bot_EngineRuntime_nativeStart(env, self, base, uid);
+}
+
+JNIEXPORT jbyteArray JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labTurnRequest(
+        JNIEnv *env, jobject self, jlong base) {
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return nullptr;
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeTurnRequest(env, self, base);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labConfigureTurn(
+        JNIEnv *env, jobject self, jlong base, jbyteArray input) {
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeConfigureTurn(env, self, base, input);
 }
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labConfigureServerSettings(

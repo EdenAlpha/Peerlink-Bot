@@ -30,6 +30,8 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labApplyUpdatedArchive(base: Long, expectedPlayers: Int): Int
     private external fun labConfigureLocalDiscovery(base: Long, address: String): Boolean
     private external fun labStartClient(base: Long, uid: Long): Long
+    private external fun labTurnRequest(base: Long): ByteArray?
+    private external fun labConfigureTurn(base: Long, input: ByteArray): Boolean
     private external fun labConfigureServerSettings(base: Long, revision: Boolean, protocol: String,
         online: String, thresholds: IntArray): Boolean
     private external fun labServerSettingsState(base: Long): IntArray?
@@ -41,6 +43,10 @@ class UpdatedEngineStartupPhoneTest {
         assumeTrue(context.packageName.endsWith(".enginetest"))
         val args = InstrumentationRegistry.getArguments()
         val combinedRoom = args.getString("combinedRoom") == "true"
+        val verifyTurn = args.getString("verifyTurn") == "true"
+        check(!verifyTurn || (combinedRoom && args.getString("verifySquad") == "true")) {
+            "A transport test requires a room and verified squad"
+        }
         if (combinedRoom) {
             check(args.getString("updatedArchive") == "true" &&
                 args.getString("localDiscovery") == "true" && args.getString("localClient") == "true") {
@@ -133,7 +139,26 @@ class UpdatedEngineStartupPhoneTest {
             }
             if (session != null) {
                 UpdatedRoomLab.create(session.second)
+                if (verifyTurn) {
+                    val settings = MatchServerSettings.fromResponse(session.second.step("CMD_GET_SERVER_ENV"))
+                    assertTrue("Updated engine rejected the live server's match settings",
+                        labConfigureServerSettings(base, settings.revisionCheck, settings.protocolOptions,
+                            settings.onlineOptions, settings.slowdownThresholds.toIntArray()))
+                    Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_LIVE_SERVER_SETTINGS_READY")
+                }
                 if (args.getString("verifySquad") == "true") UpdatedRoomLab.verifyOwnedSquad(session.second)
+                if (verifyTurn) {
+                    assertNull("A different engine base must be rejected", labTurnRequest(base + 4))
+                    val request = requireNotNull(labTurnRequest(base)) { "Updated engine supplied no transport request" }
+                    assertFalse("An empty transport configuration must be rejected", labConfigureTurn(base, byteArrayOf()))
+                    val flow = BotMatchFlow(session.second, session.second, BotMatchFlow.SquadSource { emptyList() })
+                    val response = flow.turnServerList(session.second, request)
+                    assertEquals("Server rejected the updated engine's transport request", "NOERR", response["result"])
+                    val input = TurnConfiguration.encode(response)
+                    assertFalse("A different engine base must be rejected", labConfigureTurn(base + 4, input))
+                    assertTrue("Updated engine rejected the server's transport configuration", labConfigureTurn(base, input))
+                    Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_LIVE_TURN_CONFIGURATION_READY")
+                }
                 assertTrue("Engine stopped while creating the room", labApplicationReady(base))
                 assertEquals(labHeadlessDiagnostics(), 1, labHeadlessState(base))
                 Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_AND_GATE_ROOM_READY")
