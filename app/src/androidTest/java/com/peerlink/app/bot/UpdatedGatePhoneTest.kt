@@ -21,9 +21,10 @@ class UpdatedGatePhoneTest {
         assumeTrue(InstrumentationRegistry.getArguments().getString("liveGate") == "true")
         val version = InstrumentationRegistry.getArguments().getString("testClientVersion") ?: GateCodec.CLIENT_VERSION
         check(version in setOf("6.1.1", "6.2.0"))
+        val keyword = testKeyword(version)
         val existing = BotIdentity.load(context)
         if (existing != null) {
-            verifyLogin(existing, version)
+            verifyLogin(existing, version, keyword)
             return
         }
         val create = GateCaptures.decodeBody(GateCaptures.CREATE_USER_BODY_HEX)
@@ -42,7 +43,7 @@ class UpdatedGatePhoneTest {
         create["session_id"] = ""
         create["rqid"] = 1_000_000L + random.nextInt(4_000_000)
         create["client_version"] = version
-        create["s_keyword"] = GateCodec.sKeyword(version)
+        create["s_keyword"] = keyword
         val response = if (version == GateCodec.CLIENT_VERSION) KgsGate(BotIdentity(0, "")).sendRaw(create)
             else sendCandidate(create, version)
         val result = safeResult(response["result"])
@@ -57,17 +58,29 @@ class UpdatedGatePhoneTest {
             entryInfoJson = if (entryInfo.isEmpty()) "" else BotSquad.mapToJson(entryInfo))
         // Keep this test-only identity even if login needs further work.
         BotIdentity.save(context, identity)
-        verifyLogin(identity, version)
+        verifyLogin(identity, version, keyword)
     }
 
-    private fun verifyLogin(identity: BotIdentity, version: String) {
+    /** The updated value is opt-in and exists only in this disposable test. */
+    private fun testKeyword(version: String): String {
+        val enabled = InstrumentationRegistry.getArguments().getString("testUpdatedKeyword") == "true"
+        if (!enabled) return GateCodec.sKeyword(version)
+        check(version == "6.2.0")
+        val constant = "4tuVmmFB".toByteArray(Charsets.US_ASCII)
+        val input = version.toByteArray(Charsets.US_ASCII)
+        return String(ByteArray(constant.size) { i ->
+            (constant[i].toInt() xor input[i % input.size].toInt()).toByte()
+        }, Charsets.ISO_8859_1)
+    }
+
+    private fun verifyLogin(identity: BotIdentity, version: String, keyword: String) {
         val loggedIn = try {
             if (version == GateCodec.CLIENT_VERSION) KgsGate(identity).login()["result"] == "NOERR"
             else {
                 val login = GateCaptures.decodeBody(GateCaptures.LOGIN_BODY_HEX)
                 login["rqid"] = 1_000_000L + SecureRandom().nextInt(4_000_000)
                 login["client_version"] = version
-                login["s_keyword"] = GateCodec.sKeyword(version)
+                login["s_keyword"] = keyword
                 login["user_id"] = identity.userId
                 login["auth_code"] = identity.authCode
                 login["session_id"] = ""

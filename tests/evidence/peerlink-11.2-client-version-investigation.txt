@@ -19,3 +19,17 @@ ERR_DEFCLIENTVER. Thus using 6.2.0 alone did not make this request work. This
 result does not identify which other request field or server condition is
 responsible, and it does not establish whether an existing bot login fails.
 Production compatibility remains guarded until the gate and room flow work.
+
+Follow-up, 2026-12-03: the 11.1.0 baseline builder at 0x7e46854 references
+the documented obfuscated keyword constant at 0x9932ab0. The corresponding
+11.2.0 builder is at 0x8005520 and references its constant at 0x9bcef90. The
+builders and decoders were compared against the pinned binaries. The baseline
+decodes to the previously known value; the 11.2.0 value decodes to 4tuVmmFB.
+
+In an account-free test on the GitHub runner, two CMD_GET_SERVER_ENV requests
+used version 6.2.0 and the 11.2.0 user agent. With the old keyword the server
+returned ERR_DEFCLIENTVER / CIYU-. With the newly decoded keyword it returned
+NOERR. Each request had a fresh request ID. These observations demonstrate
+that the old keyword is rejected by this endpoint and the updated keyword is
+accepted there; they do not establish successful bot account creation, login,
+room creation or synchronized gameplay.
