@@ -383,11 +383,26 @@ int prepare_channel_inputs(uint32_t peer, const char *squad_path, uint32_t home)
     if (home != g_uid && home != peer) return -106;
     if (g_channel_peer) return g_channel_peer == peer && g_channel_home == home ? 1 : -104;
     uint32_t away = home == g_uid ? peer : g_uid;
-    uintptr_t root = entry<uintptr_t (*)()>(0x7a87db8)();
+    uintptr_t root = entry<uintptr_t (*)()>(build_offset(0x7a87db8, 0x7c46718))();
     if (!root || !*reinterpret_cast<uintptr_t *>(root + 0x20)) return -100;
-    int result = peerlink_squad_import(g_base, 0, g_uid, squad_path);
+    int result;
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1120) {
+#ifdef PEERLINK_ENGINE_LAB
+        result = peerlink_squad_metadata_install_1120_lab(g_base, 0, g_uid, squad_path);
+#else
+        return -107;
+#endif
+    } else result = peerlink_squad_import(g_base, 0, g_uid, squad_path);
     if (result > 0 && !peerlink_lab_uid_participants(g_base, home, away, g_uid)) result = -101;
-    if (result > 0) result = peerlink_player_cache_import(g_base, g_uid, squad_path);
+    if (result > 0) {
+        if (peerlink_engine_version() == PEERLINK_ENGINE_1120) {
+#ifdef PEERLINK_ENGINE_LAB
+            result = peerlink_player_cache_1120_lab(g_base, g_uid, squad_path, 1);
+#else
+            return -107;
+#endif
+        } else result = peerlink_player_cache_import(g_base, g_uid, squad_path);
+    }
     if (result > 0 && !peerlink_original_online_inputs_v224(g_base, home, away)) result = -102;
     if (result > 0) { g_channel_peer = peer; g_channel_home = home; g_squad_path = squad_path; }
     return result;
@@ -879,14 +894,14 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativePrepare
         TaskLock lock;
         uintptr_t manager = session_manager();
         if (lock.manager && manager) {
-            entry<void (*)(uintptr_t)>(0x2f39738)(manager);
+            entry<void (*)(uintptr_t)>(build_offset(0x2f39738, 0x2f84748))(manager);
             uintptr_t session = *reinterpret_cast<uintptr_t *>(manager + 0x38);
             // GameDataConnection asks this session for its negotiated
             // configuration. Creating it while connecting yields an error
             // and the original model tears itself down on its next frame.
-            result = session && entry<uint32_t (*)(uintptr_t)>(0x7cedee8)(session) == 4 ?
+            result = session && entry<uint32_t (*)(uintptr_t)>(build_offset(0x7cedee8, 0x7eac8c8))(session) == 4 ?
                 prepare_channel_inputs(static_cast<uint32_t>(peer), path, static_cast<uint32_t>(home)) : -105;
-            entry<void (*)(uintptr_t)>(0x8c1f0d0)(manager + 8);
+            entry<void (*)(uintptr_t)>(build_offset(0x8c1f0d0, 0x8e59c50))(manager + 8);
         }
     }
     env->ReleaseStringUTFChars(squad, path);
@@ -2203,6 +2218,12 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTe
         JNIEnv *env, jobject self, jlong base, jlong peer, jlong connecting_start) {
     if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
     return Java_com_peerlink_app_bot_EngineRuntime_nativeOpenSession(env, self, base, peer, connecting_start);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labPrepareChannels(
+        JNIEnv *env, jobject self, jlong base, jlong peer, jlong home, jstring squad) {
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
+    return Java_com_peerlink_app_bot_EngineRuntime_nativePrepareChannels(env, self, base, peer, home, squad);
 }
 
 JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labSnapshot(

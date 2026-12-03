@@ -139,3 +139,20 @@ UPDATED_ENGINE_SYNTHETIC_PLAYER_CACHE_READY players=80 parameters_each=149
 
 This verifies local fixture insertion and lookup, not team transmission,
 original match setup, gameplay, or authenticated server transport.
+
+The same two-engine local relay then exercised the 11.2 channel-preparation
+path with a different synthetic 40-player squad on each engine. Each engine
+rejected channel construction before its base session connected, accepted
+the version-specific squad and participant inputs afterward, and reported
+native state 4 for its base session and both match-data channels. All three
+states on both engines remained 4 after a five-second hold:
+
+UPDATED_PAIR_CHANNEL_PREPARE_A_READY
+UPDATED_PAIR_CHANNEL_PREPARE_B_READY
+UPDATED_PAIR_CHANNEL_STATES a=4,4,4 b=4,4,4
+UPDATED_PAIR_DATA_CHANNELS_CONNECTED_HELD
+
+Android reported OK (1 test). This uses local synthetic identities and the
+fallback transport; authenticated TURN, server connection reporting, team
+data receipt, the full match-start flow, and stock-game gameplay remain
+unverified. The production app still refuses 11.2.0.

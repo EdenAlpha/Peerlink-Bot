@@ -39,6 +39,7 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labBeginIntroduction(base: Long, peer: Long, connectingStart: Long): Boolean
     private external fun labTransportIoReady(base: Long): Int
     private external fun labOpenSession(base: Long, peer: Long, connectingStart: Long): Boolean
+    private external fun labPrepareChannels(base: Long, peer: Long, home: Long, path: String): Boolean
     private external fun labSnapshot(base: Long): LongArray?
     private external fun labConfigureServerSettings(base: Long, revision: Boolean, protocol: String,
         online: String, thresholds: IntArray): Boolean
@@ -57,9 +58,11 @@ class UpdatedEngineStartupPhoneTest {
         val verifyTurn = args.getString("verifyTurn") == "true"
         val secondEngine = args.getString("secondEngine") == "true"
         val connectTwo = args.getString("connectTwo") == "true"
+        val verifyDataChannels = args.getString("verifyDataChannels") == "true"
         check(args.getString("verifyLivePlayerCache") != "true" || args.getString("verifyLiveSquadMetadata") == "true") {
             "A player-cache test requires the synthetic live-team lab"
         }
+        check(!verifyDataChannels || connectTwo) { "A data-channel test requires two connected engines" }
         check(!connectTwo || secondEngine) { "A connection test requires two engines" }
         if (secondEngine) {
             check(!combinedRoom && args.getString("updatedArchive") == "true" &&
@@ -261,6 +264,16 @@ class UpdatedEngineStartupPhoneTest {
                     labBeginIntroduction(base, 457, timestamp))
                 assertTrue("Engine stopped after synthetic peer setup", labApplicationReady(base))
                 Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_SYNTHETIC_PEER_INPUT_READY")
+                if (verifyDataChannels) {
+                    val fixture = File.createTempFile("premature-squad-", ".dto", context.cacheDir)
+                    try {
+                        fixture.writeBytes(SquadInput.encode(syntheticSquad(), 123L, GameDatabaseSchema.CURRENT_VERSION))
+                        assertFalse("An unconnected engine must reject early channel construction",
+                            labPrepareChannels(base, 456, 123, fixture.absolutePath))
+                    } finally {
+                        fixture.delete()
+                    }
+                }
                 if (args.getString("verifySessionInput") == "true") {
                     assertEquals(-1, labTransportIoReady(base + 4))
                     val ioDeadline = SystemClock.elapsedRealtime() + 60_000
@@ -293,6 +306,11 @@ class UpdatedEngineStartupPhoneTest {
                             KgsGate.NatProfile.NAT_P2P_A, "::", 0, "::", 0, 0))
                         assertTrue("Second engine rejected synthetic peer input", EngineHost.setPeers(peerRecord))
                         assertTrue("Second engine rejected synthetic introduction", EngineHost.beginIntroduction(123, timestamp))
+                        if (verifyDataChannels) {
+                            val squad = SquadInput.encode(syntheticSquad(1), 456L, GameDatabaseSchema.CURRENT_VERSION)
+                            assertFalse("The second unconnected engine must reject early channel construction",
+                                EngineHost.prepareChannels(123, squad, 123))
+                        }
                         val otherDeadline = SystemClock.elapsedRealtime() + 60_000
                         var otherIo = EngineHost.transportIoReady()
                         while (otherIo == 0 && SystemClock.elapsedRealtime() < otherDeadline) {
@@ -327,6 +345,46 @@ class UpdatedEngineStartupPhoneTest {
                             Log.i("PeerlinkUpdatedEngineTest", "UPDATED_TWO_ENGINES_PACKETS_EXCHANGED")
                             if (firstState[2] == 4L && secondState[2] == 4L) {
                                 Log.i("PeerlinkUpdatedEngineTest", "UPDATED_TWO_ENGINES_SESSION_CONNECTED")
+                            }
+                            if (verifyDataChannels) {
+                                assertEquals("The first base session did not connect", 4L, firstState[2])
+                                assertEquals("The second base session did not connect", 4L, secondState[2])
+                                val squadA = SquadInput.encode(syntheticSquad(), 123L, GameDatabaseSchema.CURRENT_VERSION)
+                                val squadB = SquadInput.encode(syntheticSquad(1), 456L, GameDatabaseSchema.CURRENT_VERSION)
+                                val fixture = File.createTempFile("synthetic-pair-squad-", ".dto", context.cacheDir)
+                                try {
+                                    fixture.writeBytes(squadA)
+                                    assertFalse(labPrepareChannels(base + 4, 456, 123, fixture.absolutePath))
+                                    assertFalse(labPrepareChannels(base, 456, 999, fixture.absolutePath))
+                                    Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_CHANNEL_PREPARE_A_START")
+                                    assertTrue("The first engine rejected its team/channel input",
+                                        labPrepareChannels(base, 456, 123, fixture.absolutePath))
+                                    Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_CHANNEL_PREPARE_A_READY")
+                                    assertTrue("The second engine rejected its team/channel input",
+                                        EngineHost.prepareChannels(123, squadB, 123))
+                                    Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_CHANNEL_PREPARE_B_READY")
+                                    val channelDeadline = SystemClock.elapsedRealtime() + 60_000
+                                    firstState = requireNotNull(labSnapshot(base))
+                                    secondState = EngineHost.snapshot().values
+                                    fun ready(state: LongArray) = state[2] == 4L && state[3] == 4L && state[4] == 4L
+                                    while ((!ready(firstState) || !ready(secondState)) &&
+                                        SystemClock.elapsedRealtime() < channelDeadline) {
+                                        Thread.sleep(500)
+                                        firstState = requireNotNull(labSnapshot(base))
+                                        secondState = EngineHost.snapshot().values
+                                    }
+                                    Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_CHANNEL_STATES " +
+                                        "a=${firstState[2]},${firstState[3]},${firstState[4]} " +
+                                        "b=${secondState[2]},${secondState[3]},${secondState[4]}")
+                                    assertTrue("Updated engines did not establish both data channels",
+                                        ready(firstState) && ready(secondState))
+                                    Thread.sleep(5_000)
+                                    assertTrue("The first updated engine lost its data channels", ready(requireNotNull(labSnapshot(base))))
+                                    assertTrue("The second updated engine lost its data channels", ready(EngineHost.snapshot().values))
+                                    Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_DATA_CHANNELS_CONNECTED_HELD")
+                                } finally {
+                                    fixture.delete()
+                                }
                             }
                         }
                     }
