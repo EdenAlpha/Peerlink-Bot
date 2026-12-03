@@ -43,6 +43,7 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labUserSync(base: Long, start: Boolean): Int
     private external fun labContextProbe(base: Long): Int
     private external fun labBindLoginUid(base: Long): Int
+    private external fun labMatchResources(base: Long): Int
     private external fun labSnapshot(base: Long): LongArray?
     private external fun labConfigureServerSettings(base: Long, revision: Boolean, protocol: String,
         online: String, thresholds: IntArray): Boolean
@@ -66,6 +67,7 @@ class UpdatedEngineStartupPhoneTest {
         val verifyUserSync = args.getString("verifyUserSync") == "true"
         val inspectMatchContext = args.getString("inspectMatchContext") == "true"
         val bindLoginUid = args.getString("bindLoginUid") == "true"
+        val verifyMatchResources = args.getString("verifyMatchResources") == "true"
         check(args.getString("verifyLivePlayerCache") != "true" || args.getString("verifyLiveSquadMetadata") == "true") {
             "A player-cache test requires the synthetic live-team lab"
         }
@@ -74,6 +76,7 @@ class UpdatedEngineStartupPhoneTest {
         check(!verifyUserSync || verifyMetadata) { "A user-sync test requires initial metadata" }
         check(!inspectMatchContext || verifyUserSync) { "A context inspection requires completed user synchronization" }
         check(!bindLoginUid || inspectMatchContext) { "A login ID test requires context inspection" }
+        check(!verifyMatchResources || bindLoginUid) { "A match-resource test requires the login ID check" }
         check(!connectTwo || secondEngine) { "A connection test requires two engines" }
         if (secondEngine) {
             check(!combinedRoom && args.getString("updatedArchive") == "true" &&
@@ -452,6 +455,18 @@ class UpdatedEngineStartupPhoneTest {
                                                     assertEquals(2, labBindLoginUid(base))
                                                     assertEquals(2, EngineHost.bindLoginUidLab())
                                                     Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_LOGIN_IDS_BOUND")
+                                                    if (verifyMatchResources) {
+                                                        assertEquals(-1, labMatchResources(base + 4))
+                                                        Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_MATCH_RESOURCES_A_START")
+                                                        assertEquals("The first engine could not initialize match resources", 1, labMatchResources(base))
+                                                        Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_MATCH_RESOURCES_A_READY")
+                                                        assertEquals("The second engine could not initialize match resources", 1, EngineHost.matchResourcesLab())
+                                                        assertEquals(2, labMatchResources(base))
+                                                        assertEquals(2, EngineHost.matchResourcesLab())
+                                                        assertTrue("The first engine stopped during match-resource initialization", labApplicationReady(base))
+                                                        assertTrue("The second engine stopped during match-resource initialization", EngineHost.isReady)
+                                                        Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_MATCH_RESOURCES_READY")
+                                                    }
                                                 }
                                             }
                                         }

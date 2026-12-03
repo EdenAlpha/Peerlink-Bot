@@ -298,6 +298,7 @@ object EngineHost {
         Bundle().apply { putBoolean("start", start) }).getInt("state", -1)
     internal fun contextProbeLab(): Int = request(EngineProtocol.LAB_CONTEXT_PROBE).getInt("state", -1)
     internal fun bindLoginUidLab(): Int = request(EngineProtocol.LAB_BIND_LOGIN_UID).getInt("state", -1)
+    internal fun matchResourcesLab(): Int = request(EngineProtocol.LAB_MATCH_RESOURCES).getInt("state", -1)
     internal fun configureServerSettings(settings: MatchServerSettings): Boolean = request(EngineProtocol.SERVER_SETTINGS,
         Bundle().apply {
             putBoolean("revisionCheck", settings.revisionCheck)
@@ -420,6 +421,7 @@ internal object EngineProtocol {
     const val LAB_USER_SYNC = 25
     const val LAB_CONTEXT_PROBE = 26
     const val LAB_BIND_LOGIN_UID = 27
+    const val LAB_MATCH_RESOURCES = 28
     const val NATIVE_STATE = 101
     const val DIAGNOSTIC = 102
     const val ROUND_ENDED = 103

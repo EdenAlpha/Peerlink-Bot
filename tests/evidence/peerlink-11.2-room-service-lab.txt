@@ -228,3 +228,17 @@ UPDATED_PAIR_CONTEXT_FLAGS a=7 b=7
 UPDATED_PAIR_LOGIN_IDS_BOUND
 
 Android reported OK (1 test). Full match context and gameplay remain untested.
+
+The opt-in two-engine test next called the pinned 11.2 equivalent of the
+old host's post-user-sync match initialization and controller discovery,
+then sent one neutral input to each private engine's own queue. Both calls
+returned, repeated calls were idempotent, and both engines remained ready:
+
+UPDATED_PAIR_MATCH_RESOURCES_A_READY
+UPDATED_PAIR_MATCH_RESOURCES_READY
+
+Android reported OK (1 test). A signed-binary comparison found matching
+normalized routine structure for the old and updated initializers,
+controller discovery and input dispatch. This is initialization only; it
+does not prove that match assets loaded, player controls work, or kickoff was
+reached. The lab still contains some older game resources.

@@ -128,6 +128,9 @@ bool observe_settings_sync(uintptr_t task) {
 }
 bool g_preview_proceeded = false;
 bool g_controller_scanned = false;
+#ifdef PEERLINK_ENGINE_LAB
+bool g_lab_match_resources_ready = false;
+#endif
 int g_eager_memory_release = 0;
 uint32_t g_channel_peer = 0;
 uint32_t g_channel_home = 0;
@@ -370,7 +373,7 @@ bool input_event(JNIEnv *env, jobject event, bool motion) {
     const auto convert = motion ? from_motion : from_key;
     const AInputEvent *native = convert ? convert(env, event) : nullptr;
     bool ok = native && release && !env->ExceptionCheck();
-    if (ok) { entry<void (*)(const AInputEvent *)>(0x677264c)(native); release(native); }
+    if (ok) { entry<void (*)(const AInputEvent *)>(build_offset(0x677264c, 0x68c5124))(native); release(native); }
     env->DeleteLocalRef(event);
     return ok;
 }
@@ -2260,6 +2263,30 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeBindLoginUi
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labBindLoginUid(
         JNIEnv *env, jobject self, jlong base) {
     return Java_com_peerlink_app_bot_EngineRuntime_nativeBindLoginUidLab(env, self, base);
+}
+
+// Exercise the old host's original post-user-sync initialization, using the
+// mapped 11.2 routines and the disposable engine's own input queue.
+JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeMatchResourcesLab(
+        JNIEnv *env, jobject, jlong base) {
+    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client ||
+        !g_channel_peer || !g_user_sync_task || g_match_stage) return -1;
+    TaskLock lock;
+    if (!lock.manager) return -2;
+    const uintptr_t task = attached_task(lock.manager, g_user_sync_task, g_base + 0x9ba9370);
+    if (!task || *reinterpret_cast<uint32_t *>(task + 0x70) != 4) return -3;
+    if (g_lab_match_resources_ready) return 2;
+    entry<void (*)()>(0x6bf0b58)();
+    entry<void (*)()>(0x68c5a94)();
+    if (env->ExceptionCheck() || !neutral_event(env)) return -4;
+    g_controller_scanned = true;
+    g_lab_match_resources_ready = true;
+    return 1;
+}
+
+JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labMatchResources(
+        JNIEnv *env, jobject self, jlong base) {
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeMatchResourcesLab(env, self, base);
 }
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labConfigureLocalDiscovery(
