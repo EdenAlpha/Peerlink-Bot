@@ -587,6 +587,7 @@ class BotEngineService : Service() {
             automaticPlay = false
             pollTask?.cancel(false)
             performanceHints?.update(0)
+            matchPriority.update(0, SystemClock.elapsedRealtime())
             stopPlaying()
             // A checksum stop can occur inside the normal five-second sample
             // interval. Export its exact comparison even if throttled state
