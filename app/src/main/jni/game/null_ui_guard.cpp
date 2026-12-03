@@ -4,6 +4,7 @@
 #include <android/log.h>
 #include <atomic>
 #include <cerrno>
+#include <cstddef>
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
@@ -89,6 +90,87 @@ bool set_code(Address offset, const uint32_t *words, size_t length) {
 constexpr uint32_t branch(Address from, Address to, bool link = false) {
     const auto delta = static_cast<intptr_t>(to) - static_cast<intptr_t>(from);
     return (link ? 0x94000000 : 0x14000000) | (static_cast<uint32_t>(delta / 4) & 0x03ffffff);
+}
+
+uint32_t checked_branch(Address from, Address to) {
+    constexpr intptr_t range = 1 << 27;
+    const auto delta = static_cast<intptr_t>(to) - static_cast<intptr_t>(from);
+    if ((delta % 4) || delta < -range || delta >= range) return 0;
+    return branch(from, to);
+}
+
+// On 11.2.0 a deferred render-target update can arrive when either of the
+// two render textures is absent. The native function has already unlinked
+// the pending update by this point. Follow its own bookkeeping cleanup in
+// that case; otherwise execute the displaced ADRP and continue unchanged.
+bool install_updated_mip_guard() {
+    constexpr Address site_offset = 0x614d3c4;
+    constexpr Address cleanup_offset = 0x614d53c;
+    constexpr Address page_offset = 0x9c87000;
+    constexpr uint32_t expected[] = {
+        0x91018260, 0xf9002be8, 0x97fffb22, // unlink deferred update
+        0xd001d9c8, 0x9101a3e0, 0x9100e3e2, 0xaa1403e1, 0xf947a108, 0xf9400103,
+    };
+    constexpr uint32_t cleanup[] = {0x394163e8, 0x35000248};
+    if (std::memcmp(reinterpret_cast<const void *>(engine + site_offset - 12), expected, sizeof(expected)) ||
+        std::memcmp(reinterpret_cast<const void *>(engine + cleanup_offset), cleanup, sizeof(cleanup))) {
+        record_error("operation=mip_guard_verify result=unexpected_instructions");
+        return false;
+    }
+    const long size = sysconf(_SC_PAGESIZE);
+    if (size < 4096 || size > 65536 || (size & (size - 1))) {
+        record_error("operation=mip_guard_page_size result=invalid");
+        return false;
+    }
+    constexpr Address range = 1U << 27;
+    const Address site = engine + site_offset;
+    const Address margin = static_cast<Address>(size);
+    if (site <= range || site > UINTPTR_MAX - range) {
+        record_error("operation=mip_guard_range result=invalid");
+        return false;
+    }
+    void *page = peerlink::reserve_writable_page(site - range + margin, site + range - margin,
+                                                static_cast<size_t>(size));
+    if (page == MAP_FAILED) {
+        record_error("operation=mip_guard_mapping errno=" + std::to_string(errno));
+        return false;
+    }
+    const Address entry = reinterpret_cast<Address>(page);
+    struct Code {
+        uint32_t words[8];
+        Address original_page;
+    };
+    static_assert(offsetof(Code, original_page) == 32);
+    const uint32_t enter = checked_branch(site, entry);
+    const Code code{{
+        0xf9402e68, // ldr x8, [x19, #0x58]
+        0xb4000088, // cbz x8, missing
+        0xf9400a68, // ldr x8, [x19, #0x10]
+        0xb4000048, // cbz x8, missing
+        0x14000002, // b present
+        checked_branch(entry + 20, engine + cleanup_offset),
+        0x58000048, // present: ldr x8, [pc, #8]
+        checked_branch(entry + 28, site + 4),
+    }, engine + page_offset};
+    if (!enter || !code.words[5] || !code.words[7]) {
+        munmap(page, static_cast<size_t>(size));
+        record_error("operation=mip_guard_branch result=out_of_range");
+        return false;
+    }
+    std::memcpy(page, &code, sizeof(code));
+    if (mprotect(page, static_cast<size_t>(size), PROT_READ | PROT_EXEC)) {
+        const int error = errno;
+        munmap(page, static_cast<size_t>(size));
+        record_error("operation=mip_guard_execute errno=" + std::to_string(error));
+        return false;
+    }
+    __builtin___clear_cache(static_cast<char *>(page), static_cast<char *>(page) + sizeof(code));
+    if (!set_code(site_offset, &enter, sizeof(enter))) {
+        munmap(page, static_cast<size_t>(size));
+        return false;
+    }
+    __android_log_print(ANDROID_LOG_INFO, "PeerlinkEngineHost", "MIP_GUARD installed=1 version=11.2.0");
+    return true;
 }
 
 // Reuse the already-returned factory for the three small rendering guards.
@@ -177,6 +259,14 @@ bool install_graphics_guards() {
         if ((patch.sparse_only && !skip_missing_mesh_wait) || (patch.updated_only && !updated)) continue;
         if (set_code(patch.offset, patch.after, patch.words * sizeof(uint32_t))) continue;
         while (i) {
+            const auto &previous = patches[--i];
+            if ((previous.sparse_only && !skip_missing_mesh_wait) || (previous.updated_only && !updated)) continue;
+            set_code(previous.offset, previous.before, previous.words * sizeof(uint32_t));
+        }
+        return false;
+    }
+    if (updated && skip_missing_mesh_wait && !install_updated_mip_guard()) {
+        for (size_t i = patch_count; i > 0;) {
             const auto &previous = patches[--i];
             if ((previous.sparse_only && !skip_missing_mesh_wait) || (previous.updated_only && !updated)) continue;
             set_code(previous.offset, previous.before, previous.words * sizeof(uint32_t));
