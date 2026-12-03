@@ -88,3 +88,14 @@ UPDATED_ENGINE_CONNECTION_SNAPSHOT_READY
 
 This snapshot intentionally omits unverified 11.2 match, player, and ball
 fields and refuses use after native match setup begins.
+
+The test app subsequently started two separate 11.2 engine processes on one
+disposable phone. Both loaded the pinned update, used the same local
+discovery service, accepted synthetic peer records and session inputs, and
+remained running. Android reported OK (1 test):
+
+UPDATED_SECOND_ENGINE_READY
+UPDATED_TWO_ENGINES_SESSION_INPUT_READY
+
+The two synthetic endpoints were not connected to one another; this verifies
+coexistence and session-input acceptance, not network exchange or gameplay.
