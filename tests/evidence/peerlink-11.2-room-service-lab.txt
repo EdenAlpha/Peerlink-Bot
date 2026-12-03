@@ -78,3 +78,13 @@ UPDATED_ENGINE_SYNTHETIC_SESSION_INPUT_READY
 
 The synthetic opponent did not run a second engine. A successful session
 input is not a completed connection or a playable match.
+
+The same synthetic-session test then read the lab-only 11.2 pre-match
+connection snapshot three times. It verified a running engine, preserved the
+unavailable SDK verdict as unavailable, and rejected a mismatched engine
+base. Android reported OK (1 test):
+
+UPDATED_ENGINE_CONNECTION_SNAPSHOT_READY
+
+This snapshot intentionally omits unverified 11.2 match, player, and ball
+fields and refuses use after native match setup begins.
