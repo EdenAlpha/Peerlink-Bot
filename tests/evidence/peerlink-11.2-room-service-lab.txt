@@ -1,0 +1,16 @@
+Disposable Android test phone, 2026-12-03.
+
+An isolated test app with explicit 11.2 engine-lab guards called the normal
+BotRoomService.createRoom backend, using a disposable bot identity and the
+hash-verified 11.2 game executable and downloaded player-data archive.
+The backend returned a non-empty server room number, the separate bot engine
+remained running, and the room driver applied server match settings and the
+authenticated transport configuration. Android reported OK (1 test):
+
+LAB_ROOM_BACKEND_CREATED
+LAB_ROOM_BACKEND_TRANSPORT_READY
+
+The test phone contained some older staged game asset packs. No opponent joined
+and no gameplay was attempted. The unmodified production app still rejects
+11.2 until the remaining compatibility work is verified. This lab result is
+not a match or a user-facing APK release.
