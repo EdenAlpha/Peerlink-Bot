@@ -157,7 +157,7 @@ internal object EngineRuntime {
             return false
         }
         val selectedPack = try {
-            GameDatabaseUpdate.selectedPack(app)
+            GameDatabaseUpdate.selectedPack(app, installation.versionName)
         } catch (error: Exception) {
             startupRetryable = false
             report(error.message ?: "PeerLink could not check its saved eFootball data.")

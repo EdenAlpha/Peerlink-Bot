@@ -2,6 +2,7 @@ package com.peerlink.app.ui
 
 import android.content.Context
 import android.net.Uri
+import com.peerlink.app.bot.GameDatabaseSchema
 import com.peerlink.app.bot.GameDatabaseUpdate
 import com.peerlink.app.core.AppState
 import com.peerlink.app.play.PlayRoomController
@@ -36,7 +37,7 @@ internal object BotDataSelection {
         val app = context.applicationContext
         io.launch {
             selection.value = try {
-                BotDataState(pack = GameDatabaseUpdate.selectedPack(app))
+                BotDataState(pack = GameDatabaseUpdate.selectedPack(app, GameDatabaseSchema.LEGACY_VERSION))
             } catch (error: Exception) {
                 AppState.appendLog("[BOT-FILES] SAVED_DATABASE_SELECTION unreadable=${error.javaClass.simpleName}")
                 BotDataState(invalid = true, error = "PeerLink couldn't verify its saved update.")

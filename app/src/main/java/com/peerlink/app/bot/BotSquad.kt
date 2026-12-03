@@ -92,26 +92,13 @@ object BotSquad {
      * when a squad exists afterwards.
      */
     fun ensure(gate: KgsGate, entryInfoJson: String): Boolean {
-        var r = check(gate)
-        if (r == "NOERR") return true
-        if (r != "ERR_NOT_ENOUGH_PLAYER_IN_SQUAD") {
-            log("squad check -> $r (unexpected)")
-            return false
+        val available = ensureSquadAvailability(entryInfoJson.isNotEmpty(), { check(gate) }) {
+            val entryInfo = runCatching { jsonToMap(JSONObject(entryInfoJson)) }.getOrNull()
+                ?: throw KgsGate.GateException("The saved bot roster could not be read. The bot account was kept.")
+            setFromEntryInfo(gate, entryInfo)
         }
-        if (entryInfoJson.isBlank()) {
-            log("no stored roster for this account -- it cannot be bootstrapped")
-            return false
-        }
-        val ei = runCatching { jsonToMap(JSONObject(entryInfoJson)) }.getOrNull()
-        if (ei == null) {
-            log("stored roster failed to parse")
-            return false
-        }
-        r = setFromEntryInfo(gate, ei)
-        if (r != "NOERR") return false
-        r = check(gate)
-        log("squad after bootstrap -> $r")
-        return r == "NOERR"
+        if (!available) log("no stored roster for this account -- it cannot be bootstrapped")
+        return available
     }
 
     // -- org.json -> plain maps ------------------------------------------------

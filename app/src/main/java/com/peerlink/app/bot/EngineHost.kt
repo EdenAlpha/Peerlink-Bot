@@ -203,7 +203,7 @@ object EngineHost {
     internal fun reuseForInstallation(owner: Context, installation: EngineBridge.GameInstallation, uid: Long): Boolean =
         synchronized(preparation) {
             if (!isReady) return false
-            val selected = GameDatabaseUpdate.selectedPack(owner)?.fingerprint?.sha256
+            val selected = GameDatabaseUpdate.selectedPack(owner, installation.versionName)?.fingerprint?.sha256
             EngineBridge.checkInstallation(owner, installation)
             if (isPreparedFor(installation, uid, selected)) return true
             finishRound("bot_session_inputs_changed")
@@ -233,7 +233,7 @@ object EngineHost {
     internal fun prepare(owner: Context, uid: Long, installation: EngineBridge.GameInstallation): Boolean = synchronized(preparation) {
         try {
             EngineBridge.checkInstallation(owner, installation)
-            val selected = GameDatabaseUpdate.selectedPack(owner)?.fingerprint?.sha256
+            val selected = GameDatabaseUpdate.selectedPack(owner, installation.versionName)?.fingerprint?.sha256
             if (isReady) return isPreparedFor(installation, uid, selected)
             startupRetryable = true
             engineInstallation = installation

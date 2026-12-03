@@ -42,9 +42,29 @@ class GameDatabaseUpdateTest {
         assertArrayEquals(original, target.readBytes())
         assertTrue(audit.any { it.contains("status=staged") })
         assertEquals(current, replacement.inputStream().use { GameDatabaseUpdate.save(it, source, supported) })
-        assertEquals(current, GameDatabaseUpdate.selectedPack(source, supported))
+        assertEquals(current, GameDatabaseUpdate.selectedPack(source, supported, GameDatabaseSchema.LEGACY_VERSION))
         assertEquals(current, GameDatabaseUpdate.stage(source, root, supported, audit::add))
         assertArrayEquals(replacement, target.readBytes())
+    }
+
+    @Test fun newerEngineIgnoresTheSavedLegacyPackWithoutChangingIt() {
+        val source = File(temporary.root, "imported.cpk")
+        replacement.inputStream().use { GameDatabaseUpdate.save(it, source, supported) }
+
+        assertNull(GameDatabaseUpdate.selectedPack(source, supported, GameDatabaseSchema.CURRENT_VERSION))
+        assertArrayEquals(replacement, source.readBytes())
+        assertEquals(current, GameDatabaseUpdate.selectedPack(source, supported, GameDatabaseSchema.LEGACY_VERSION))
+    }
+
+    @Test fun unsupportedEngineVersionsCannotSelectSavedData() {
+        val source = File(temporary.root, "imported.cpk").apply { writeBytes(original.reversedArray()) }
+
+        assertNull(GameDatabaseUpdate.selectedPack(source, supported, GameDatabaseSchema.CURRENT_VERSION))
+        for (version in listOf(null, "11.3.0")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                GameDatabaseUpdate.selectedPack(source, supported, version)
+            }
+        }
     }
 
     @Test fun missingOrInvalidInputCannotActivateTheUpdate() {

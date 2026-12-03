@@ -31,62 +31,63 @@ object BotRoomService : BotRoomBackend {
 
     override suspend fun createRoom(ctx: Context, allowResourceDownload: Boolean, verifyEngine: ((Int) -> Unit)?,
                                     onMatchStarting: (() -> Unit)?): String {
-        EngineBridge.requireSupportedInstallation(ctx)
-        val loaded = BotIdentity.load(ctx)
-        val identity = if (loaded != null) loaded else {
-            // First room on this phone: mint the bot's account (the mint.py
-            // port), verify it with the proven login, keep it in app-private
-            // prefs. One tap, nothing to type.
-            AppState.appendLog("[BOT-MINT ] no bot account yet -- creating one")
-            val minted = BotMinter.mint()
-                ?: throw KgsGate.GateException(
-                    "Couldn't create the bot account (Konami's gate refused the " +
-                        "sign-up). Try once more -- if it keeps failing, watch the " +
-                        "log for [BOT-MINT] lines."
-                )
-            BotIdentity.save(ctx, minted)
-            minted
-        }
-
-        // The bot declares the translated endpoint at the gate (real LAN
-        // host, fabricated .53.2 reflexive -- the address the game punches).
-        // Reserve a distinct UDP endpoint and capture the real host BEFORE
-        // constructing the gate's immutable NAT profile.
-        BotMode.prepareEndpoint(ctx)
-        var gate = KgsGate(identity, BotMode.declaredProfile())
-        gate.login()
-
-        // SQUAD GUARD (T5 proof, 2026-10-15): a minted account without a
-        // squad row cannot ready (ERR_EMPTY/PNPS-). Older bot accounts that
-        // were minted before the roster bootstrap existed have no squad and
-        // no stored roster -- they cannot be repaired, so replace them with
-        // a freshly minted, squad-bootstrapped account, automatically.
-        if (!BotSquad.ensure(gate, identity.entryInfoJson)) {
-            AppState.appendLog(
-                "[BOT-SQUAD ] bot account has no usable squad -- minting a replacement")
-            BotIdentity.clear(ctx)
-            BotMode.stop()
-            val fresh = BotMinter.mint()
-                ?: throw KgsGate.GateException(
-                    "The old bot account has no squad and its replacement was " +
-                        "refused -- try once more; the log shows the mint lines."
-                )
-            BotIdentity.save(ctx, fresh)
-            BotMode.ensureStarted(ctx, fresh.userId)
-            gate = KgsGate(fresh, BotMode.declaredProfile())
-            gate.login()
-        }
-        val identityInUse = BotIdentity.load(ctx) ?: identity
-
-        // Step 1: fixed fabricated pair (game .53.1 / bot .53.2).
-        // Step 2: the bot's T7 beats start here and keep running; the mode
-        // marker is persisted so a restarted VPN service comes back as a
-        // bot-mode session instead of failing the peer-mode requirements.
-        BotMode.ensureStarted(ctx, identityInUse.userId)
-        PeerBotService.start(ctx, "")
-        PeerBotService.status("Preparing the bot simulation")
+        val installation = EngineBridge.requireSupportedInstallation(ctx)
         var roomOpened = false
+        var botServiceStarted = false
         try {
+            val loaded = BotIdentity.load(ctx)
+            val identity = if (loaded != null) loaded else {
+                // First room on this phone: mint the bot's account (the mint.py
+                // port), verify it with the proven login, keep it in app-private
+                // prefs. One tap, nothing to type.
+                AppState.appendLog("[BOT-MINT ] no bot account yet -- creating one")
+                val minted = BotMinter.mint()
+                    ?: throw KgsGate.GateException(
+                        "Couldn't create the bot account (Konami's gate refused the " +
+                            "sign-up). Try once more -- if it keeps failing, watch the " +
+                            "log for [BOT-MINT] lines."
+                    )
+                BotIdentity.save(ctx, minted)
+                minted
+            }
+
+            // The bot declares the translated endpoint at the gate (real LAN
+            // host, fabricated .53.2 reflexive -- the address the game punches).
+            // Reserve a distinct UDP endpoint and capture the real host BEFORE
+            // constructing the gate's immutable NAT profile.
+            BotMode.prepareEndpoint(ctx)
+            var gate = KgsGate(identity, BotMode.declaredProfile())
+            gate.login()
+
+            // SQUAD GUARD (T5 proof, 2026-10-15): a minted account without a
+            // squad row cannot ready (ERR_EMPTY/PNPS-). Older bot accounts that
+            // were minted before the roster bootstrap existed have no squad and
+            // no stored roster -- they cannot be repaired, so replace them with
+            // a freshly minted, squad-bootstrapped account, automatically.
+            if (!BotSquad.ensure(gate, identity.entryInfoJson)) {
+                AppState.appendLog(
+                    "[BOT-SQUAD ] bot account has no usable squad -- minting a replacement")
+                BotMode.stop()
+                val fresh = BotMinter.mint()
+                    ?: throw KgsGate.GateException(
+                        "The old bot account has no squad and its replacement was " +
+                            "refused. The old bot account was kept; the log shows the mint lines."
+                    )
+                BotMode.ensureStarted(ctx, fresh.userId)
+                gate = KgsGate(fresh, BotMode.declaredProfile())
+                gate.login()
+                BotIdentity.save(ctx, fresh)
+            }
+            val identityInUse = BotIdentity.load(ctx) ?: identity
+
+            // Step 1: fixed fabricated pair (game .53.1 / bot .53.2).
+            // Step 2: the bot's T7 beats start here and keep running; the mode
+            // marker is persisted so a restarted VPN service comes back as a
+            // bot-mode session instead of failing the peer-mode requirements.
+            BotMode.ensureStarted(ctx, identityInUse.userId)
+            botServiceStarted = true
+            PeerBotService.start(ctx, "")
+            PeerBotService.status("Preparing the bot simulation")
             check(EngineBridge.ensureEngineForSession(ctx, allowResourceDownload)) {
                 EngineHost.lastError.ifBlank { "The bot simulation could not start" }
             }
@@ -100,12 +101,13 @@ object BotRoomService : BotRoomBackend {
             }
 
             val savedDatabaseSha256 = EngineHost.savedDatabaseSha256
-            check(savedDatabaseSha256 == GameDatabaseUpdate.selectedPack(ctx)?.fingerprint?.sha256) {
+            check(savedDatabaseSha256 == GameDatabaseUpdate.selectedPack(ctx, installation.versionName)?.fingerprint?.sha256) {
                 "The selected eFootball data changed. Try creating a room again."
             }
             if (savedDatabaseSha256 != null) {
                 check(EngineHost.verifySavedDatabase()) { "The saved update was no longer active in the bot." }
             }
+            EngineBridge.checkInstallation(ctx, installation)
             val r = gate.createRoom()
             if (r["result"] == "_NO_ENDPOINT") {
                 throw KgsGate.GateException("Bot endpoint not set -- bot mode must declare the fabricated " +
@@ -119,18 +121,19 @@ object BotRoomService : BotRoomBackend {
             val rid = ((r["room_id"] as? Map<*, *>)?.get("id") as? Number)?.toLong() ?: 0L
             if (rid <= 0L) throw KgsGate.GateException("Room opened without a valid matchmaking ID.")
             PeerBotService.start(ctx, num)
-            startGameVpn(ctx)
             check(BotMatchDriver.start(gate, rid, num, onMatchStarting) { active ->
                 if (EngineBridge.ensureEngineForSession(ctx, allowResourceDownload, active)) null
                 else EngineHost.lastError.ifBlank { "The bot engine could not restart." }.also {
                     check(EngineHost.startupRetryable) { it }
                 }
             }) { "The previous bot room is still stopping" }
+            startGameVpn(ctx)
             roomOpened = true
             return num
         } finally {
             if (!roomOpened) {
-                PeerBotService.stop(ctx)
+                if (botServiceStarted) PeerBotService.stop(ctx)
+                PeerSlot.disarm("room_setup_failed")
                 BotMode.stop()
             }
         }
