@@ -64,6 +64,21 @@ class EngineSnapshotTest {
         assertFalse(EngineSnapshot(fields).needsMatchCpu(played = false, terminal = false))
         assertFalse(EngineSnapshot(fields).needsMatchCpu(played = true, terminal = true))
     }
+    @Test fun performanceHintsFollowLivePlayThroughRestartAndHalftime() {
+        val fields = state().copyOf(35)
+        fields[30] = 120
+        assertTrue(EngineSnapshot(fields).needsMatchHints(played = false, terminal = false))
+        fields[30] = 0
+        assertFalse(EngineSnapshot(fields).needsMatchHints(played = false, terminal = false))
+        for ((outer, core) in listOf(20L to 54L, 17L to 108L, 21L to 54L, 17L to 54L)) {
+            fields[8] = outer
+            fields[9] = core
+            assertTrue(EngineSnapshot(fields).needsMatchHints(played = true, terminal = false))
+        }
+        assertFalse(EngineSnapshot(fields).needsMatchHints(played = true, terminal = true))
+        fields[2] = 0
+        assertFalse(EngineSnapshot(fields).needsMatchHints(played = true, terminal = false))
+    }
     @Test fun recordedLoadedPitchStillWaitingAtFrameZeroCannotAuthorizePass() {
         // Physical 5.0.23: outer17/core54, 22 players, ball at centre and
         // controllers enabled, but commandFrame0/missingMask2/tickGate0.

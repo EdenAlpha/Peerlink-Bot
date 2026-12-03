@@ -280,10 +280,11 @@ class BotEngineService : Service() {
         val state = EngineSnapshot(values)
         val playing = enteredGameplay || state.matchConstructed
         val tid = values.getOrNull(33) ?: 0L
-        val needsMatchCpu = state.needsMatchCpu(enteredGameplay, reportedRoundEnd != null || pollTask?.isCancelled == true)
+        val matchEnded = reportedRoundEnd != null || pollTask?.isCancelled == true
+        val needsMatchCpu = state.needsMatchCpu(enteredGameplay, matchEnded)
         matchPriority.update(if (needsMatchCpu) tid.toInt() else 0, now)
         if (EngineRuntime.gameplayTimingAvailable) {
-            val needsHints = needsMatchCpu && state.matchConstructed && state.commandFrame > 0
+            val needsHints = state.needsMatchHints(enteredGameplay, matchEnded)
             performanceHints?.update(if (needsHints) tid.toInt() else 0)
         }
         val sampleMemory = now >= nextMemorySample

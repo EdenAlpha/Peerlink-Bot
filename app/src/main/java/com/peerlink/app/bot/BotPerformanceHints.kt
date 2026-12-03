@@ -12,20 +12,17 @@ import kotlin.math.abs
 @RequiresApi(31)
 internal class BotPerformanceHints(private val context: Context) {
     private val reporter = Executors.newSingleThreadExecutor { Thread(it, "bot-performance-hints") }
-    @Volatile private var activeToken = 0L
+    @Volatile private var requestId = 0L
     private var selectedTid = 0
     private var closed = false
 
     @Synchronized
     fun update(tid: Int) {
         if (closed || selectedTid == tid) return
+        val request = ++requestId
+        if (selectedTid > 0) nativeSelectThread(0)
         selectedTid = tid
-        activeToken = 0L
-        val token = nativeSelectThread(tid)
-        if (tid > 0) {
-            activeToken = token
-            reporter.execute { reportFrames(tid, token) }
-        }
+        if (tid > 0) reporter.execute { reportFrames(tid, request) }
     }
 
     @Synchronized
@@ -37,14 +34,17 @@ internal class BotPerformanceHints(private val context: Context) {
     }
 
     @Synchronized
-    private fun cancelSampling(token: Long) {
-        if (activeToken != token) return
-        activeToken = 0
-        nativeSelectThread(0)
+    private fun startSampling(tid: Int, request: Long): Long =
+        if (requestId == request) nativeSelectThread(tid) else 0L
+
+    @Synchronized
+    private fun cancelSampling(request: Long) {
+        if (requestId == request) nativeSelectThread(0)
     }
 
-    private fun reportFrames(tid: Int, token: Long) {
-        if (activeToken != token) return
+    private fun reportFrames(tid: Int, request: Long) {
+        if (requestId != request) return
+        var token = 0L
         var session: PerformanceHintManager.Session? = null
         var target = 0L
         var targetUpdatedAt = 0L
@@ -57,12 +57,20 @@ internal class BotPerformanceHints(private val context: Context) {
                 EngineRuntime.journal("BOT_CPU_HINT status=unavailable tid=$tid reason=no_device_session")
                 return
             }
-            val timedReport = if (Build.VERSION.SDK_INT >= 35) TimedReport() else null
+            var timedReport = if (Build.VERSION.SDK_INT >= 35) {
+                try {
+                    TimedReport()
+                } catch (_: LinkageError) {
+                    null
+                }
+            } else null
             val work = LongArray(3)
             val tids = intArrayOf(tid)
-            while (activeToken == token) {
+            token = startSampling(tid, request)
+            if (token == 0L) return
+            while (requestId == request) {
                 val result = nativeWaitForWork(token, work)
-                if (result == STOPPED || activeToken != token) break
+                if (result == STOPPED || requestId != request) break
                 if (result == IDLE) {
                     if (session != null) {
                         session.close()
@@ -76,7 +84,8 @@ internal class BotPerformanceHints(private val context: Context) {
                 }
                 val (start, elapsed, budget) = work
                 val now = System.nanoTime()
-                if (now - start - elapsed > maxOf(budget * 4, 250_000_000L)) continue
+                val expiry = start + elapsed + maxOf(budget * 4, 250_000_000L)
+                if (now > expiry) continue
                 if (session == null) {
                     session = manager.createHintSession(tids, budget)
                     if (session == null) {
@@ -88,7 +97,7 @@ internal class BotPerformanceHints(private val context: Context) {
                     EngineRuntime.journal("BOT_CPU_HINT status=session_open tid=$tid targetNs=$target " +
                         "preferredUpdateNs=$preferredRate")
                 }
-                if (activeToken != token) break
+                if (requestId != request) break
                 // UE can smooth its frame cap every tick. Small fluctuations
                 // should not keep resetting Android's reporting batches.
                 if (abs(target - budget) >= target / 20 && now - targetUpdatedAt >= 250_000_000L) {
@@ -96,17 +105,35 @@ internal class BotPerformanceHints(private val context: Context) {
                     target = budget
                     targetUpdatedAt = now
                 }
-                if (activeToken != token) break
-                if (timedReport != null) timedReport.send(session, start, elapsed)
-                else session.reportActualWorkDuration(elapsed)
+                if (requestId != request) break
+                // Session creation and target changes can take long enough for
+                // a previously fresh measurement to expire.
+                if (System.nanoTime() > expiry) continue
+                if (timedReport != null) {
+                    try {
+                        timedReport.send(session, start, elapsed)
+                    } catch (_: LinkageError) {
+                        // API 35's WorkDuration overload is feature-flagged.
+                        // The scalar API has been public since Android 12.
+                        timedReport = null
+                        EngineRuntime.journal("BOT_CPU_HINT status=scalar_fallback tid=$tid")
+                        if (requestId != request) break
+                        if (System.nanoTime() > expiry) continue
+                        session.reportActualWorkDuration(elapsed)
+                    }
+                } else {
+                    session.reportActualWorkDuration(elapsed)
+                }
                 if (++samplesSent == 1L) {
                     EngineRuntime.journal("BOT_CPU_HINT status=sample_sent tid=$tid targetNs=$target actualNs=$elapsed")
                 }
             }
         } catch (error: RuntimeException) {
             EngineRuntime.journal("BOT_CPU_HINT status=failed tid=$tid error=${error.javaClass.simpleName}")
+        } catch (error: LinkageError) {
+            EngineRuntime.journal("BOT_CPU_HINT status=unavailable tid=$tid error=${error.javaClass.simpleName}")
         } finally {
-            cancelSampling(token)
+            if (token != 0L) cancelSampling(request)
             runCatching { session?.close() }
             if (samplesSent > 0) EngineRuntime.journal("BOT_CPU_HINT status=closed tid=$tid samplesSent=$samplesSent")
         }

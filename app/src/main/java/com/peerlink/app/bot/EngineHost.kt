@@ -390,6 +390,8 @@ data class EngineSnapshot(val values: LongArray) {
     val matchConstructed get() = field(8) == 17L && field(9) == 54L && field(10) == 22L
     internal fun needsMatchCpu(played: Boolean, terminal: Boolean): Boolean =
         !terminal && roundEnd == null && (matchConstructed || played && connected)
+    internal fun needsMatchHints(played: Boolean, terminal: Boolean): Boolean =
+        connected && (played || commandFrame > 0) && needsMatchCpu(played, terminal)
     val matchAtBreak get() = connected && field(8) == 21L && field(9) == 54L && field(10) == 22L
     val halftimeMenu get() = field(32).toInt()
     val halftimeCanConfirm get() = matchAtBreak && (halftimeMenu == 3 || halftimeMenu == 5)
