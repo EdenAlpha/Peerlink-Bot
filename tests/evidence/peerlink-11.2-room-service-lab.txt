@@ -206,3 +206,15 @@ The isolated two-engine fixture also passed binding and idempotence on both
 sides. A guarded automatic startup integration has been prepared in the lab;
 it still needs its own phone test. These observations identify a missing
 match-context prerequisite, not proof that every loading issue is resolved.
+
+The guarded automatic 11.2 lab startup integration was then tested with the
+same authenticated disposable-room backend. Before any manual binding, the
+probe reported flags 7: the SDK and login object already agreed on the bot's
+ID. Repeating the bind returned the existing-ID result without changing it.
+Android reported OK (1 test):
+
+LAB_ROOM_BACKEND_CONTEXT_FLAGS flags=7
+LAB_ROOM_BACKEND_LOGIN_ID_BOUND previousEmpty=false
+
+This remains isolated to the engine-test build. It does not establish that a
+real opponent or complete match will connect or run.
