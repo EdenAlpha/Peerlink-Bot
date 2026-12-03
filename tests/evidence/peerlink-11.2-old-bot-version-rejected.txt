@@ -1,0 +1,7 @@
+Disposable PeerLink bot-account creation test against the live gate
+Old bot client version: 6.1.1; new phone game: 11.2.0.
+No owner account or account transfer was used.
+12-03 12:05:29.293 97777 32285 I PeerlinkUpdatedGateTest: BOT_ACCOUNT_CREATE_RESULT ERR_DEFCLIENTVER
+FAILURES!!!
+Tests run: 1,  Failures: 1
+This observes the creation endpoint; it does not by itself prove the old version is rejected at an existing bot login.
