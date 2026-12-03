@@ -25,3 +25,12 @@ LAB_ROOM_BUTTON_BOT_WAITING
 
 This used the same test-only 11.2 guards and partially staged assets. No
 opponent joined; the UI test does not establish match compatibility.
+
+A separate server test then created a room with the disposable bot identity,
+created a second disposable bot, and exercised the join-request/seat flow.
+The server reported two seats occupied and Android reported OK (1 test):
+
+LAB_ROOM_JOIN seats=2
+
+Neither bot was the user's eFootball account. This verified server seating,
+not an eFootball client joining or a match starting.
