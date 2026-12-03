@@ -114,7 +114,7 @@ class KgsGate(
     )
 
     /** Public ladder step: envelope for [msgid] merged with [extra], sent. */
-    fun step(msgid: String, extra: LinkedHashMap<String, Any?> = linkedMapOf()): LinkedHashMap<String, Any?> {
+    @Synchronized fun step(msgid: String, extra: LinkedHashMap<String, Any?> = linkedMapOf()): LinkedHashMap<String, Any?> {
         val m = envelope(msgid)
         m.putAll(extra)
         return send(m)

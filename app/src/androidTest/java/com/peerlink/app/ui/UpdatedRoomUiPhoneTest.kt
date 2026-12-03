@@ -15,16 +15,23 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.peerlink.app.BuildConfig
 import com.peerlink.app.bot.BotIdentity
+import com.peerlink.app.bot.BotMatchFlow
+import com.peerlink.app.bot.BotMinter
+import com.peerlink.app.bot.BotMode
 import com.peerlink.app.bot.BotPacketCounts
 import com.peerlink.app.bot.BotRoomService
 import com.peerlink.app.bot.EngineHost
+import com.peerlink.app.bot.GateProtocol
 import com.peerlink.app.bot.GameDatabaseSchema
 import com.peerlink.app.bot.GameDatabaseUpdate
+import com.peerlink.app.bot.KgsGate
+import com.peerlink.app.bot.RoomLabSession
 import com.peerlink.app.core.AppState
 import com.peerlink.app.play.PlayRoomController
 import com.peerlink.app.play.RoomState
 import java.io.File
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -82,7 +89,40 @@ class UpdatedRoomUiPhoneTest {
                 AppState.getLogs().contains("waiting for your game to join the room"))
             assertTrue("Bot engine stopped while waiting for an opponent", EngineHost.isReady)
             Log.i("PeerlinkUpdatedRoomUiTest", "LAB_ROOM_BUTTON_BOT_WAITING")
+            if (InstrumentationRegistry.getArguments().getString("roomUiGuest") == "true") {
+                val owner = requireNotNull(RoomLabSession.gate) { "The isolated room handle was not recorded" }
+                val roomId = RoomLabSession.roomId
+                check(roomId > 0)
+                val identity = requireNotNull(BotMinter.mint(GateProtocol.EFOOTBALL_11_2)) {
+                    "The server did not create the disposable test guest"
+                }
+                check(identity.userId != owner.uid) { "The server reused the room owner's identity" }
+                val guestNat = KgsGate.NatProfile("127.0.0.1", 1163, BotMode.GAME_FAB_IP, 1163,
+                    KgsGate.NatProfile.NAT_P2P_A)
+                val ownerNat = KgsGate.NatProfile("127.0.0.1", 1162, BotMode.BOT_FAB_IP, 1162,
+                    KgsGate.NatProfile.NAT_P2P_A)
+                val guest = KgsGate(identity, guestNat, GateProtocol.EFOOTBALL_11_2).apply { login() }
+                val flow = BotMatchFlow(owner, guest, BotMatchFlow.SquadSource { emptyList() })
+                assertEquals("The test guest could not join the app-created room", 2L,
+                    flow.runJoinLadder(roomId, ownerNat, guestNat))
+                Log.i("PeerlinkUpdatedRoomUiTest", "LAB_ROOM_BUTTON_GUEST_SEATED")
+                val readyDeadline = SystemClock.elapsedRealtime() + 90_000
+                while (SystemClock.elapsedRealtime() < readyDeadline) {
+                    val logs = AppState.getLogs()
+                    if (logs.contains("match_ready -> NOERR seats=2") ||
+                        logs.contains("match_ready -> ERR_ALREADY_READY seats=2")) break
+                    check(!logs.contains("DRIVER_EXCEPTION")) { "The bot stopped after the guest joined" }
+                    check(EngineHost.isReady) { "The bot engine stopped after the guest joined" }
+                    Thread.sleep(500)
+                }
+                val logs = AppState.getLogs()
+                assertTrue("The bot did not become ready after the guest joined",
+                    logs.contains("match_ready -> NOERR seats=2") ||
+                        logs.contains("match_ready -> ERR_ALREADY_READY seats=2"))
+                Log.i("PeerlinkUpdatedRoomUiTest", "LAB_ROOM_BUTTON_BOT_READY_WITH_GUEST")
+            }
         } finally {
+            RoomLabSession.clear()
             PlayRoomController.endSession()
         }
     }

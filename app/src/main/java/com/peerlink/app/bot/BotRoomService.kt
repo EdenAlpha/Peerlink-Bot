@@ -121,6 +121,10 @@ object BotRoomService : BotRoomBackend {
             }
             val rid = ((r["room_id"] as? Map<*, *>)?.get("id") as? Number)?.toLong() ?: 0L
             if (rid <= 0L) throw KgsGate.GateException("Room opened without a valid matchmaking ID.")
+            if (EngineBridge.updatedRoomLab(ctx)) {
+                RoomLabSession.roomId = rid
+                RoomLabSession.gate = gate
+            }
             PeerBotService.start(ctx, num)
             check(BotMatchDriver.start(gate, rid, num, checkNotNull(installation.versionName), onMatchStarting) { active ->
                 if (EngineBridge.ensureEngineForSession(ctx, allowResourceDownload, active)) null
