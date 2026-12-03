@@ -59,10 +59,12 @@ class UpdatedEngineStartupPhoneTest {
         val secondEngine = args.getString("secondEngine") == "true"
         val connectTwo = args.getString("connectTwo") == "true"
         val verifyDataChannels = args.getString("verifyDataChannels") == "true"
+        val verifyMetadata = args.getString("verifyMetadata") == "true"
         check(args.getString("verifyLivePlayerCache") != "true" || args.getString("verifyLiveSquadMetadata") == "true") {
             "A player-cache test requires the synthetic live-team lab"
         }
         check(!verifyDataChannels || connectTwo) { "A data-channel test requires two connected engines" }
+        check(!verifyMetadata || verifyDataChannels) { "A metadata test requires connected data channels" }
         check(!connectTwo || secondEngine) { "A connection test requires two engines" }
         if (secondEngine) {
             check(!combinedRoom && args.getString("updatedArchive") == "true" &&
@@ -382,6 +384,25 @@ class UpdatedEngineStartupPhoneTest {
                                     assertTrue("The first updated engine lost its data channels", ready(requireNotNull(labSnapshot(base))))
                                     assertTrue("The second updated engine lost its data channels", ready(EngineHost.snapshot().values))
                                     Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_DATA_CHANNELS_CONNECTED_HELD")
+                                    if (verifyMetadata) {
+                                        val metadataDeadline = SystemClock.elapsedRealtime() + 60_000
+                                        fun metadata(state: LongArray) = ready(state) && state[5] == 5L &&
+                                            state[6] == 1L && state[7] == 0L
+                                        firstState = requireNotNull(labSnapshot(base))
+                                        secondState = EngineHost.snapshot().values
+                                        while ((!metadata(firstState) || !metadata(secondState)) &&
+                                            SystemClock.elapsedRealtime() < metadataDeadline) {
+                                            Thread.sleep(500)
+                                            firstState = requireNotNull(labSnapshot(base))
+                                            secondState = EngineHost.snapshot().values
+                                        }
+                                        Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_METADATA_STATES " +
+                                            "a=${firstState[5]},${firstState[6]},${firstState[7]},${firstState[23]},${firstState[24]} " +
+                                            "b=${secondState[5]},${secondState[6]},${secondState[7]},${secondState[23]},${secondState[24]}")
+                                        assertTrue("The updated engines did not complete initial metadata synchronization",
+                                            metadata(firstState) && metadata(secondState))
+                                        Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_INITIAL_METADATA_SYNCHRONIZED")
+                                    }
                                 } finally {
                                     fixture.delete()
                                 }

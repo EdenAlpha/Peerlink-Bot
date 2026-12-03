@@ -156,3 +156,16 @@ Android reported OK (1 test). This uses local synthetic identities and the
 fallback transport; authenticated TURN, server connection reporting, team
 data receipt, the full match-start flow, and stock-game gameplay remain
 unverified. The production app still refuses 11.2.0.
+
+The lab snapshot was extended only with original 11.2 online-model phase,
+connection flags and error fields, independently checked against the signed
+11.1.1 and 11.2.0 instructions. After the original data channels connected,
+both test engines reached phase 5 with their ready flag set and error flag
+clear. Android reported OK (1 test):
+
+UPDATED_PAIR_METADATA_STATES a=5,1,0,0,1 b=5,1,0,0,1
+UPDATED_PAIR_INITIAL_METADATA_SYNCHRONIZED
+
+This is initial native metadata synchronization, not proof of the later full
+squad-transfer task, authenticated real-game acceptance or kickoff. The
+11.2 production guard remains in place.

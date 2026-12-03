@@ -1123,6 +1123,19 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
             }
             const uintptr_t turn = turn_service();
             if (turn) state[22] = entry<uint32_t (*)(uintptr_t)>(0x7fe21cc)(turn);
+            // The original 11.2 online-model tick at 0x7bce2f0 reads these
+            // same phase/status fields; the signed-ELF test pins their layout.
+            const uintptr_t model = *reinterpret_cast<uintptr_t *>(g_base + 0xa877750);
+            state[23] = *reinterpret_cast<uint32_t *>(g_base + 0xa877760);
+            if (model) {
+                state[5] = *reinterpret_cast<uint32_t *>(model + 0x7b8);
+                state[6] = *reinterpret_cast<unsigned char *>(model + 0x7f1);
+                state[7] = *reinterpret_cast<unsigned char *>(model + 0x7f2);
+                const uintptr_t handle = *reinterpret_cast<uintptr_t *>(model + 0x848);
+                state[19] = handle && *reinterpret_cast<uintptr_t *>(handle);
+                state[24] = *reinterpret_cast<uint32_t *>(model + 0xa34);
+                state[26] = 1;
+            }
             state[33] = peerlink_game_thread_tid();
         }
         jlongArray result = env->NewLongArray(35);
