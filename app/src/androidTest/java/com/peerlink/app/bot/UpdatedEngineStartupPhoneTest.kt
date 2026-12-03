@@ -37,6 +37,8 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labBuildBlock(base: Long, family: Int, address: String, port: Int): ByteArray?
     private external fun labSetPeers(base: Long, record: ByteArray): Boolean
     private external fun labBeginIntroduction(base: Long, peer: Long, connectingStart: Long): Boolean
+    private external fun labTransportIoReady(base: Long): Int
+    private external fun labOpenSession(base: Long, peer: Long, connectingStart: Long): Boolean
     private external fun labConfigureServerSettings(base: Long, revision: Boolean, protocol: String,
         online: String, thresholds: IntArray): Boolean
     private external fun labServerSettingsState(base: Long): IntArray?
@@ -86,6 +88,7 @@ class UpdatedEngineStartupPhoneTest {
         assertTrue("Graphics-free setup failed: ${labHeadlessDiagnostics()}", enabled)
         assertTrue(labConfigureFiles(base, File(files.root, "assets").absolutePath))
         val host = GameAndroidRuntime.create(context, files.game, files.root, engine)
+        var discovery: BotDiscoveryServer? = null
         try {
             val deadline = SystemClock.elapsedRealtime() + 120_000
             while (!labApplicationReady(base) && SystemClock.elapsedRealtime() < deadline) {
@@ -121,6 +124,10 @@ class UpdatedEngineStartupPhoneTest {
                 assertTrue("The updated engine rejected local discovery settings",
                     labConfigureLocalDiscovery(base, "127.0.0.80"))
                 Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_LOCAL_DISCOVERY_READY")
+            }
+            if (args.getString("verifySessionInput") == "true") {
+                check(args.getString("verifyPeerInput") == "true") { "A session test requires peer input" }
+                discovery = BotDiscoveryServer { }
             }
             // Production delivers the game-side resume after database startup.
             // Exercise the same lifecycle before ending this isolated test.
@@ -197,6 +204,22 @@ class UpdatedEngineStartupPhoneTest {
                     labBeginIntroduction(base, 457, timestamp))
                 assertTrue("Engine stopped after synthetic peer setup", labApplicationReady(base))
                 Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_SYNTHETIC_PEER_INPUT_READY")
+                if (args.getString("verifySessionInput") == "true") {
+                    assertEquals(-1, labTransportIoReady(base + 4))
+                    val ioDeadline = SystemClock.elapsedRealtime() + 60_000
+                    var ioState = labTransportIoReady(base)
+                    while (ioState == 0 && SystemClock.elapsedRealtime() < ioDeadline) {
+                        Thread.sleep(250)
+                        ioState = labTransportIoReady(base)
+                    }
+                    assertEquals("Updated engine did not prepare network I/O", 1, ioState)
+                    assertFalse(labOpenSession(base + 4, 456, timestamp))
+                    assertFalse(labOpenSession(base, 123, timestamp))
+                    assertTrue("Updated engine rejected the synthetic session input",
+                        labOpenSession(base, 456, timestamp))
+                    assertTrue("Engine stopped after synthetic session setup", labApplicationReady(base))
+                    Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_SYNTHETIC_SESSION_INPUT_READY")
+                }
             }
             if (session != null) {
                 UpdatedRoomLab.create(session.second)
@@ -267,6 +290,7 @@ class UpdatedEngineStartupPhoneTest {
                 Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_CLOSE_COMPLETE")
             }
         } finally {
+            discovery?.close()
             // This disposable test runs the engine in the instrumentation
             // process. Production stops that isolated process on service
             // destruction, so let the test runner end it instead of blocking

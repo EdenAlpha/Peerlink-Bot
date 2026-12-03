@@ -161,10 +161,10 @@ void append_identity(void *vector, uint32_t uid) {
     char text[32];
     int size = snprintf(text, sizeof(text), "%u", uid);
     EnginePair pair{};
-    auto construct = entry<void (*)(void *, const char *, size_t)>(0x2f3877c);
+    auto construct = entry<void (*)(void *, const char *, size_t)>(build_offset(0x2f3877c, 0x2f8378c));
     construct(&pair.identity, text, static_cast<size_t>(size));
     construct(&pair.channel, "0", 1);
-    entry<void (*)(void *, const void *)>(0x7b37d48)(vector, &pair);
+    entry<void (*)(void *, const void *)>(build_offset(0x7b37d48, 0x7cf9dd4))(vector, &pair);
     destroy_string(pair.identity);
     destroy_string(pair.channel);
 }
@@ -1871,23 +1871,24 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeOpenSes
     if (!manager || *reinterpret_cast<uintptr_t *>(manager + 0x38)) return JNI_FALSE;
     auto *request = static_cast<unsigned char *>(calloc(1, 0x110));
     if (!request) return JNI_FALSE;
-    entry<void (*)(void *)>(0x7cebe78)(request);
+    entry<void (*)(void *)>(build_offset(0x7cebe78, 0x7eaa858))(request);
     auto *config = request + 0x20;
     *reinterpret_cast<uint32_t *>(config) = 1; // Owned P2P input enum.
     append_identity(config + 0x10, g_uid);
     append_identity(config + 0x28, static_cast<uint32_t>(peer));
     uint32_t accepted = 0;
-    if (entry<uint32_t (*)(const void *)>(0x7d52c14)(config) & 1) {
+    if (entry<uint32_t (*)(const void *)>(build_offset(0x7d52c14, 0x7f115f8))(config) & 1) {
         if (begin_introduction(static_cast<uint32_t>(peer), static_cast<uint32_t>(connecting_start))) {
-            uintptr_t holder = *reinterpret_cast<uintptr_t *>(g_base + 0xa535738);
+            uintptr_t holder = *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa535738, 0xa7f0488));
             uintptr_t provider = holder ? *reinterpret_cast<uintptr_t *>(holder) : 0;
             // TaskMatchSession enters through OnlineSystemMultiplay, which
             // prepares its transport provider before creating the session.
             // Calling only the inner session factory bypasses that setup.
-            if (provider) accepted = entry<uint32_t (*)(uintptr_t, const void *)>(0x7cc4608)(provider, config);
+            if (provider) accepted = entry<uint32_t (*)(uintptr_t, const void *)>(
+                build_offset(0x7cc4608, 0x7e82fe8))(provider, config);
         }
     }
-    entry<void (*)(void *)>(0x7b33bf8)(config);
+    entry<void (*)(void *)>(build_offset(0x7b33bf8, 0x7cf5c84))(config);
     free(request);
     __android_log_print(ANDROID_LOG_INFO, TAG, "original provider session accepted=%u", accepted & 1);
     return accepted & 1 ? JNI_TRUE : JNI_FALSE;
@@ -2149,6 +2150,18 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTe
         JNIEnv *env, jobject self, jlong base, jlong peer, jlong connecting_start) {
     if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
     return Java_com_peerlink_app_bot_EngineRuntime_nativeBeginIntroduction(env, self, base, peer, connecting_start);
+}
+
+JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labTransportIoReady(
+        JNIEnv *env, jobject self, jlong base) {
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return -1;
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeTransportIoReady(env, self, base);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labOpenSession(
+        JNIEnv *env, jobject self, jlong base, jlong peer, jlong connecting_start) {
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeOpenSession(env, self, base, peer, connecting_start);
 }
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labConfigureServerSettings(
