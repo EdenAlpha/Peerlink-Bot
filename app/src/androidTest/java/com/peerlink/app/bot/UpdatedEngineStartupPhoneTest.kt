@@ -49,6 +49,7 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labSettingsSync(base: Long, start: Boolean): Int
     private external fun labMatchReporting(base: Long, start: Boolean): Int
     private external fun labPreMenu(base: Long, start: Boolean): Int
+    private external fun labPreview(base: Long, diagnostics: Boolean): Long
     private external fun labDatabaseDiagnostics(base: Long): String
     private external fun labLoadingDiagnostics(base: Long): String
     private external fun labSnapshot(base: Long): LongArray?
@@ -82,9 +83,11 @@ class UpdatedEngineStartupPhoneTest {
         val inspectPreMenu = args.getString("inspectPreMenu") == "true"
         val ownedSquadFixture = args.getString("ownedSquadFixture") == "true"
         val authenticatedPair = args.getString("authenticatedPair") == "true"
+        val inspectPreview = args.getString("inspectPreview") == "true"
         check(!authenticatedPair || (secondEngine && connectTwo && inspectPreMenu && !combinedRoom)) {
             "An authenticated lab pair requires the complete two-engine pre-menu test"
         }
+        check(!inspectPreview || authenticatedPair) { "Preview test requires the authenticated lab pair" }
         val pair = if (authenticatedPair) UpdatedAuthenticatedPair.login(context) else null
         val firstUid = pair?.owner?.uid ?: 123L
         val secondUid = pair?.guest?.uid ?: 456L
@@ -652,6 +655,41 @@ class UpdatedEngineStartupPhoneTest {
                                                                                     assertTrue(labApplicationReady(base))
                                                                                     assertTrue(EngineHost.isReady)
                                                                                     Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_PRE_MENU_READY")
+                                                                                    if (inspectPreview) {
+                                                                                        assertEquals(-1L, labPreview(base + 4, false))
+                                                                                        val previewDeadline = SystemClock.elapsedRealtime() + 90_000
+                                                                                        var previewA = 0L
+                                                                                        var previewB = 0L
+                                                                                        var settingsA = labSettingsSync(base, false)
+                                                                                        var settingsB = EngineHost.settingsSyncLab(false)
+                                                                                        var previous = ""
+                                                                                        var polls = 0
+                                                                                        while (SystemClock.elapsedRealtime() < previewDeadline &&
+                                                                                            (previewA != 1L || previewB != 1L || settingsA != 4 || settingsB != 4)) {
+                                                                                            val diagnostics = ++polls % 10 == 0
+                                                                                            previewA = labPreview(base, diagnostics)
+                                                                                            previewB = EngineHost.previewLab(diagnostics)
+                                                                                            settingsA = labSettingsSync(base, false)
+                                                                                            settingsB = EngineHost.settingsSyncLab(false)
+                                                                                            val state = "preview=$previewA,$previewB settings=$settingsA,$settingsB"
+                                                                                            if (state != previous) {
+                                                                                                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_PREVIEW $state")
+                                                                                                previous = state
+                                                                                            }
+                                                                                            assertTrue("The first preview driver failed", previewA >= 0)
+                                                                                            assertTrue("The second preview driver failed", previewB >= 0)
+                                                                                            assertTrue("The first settings task failed", settingsA in 0..4)
+                                                                                            assertTrue("The second settings task failed", settingsB in 0..4)
+                                                                                            assertTrue(labApplicationReady(base))
+                                                                                            assertTrue(EngineHost.isReady)
+                                                                                            Thread.sleep(500)
+                                                                                        }
+                                                                                        assertEquals("The first preview did not complete", 1L, previewA)
+                                                                                        assertEquals("The second preview did not complete", 1L, previewB)
+                                                                                        assertEquals("The first settings synchronization did not complete", 4, settingsA)
+                                                                                        assertEquals("The second settings synchronization did not complete", 4, settingsB)
+                                                                                        Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_PREVIEW_COMPLETE")
+                                                                                    }
                                                                                 }
                                                                             }
                                                                         }

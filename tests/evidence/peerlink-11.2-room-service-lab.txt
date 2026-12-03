@@ -386,3 +386,13 @@ was reached. This test did not continue from preview, reach kickoff, run a
 stock-game opponent, or prove gameplay. It still uses some prior-version game
 assets and the lab-only match-start adaptation. No user's game account was
 transferred or used. The normal release remains guarded against 11.2.0.
+
+The authenticated two-engine lab was then extended to exercise the old host's
+original preview action on the 11.2.0 engine. Both peers left the preview;
+their independent settings-synchronization tasks advanced from state 2 to
+state 4. The opt-in phone instrumentation reported OK (1 test). A pinned-ELF
+check also compares the old/new menu-tick instruction structure and verifies
+the exact actor-field instructions used by the observer. The local ferry,
+lab setup adaptations and partially staged resources still apply. Kickoff,
+actual player control, a stock-game opponent and a completed match remain
+unverified; this is not a release APK.

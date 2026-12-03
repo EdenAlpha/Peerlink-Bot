@@ -204,6 +204,10 @@ class BotEngineService : Service() {
                     check(com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB) { "Engine lab unavailable" }
                     result.putInt("state", EngineRuntime.preMenuLab(args.getBoolean("start")))
                 }
+                EngineProtocol.LAB_PREVIEW -> {
+                    check(com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB) { "Engine lab unavailable" }
+                    result.putLong("state", EngineRuntime.previewLab(args.getBoolean("diagnostics")))
+                }
                 EngineProtocol.LAB_DATABASE_DIAGNOSTICS -> {
                     check(com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB) { "Engine lab unavailable" }
                     result.putString("details", EngineRuntime.databaseDiagnostics())

@@ -2634,6 +2634,29 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_l
     return Java_com_peerlink_app_bot_EngineRuntime_nativePreMenuLab(env, self, base, start);
 }
 
+// Test the old host's normal preview action only after the updated engine
+// has reached it with verified user data. Never set engine progress fields.
+JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativePreviewLab(
+        JNIEnv *, jobject, jlong base, jboolean diagnostics) {
+    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client ||
+        !g_channel_peer || !g_lab_match_context_ready || !g_lab_match_rules_ready ||
+        !g_lab_pre_menu_queued || !g_lab_match_resources_ready || g_match_stage) return -1;
+    TaskLock lock;
+    if (!lock.manager) return -2;
+    const long result = peerlink_preview_drive(g_base, true);
+    if (diagnostics) {
+        char details[1024]{};
+        peerlink_preview_diagnostics(details, sizeof(details));
+        __android_log_print(ANDROID_LOG_INFO, TAG, "LAB_PREVIEW result=%ld %s", result, details);
+    }
+    return result;
+}
+
+JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labPreview(
+        JNIEnv *env, jobject self, jlong base, jboolean diagnostics) {
+    return Java_com_peerlink_app_bot_EngineRuntime_nativePreviewLab(env, self, base, diagnostics);
+}
+
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labConfigureLocalDiscovery(
         JNIEnv *env, jobject self, jlong base, jstring address) {
     if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
