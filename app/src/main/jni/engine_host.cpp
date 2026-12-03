@@ -46,6 +46,9 @@
 extern "C" {
 int peerlink_squad_import(uintptr_t, uint32_t, uint32_t, const char *);
 int peerlink_player_cache_import(uintptr_t, uint32_t, const char *);
+#ifdef PEERLINK_ENGINE_LAB
+int peerlink_squad_metadata_verify_1120(uintptr_t, uint32_t, const char *);
+#endif
 uint32_t peerlink_lab_uid_participants(uintptr_t, uint32_t, uint32_t, uint32_t);
 uintptr_t peerlink_original_online_inputs_v224(uintptr_t, uint32_t, uint32_t);
 long peerlink_live_match_context_input(uintptr_t, const char *);
@@ -1932,6 +1935,17 @@ JNIEXPORT jstring JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTes
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labLoadDatabase(
         JNIEnv *env, jobject self, jlong base, jstring directory) {
     return Java_com_peerlink_app_bot_EngineRuntime_nativeLoadDatabase(env, self, base, directory);
+}
+
+JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labVerifySquadMetadata(
+        JNIEnv *env, jobject, jlong base, jint account, jstring path) {
+    if (!valid(base) || !g_core_ready || g_client || g_match_stage || account <= 0 || !path ||
+        peerlink_engine_version() != PEERLINK_ENGINE_1120) return -1;
+    const char *file = env->GetStringUTFChars(path, nullptr);
+    if (!file) return -2;
+    const int result = peerlink_squad_metadata_verify_1120(g_base, static_cast<uint32_t>(account), file);
+    env->ReleaseStringUTFChars(path, file);
+    return result;
 }
 #endif
 }

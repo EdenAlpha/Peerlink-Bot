@@ -307,6 +307,8 @@ int peerlink_player_cache_import(uintptr_t base, u32 account, const char *path)
 }
 
 #ifdef PEERLINK_ENGINE_LAB
+#include <string.h>
+
 /* DTO version 2 is a separate 11.2.0 local diagnostic format. */
 enum { PARAMETERS_1120 = 149 };
 typedef struct { u32 id, uniform; u64 serial; u32 parameters[PARAMETERS_1120], padding; } UpdatedPlayer;
@@ -396,6 +398,176 @@ int peerlink_squad_parameters_verify_1120(uintptr_t base, u32 account, const cha
     if (result > 0)
         dprintf(2, "SQUAD_PARAMETERS_VERIFIED version=11.2.0 players=%u parameters_each=%u\n",
                 header.count, PARAMETERS_1120);
+    free(players);
+    return result;
+}
+
+enum {
+    UPDATED_TEAM_SIZE = 0x2240,
+    UPDATED_TEAM_COACH = 0x148,
+    UPDATED_TEAM_COUNT = 0x1ac,
+    UPDATED_TEAM_PLAYERS = 0x1b0,
+    UPDATED_PLAYER_STRIDE = 0xd0,
+    UPDATED_PLAYER_SERIAL = 0x60,
+};
+
+typedef struct {
+    void (*construct)(void *);
+    void (*destroy)(void *);
+    void *(*copy)(void *, const void *);
+    void (*set_club)(void *, const u32 *, const u32 *);
+    void (*set_identity)(void *, u64, u64);
+    void (*set_role)(void *, u32, u32);
+    void (*position)(void *, u32, u32);
+    void (*set_position)(void *, u32, const void *);
+    u32 (*get_role)(const void *, u32);
+    const unsigned char *(*get_position)(const void *, u32);
+} UpdatedTeamApi;
+
+static int updated_team_metadata_valid(const SquadHeader *header, const UpdatedPlayer *players)
+{
+    if (!header->base_team || header->base_team > 0x3ffff || !header->coach_id ||
+        !header->coach_serial || header->coach_serial > 0x7fffffffffffffffULL ||
+        !memchr(header->name, 0, 70) || !memchr(header->short_name, 0, 4)) return 0;
+
+    u64 used = 0;
+    for (u32 i = 0; i < 40; ++i) {
+        u32 slot = header->order[i];
+        if (slot == 255 && i >= 11) continue;
+        if (slot >= header->count || (used & (1ULL << slot))) return 0;
+        used |= 1ULL << slot;
+    }
+    for (u32 i = 0; i < header->count; ++i) {
+        const UpdatedPlayer *player = &players[i];
+        if (!player->id || !player->serial || player->serial > 0x7fffffffffffffffULL ||
+            player->uniform > 65535 || player->padding) return 0;
+        for (u32 j = 0; j < i; ++j)
+            if (players[j].id == player->id && players[j].serial == player->serial) return 0;
+    }
+    for (u32 variant = 0; variant < 2; ++variant)
+        for (u32 phase = 0; phase < 2; ++phase)
+            for (u32 i = 0; i < 11; ++i) {
+                const u32 *input = header->coordinates[variant][phase][i];
+                if (input[0] > 12 || input[1] > 255 || input[2] > 255) return 0;
+            }
+    return 1;
+}
+
+static int updated_team_metadata_matches(const UpdatedTeamApi *api, const unsigned char *team,
+                                         const SquadHeader *header, const UpdatedPlayer *players)
+{
+    if ((*(const u32 *)team >> 14) != header->base_team ||
+        *(const u32 *)(team + UPDATED_TEAM_COUNT) != header->count ||
+        strncmp((const char *)team + 4, header->name, 70) ||
+        strncmp((const char *)team + 0x4a, header->short_name, 4)) return 0;
+
+    const unsigned char *coach = team + UPDATED_TEAM_COACH;
+    if (*(const u64 *)coach != (header->coach_id & 0xffff) ||
+        *(const u64 *)(coach + 8) != header->coach_id ||
+        *(const u64 *)(coach + 0x20) != header->coach_serial) return 0;
+
+    for (u32 i = 0; i < header->count; ++i) {
+        const unsigned char *row = team + UPDATED_TEAM_PLAYERS + i * UPDATED_PLAYER_STRIDE;
+        if (*(const u64 *)row != players[i].id || *(const u64 *)(row + 8) != players[i].id ||
+            *(const unsigned short *)(row + 0x48) != players[i].uniform ||
+            *(const u64 *)(row + UPDATED_PLAYER_SERIAL) != players[i].serial) return 0;
+    }
+    for (u32 i = 0; i < 40; ++i)
+        if (team[0x110 + i] != header->order[i]) return 0;
+
+    for (u32 variant = 0; variant < 2; ++variant)
+        for (u32 phase = 0; phase < 2; ++phase) {
+            const void *formation = team + 0x50 + variant * 0x60 + phase * 0x22;
+            for (u32 i = 0; i < 11; ++i) {
+                const u32 *input = header->coordinates[variant][phase][i];
+                const unsigned char *position = api->get_position(formation, i);
+                if (api->get_role(formation, i) != input[0] || position[0] != input[1] ||
+                    position[1] != input[2]) return 0;
+            }
+        }
+    return 1;
+}
+
+static int updated_team_metadata_roundtrip(const UpdatedTeamApi *api, unsigned char *team,
+                                           unsigned char *copy, const SquadHeader *header,
+                                           const UpdatedPlayer *players)
+{
+    api->construct(team);
+    api->construct(copy);
+    const u32 club_flags = 0;
+    api->set_club(team, &club_flags, &header->base_team);
+    memcpy(team + 4, header->name, strlen(header->name) + 1);
+    memcpy(team + 0x4a, header->short_name, strlen(header->short_name) + 1);
+
+    unsigned char *coach = team + UPDATED_TEAM_COACH;
+    api->set_identity(coach, header->coach_id & 0xffff, header->coach_id);
+    *(u64 *)(coach + 0x20) = header->coach_serial;
+    for (u32 i = 0; i < header->count; ++i) {
+        unsigned char *row = team + UPDATED_TEAM_PLAYERS + i * UPDATED_PLAYER_STRIDE;
+        api->set_identity(row, players[i].id, players[i].id);
+        *(unsigned short *)(row + 0x48) = (unsigned short)players[i].uniform;
+        *(u64 *)(row + UPDATED_PLAYER_SERIAL) = players[i].serial;
+    }
+    *(u32 *)(team + UPDATED_TEAM_COUNT) = header->count;
+    for (u32 i = 0; i < 40; ++i) team[0x110 + i] = (unsigned char)header->order[i];
+
+    for (u32 variant = 0; variant < 2; ++variant)
+        for (u32 phase = 0; phase < 2; ++phase) {
+            void *formation = team + 0x50 + variant * 0x60 + phase * 0x22;
+            for (u32 i = 0; i < 11; ++i) {
+                const u32 *input = header->coordinates[variant][phase][i];
+                _Alignas(2) unsigned char position[2];
+                api->set_role(formation, i, input[0]);
+                api->position(position, input[1], input[2]);
+                api->set_position(formation, i, position);
+            }
+        }
+
+    int valid = api->copy(copy, team) == copy && updated_team_metadata_matches(api, copy, header, players);
+    api->destroy(copy);
+    api->destroy(team);
+    return valid;
+}
+
+/* Verify the pinned 11.2 team constructor and copy on two private scratch
+ * records. Only roster/coach metadata, display names and formation coordinates
+ * enter those records. No live team, roster or connection is modified. The
+ * original constructor may initialize its own static defaults on first use. */
+__attribute__((visibility("default")))
+int peerlink_squad_metadata_verify_1120(uintptr_t base, u32 account, const char *path)
+{
+    if (!base || !account || !path || peerlink_engine_version() != PEERLINK_ENGINE_1120) return -1;
+    SquadHeader header;
+    UpdatedPlayer *players;
+    int result = read_updated_squad_dto(path, account, &header, &players);
+    if (result < 0) return result;
+    if (!updated_team_metadata_valid(&header, players)) {
+        free(players);
+        return -6;
+    }
+    unsigned char *teams = calloc(2, UPDATED_TEAM_SIZE);
+    if (!teams) {
+        free(players);
+        return -4;
+    }
+    const UpdatedTeamApi api = {
+        .construct = (void (*)(void *))(base + 0x6bedb0c),
+        .destroy = (void (*)(void *))(base + 0x6bedd38),
+        .copy = (void *(*)(void *, const void *))(base + 0x6b1579c),
+        .set_club = (void (*)(void *, const u32 *, const u32 *))(base + 0x6a58808),
+        .set_identity = (void (*)(void *, u64, u64))(base + 0x6a4b088),
+        .set_role = (void (*)(void *, u32, u32))(base + 0x84f06f4),
+        .position = (void (*)(void *, u32, u32))(base + 0x720aa00),
+        .set_position = (void (*)(void *, u32, const void *))(base + 0x84f070c),
+        .get_role = (u32 (*)(const void *, u32))(base + 0x84f0728),
+        .get_position = (const unsigned char *(*)(const void *, u32))(base + 0x84f0748),
+    };
+    result = updated_team_metadata_roundtrip(&api, teams, teams + UPDATED_TEAM_SIZE, &header, players)
+        ? (int)header.count : -7;
+    if (result > 0)
+        dprintf(2, "SQUAD_METADATA_SCRATCH_VERIFIED version=11.2.0 players=%u positions=44 order_slots=40\n",
+                header.count);
+    free(teams);
     free(players);
     return result;
 }

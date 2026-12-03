@@ -25,6 +25,7 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labApplicationReady(base: Long): Boolean
     private external fun labStartupInfo(base: Long): String
     private external fun labLoadDatabase(base: Long, directory: String): Boolean
+    private external fun labVerifySquadMetadata(base: Long, account: Int, path: String): Int
 
     @Test(timeout = 240_000)
     fun initializesUpdatedEngineAndDatabase() {
@@ -64,6 +65,19 @@ class UpdatedEngineStartupPhoneTest {
             assertTrue("Engine stopped after resume: ${labStartupInfo(base)}", labApplicationReady(base))
             assertEquals(labHeadlessDiagnostics(), 1, labHeadlessState(base))
             Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_RESUME_READY")
+            if (InstrumentationRegistry.getArguments().getString("scratchMetadata") == "true") {
+                val account = 123
+                val fixture = File.createTempFile("scratch-squad-", ".dto", context.cacheDir)
+                try {
+                    fixture.writeBytes(SquadInput.encode(syntheticSquad(), account.toLong(), GameDatabaseSchema.CURRENT_VERSION))
+                    assertEquals(-1, labVerifySquadMetadata(base + 4, account, fixture.absolutePath))
+                    val copied = labVerifySquadMetadata(base, account, fixture.absolutePath)
+                    assertEquals("11.2 scratch metadata result $copied", 40, copied)
+                    Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_SCRATCH_METADATA_READY players=40 positions=44")
+                } finally {
+                    fixture.delete()
+                }
+            }
             if (InstrumentationRegistry.getArguments().getString("gracefulClose") == "true") {
                 Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_CLOSE_START")
                 host.close()
@@ -80,5 +94,37 @@ class UpdatedEngineStartupPhoneTest {
             // its main thread in a synthetic surface teardown.
             Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_TEST_PROCESS_OWNS_CLEANUP")
         }
+    }
+
+    private fun syntheticSquad(): Map<String, Any> {
+        val players = List(40) { index ->
+            mapOf("gameplayer_id" to mapOf("id" to 1001 + index, "serial" to 0x100000001L + index),
+                "uniform_number" to 40 - index)
+        }
+        val parameters = List(149) { 0 }
+        val roster = players.asReversed().map {
+            mapOf("gameplayer_id" to it.getValue("gameplayer_id"), "parameters" to parameters)
+        }
+        val coach = mapOf("coach_id" to mapOf("id" to 0x300070, "serial" to 0x123456789L))
+        fun positions(variant: Int, phase: Int) = List(11) { index ->
+            mapOf("role" to (index + variant * 3 + phase) % 13,
+                "position_x" to 20 * variant + 30 * phase + index,
+                "position_y" to 255 - 50 * phase - 17 * variant - index)
+        }
+        val formations = List(2) { variant ->
+            mapOf("team_style" to 0, "use_multi_formation" to "NO",
+                "formation_offensive" to positions(variant, 0), "formation_defensive" to positions(variant, 1))
+        }
+        val settings = mapOf("order" to (39 downTo 0).toList(), "captain" to 39,
+            "set_piece_taker" to List(6) { 255 }, "df_overlap_setplay" to List(3) { 255 },
+            "auto_member_change" to 0, "auto_offside_trap" to 0, "auto_plan_change" to 0,
+            "use_multi_tactics_plan" to 0, "auto_attack_level" to 0, "member_assisit" to 0)
+        return mapOf(
+            "squad_data" to mapOf("player_list" to players, "coach" to listOf(coach),
+                "squad_gameplan" to mapOf("formation" to formations, "match_plan_settings" to settings)),
+            "player_list" to roster,
+            "coach_list" to listOf(coach),
+            "team_data" to mapOf("base_team_id" to 456, "team_name" to "Synthetic lab squad", "team_name_short" to "SYN"),
+        )
     }
 }
