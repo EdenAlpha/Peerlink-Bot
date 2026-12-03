@@ -56,3 +56,15 @@ the scratch DTO was synthetic; no live squad was installed into a match.
 The engine stayed running and Android reported OK (1 test):
 
 UPDATED_ENGINE_LIVE_SQUAD_SCRATCH_READY players=23
+
+After mapping the updated peer-address builder, interface vtable, and SDK
+introduction entry point, a separate engine-lab test constructed a synthetic
+loopback peer record. The updated engine accepted the record and the initial
+peer-introduction call; invalid bases, invalid addresses, truncated records,
+and attempts to reuse the introduction for a different peer were rejected.
+Android reported OK (1 test):
+
+UPDATED_ENGINE_SYNTHETIC_PEER_INPUT_READY
+
+The peer was synthetic. This does not show a network handshake, opponent
+engine, completed match setup, or synchronized gameplay.

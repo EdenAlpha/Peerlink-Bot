@@ -7,6 +7,8 @@ import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
@@ -32,6 +34,9 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labStartClient(base: Long, uid: Long): Long
     private external fun labTurnRequest(base: Long): ByteArray?
     private external fun labConfigureTurn(base: Long, input: ByteArray): Boolean
+    private external fun labBuildBlock(base: Long, family: Int, address: String, port: Int): ByteArray?
+    private external fun labSetPeers(base: Long, record: ByteArray): Boolean
+    private external fun labBeginIntroduction(base: Long, peer: Long, connectingStart: Long): Boolean
     private external fun labConfigureServerSettings(base: Long, revision: Boolean, protocol: String,
         online: String, thresholds: IntArray): Boolean
     private external fun labServerSettingsState(base: Long): IntArray?
@@ -158,6 +163,40 @@ class UpdatedEngineStartupPhoneTest {
                 Thread.sleep(3_000)
                 assertTrue("Engine stopped after local client startup", labApplicationReady(base))
                 Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_LOCAL_CLIENT_READY")
+            }
+            if (args.getString("verifyPeerInput") == "true") {
+                check(args.getString("localClient") == "true" && session == null) {
+                    "The peer-input lab requires a disposable local client and no gate session"
+                }
+                assertNull(labBuildBlock(base + 4, 1, "127.0.0.1", 1162))
+                assertNull(labBuildBlock(base, 1, "not-an-address", 1162))
+                val inputs = listOf(
+                    0x00c to requireNotNull(labBuildBlock(base, 1, "127.0.0.1", 1162)),
+                    0x08c to requireNotNull(labBuildBlock(base, 1, "127.0.0.2", 1163)),
+                    0x110 to requireNotNull(labBuildBlock(base, 2, "::", 0)),
+                    0x190 to requireNotNull(labBuildBlock(base, 2, "::", 0)),
+                )
+                val record = ByteArray(0x218)
+                val fields = ByteBuffer.wrap(record).order(ByteOrder.LITTLE_ENDIAN)
+                fields.putInt(8, 456).putInt(0x10c, KgsGate.NatProfile.NAT_P2P_A.toInt())
+                    .putInt(0x210, 0).putInt(0x214, -1)
+                for ((offset, block) in inputs) {
+                    assertEquals(0x80, block.size)
+                    block.copyInto(record, offset)
+                }
+                assertFalse(labSetPeers(base + 4, record))
+                assertFalse(labSetPeers(base, record.copyOf(record.size - 1)))
+                assertTrue("Updated engine rejected the synthetic peer record", labSetPeers(base, record))
+                val timestamp = System.currentTimeMillis() / 1000
+                assertFalse(labBeginIntroduction(base + 4, 456, timestamp))
+                assertTrue("Updated engine rejected the synthetic peer introduction",
+                    labBeginIntroduction(base, 456, timestamp))
+                assertTrue("Repeated peer introduction was not idempotent",
+                    labBeginIntroduction(base, 456, timestamp))
+                assertFalse("A different peer must not reuse the introduction",
+                    labBeginIntroduction(base, 457, timestamp))
+                assertTrue("Engine stopped after synthetic peer setup", labApplicationReady(base))
+                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_SYNTHETIC_PEER_INPUT_READY")
             }
             if (session != null) {
                 UpdatedRoomLab.create(session.second)

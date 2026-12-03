@@ -175,10 +175,10 @@ bool build_address(void *destination, int family, const char *address, int port)
     if (size == 64 || (!size && port) ||
         (size && inet_pton(family == 1 ? AF_INET : AF_INET6, address, binary) != 1)) return false;
     EngineString input{};
-    entry<void (*)(void *, const char *, size_t)>(0x2f3877c)(&input, address, size);
+    entry<void (*)(void *, const char *, size_t)>(build_offset(0x2f3877c, 0x2f8378c))(&input, address, size);
     memset(destination, 0, 0x80);
     // The builder consumes the engine's libc++ string and returns void.
-    entry<void (*)(int, void *, const EngineString *, uint32_t)>(0x7e04330)(
+    entry<void (*)(int, void *, const EngineString *, uint32_t)>(build_offset(0x7e04330, 0x7fc2d50))(
             family, destination, &input, static_cast<uint32_t>(port));
     destroy_string(input);
     return *static_cast<uint32_t *>(destination) == static_cast<uint32_t>(family);
@@ -195,9 +195,10 @@ uintptr_t turn_service() {
 bool begin_introduction(uint32_t peer, uint32_t connecting_start) {
     if (g_introduction_peer)
         return g_introduction_peer == peer && g_introduction_start == connecting_start;
-    uintptr_t sdk = entry<uintptr_t (*)()>(0x7db9468)();
+    uintptr_t sdk = entry<uintptr_t (*)()>(build_offset(0x7db9468, 0x7f77e88))();
     if (!sdk) return false;
-    entry<void (*)(uintptr_t, uint32_t, uint32_t, uint32_t)>(0x7db99ec)(sdk, connecting_start, 0, 1);
+    entry<void (*)(uintptr_t, uint32_t, uint32_t, uint32_t)>(build_offset(0x7db99ec, 0x7f7840c))
+        (sdk, connecting_start, 0, 1);
     g_introduction_peer = peer;
     g_introduction_start = connecting_start;
     return true;
@@ -1721,8 +1722,9 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSetPeer
     env->GetByteArrayRegion(bytes, 0, 0x218, reinterpret_cast<jbyte *>(record));
     if (env->ExceptionCheck()) { free(record); return JNI_FALSE; }
     // This is an owned input interface object, not an internal connection slot.
-    *reinterpret_cast<uintptr_t *>(record) = g_base + 0x98da618;
-    uint32_t result = entry<uint32_t (*)(uintptr_t, const void *, uint32_t)>(0x7db96b4)(0, record, 1);
+    *reinterpret_cast<uintptr_t *>(record) = g_base + build_offset(0x98da618, 0x9b71ea8);
+    uint32_t result = entry<uint32_t (*)(uintptr_t, const void *, uint32_t)>(
+        build_offset(0x7db96b4, 0x7f780d4))(0, record, 1);
     free(record);
     return result & 1 ? JNI_TRUE : JNI_FALSE;
 }
@@ -1815,8 +1817,8 @@ JNIEXPORT jbyteArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeTurnA
     TaskLock lock;
     uintptr_t turn = turn_service();
     if (!lock.manager || !turn) return nullptr;
-    uint32_t count = entry<uint32_t (*)(uintptr_t)>(0x7e236e0)(turn);
-    uintptr_t address = entry<uintptr_t (*)(uintptr_t)>(0x7e236ac)(turn);
+    uint32_t count = entry<uint32_t (*)(uintptr_t)>(build_offset(0x7e236e0, 0x7fe21cc))(turn);
+    uintptr_t address = entry<uintptr_t (*)(uintptr_t)>(build_offset(0x7e236ac, 0x7fe2198))(turn);
     if (!address || !count || count > 2048) return nullptr;
     jbyteArray result = env->NewByteArray(static_cast<jsize>(count));
     if (result) env->SetByteArrayRegion(result, 0, static_cast<jsize>(count), reinterpret_cast<const jbyte *>(address));
@@ -1834,7 +1836,8 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativePeerTur
     TaskLock lock;
     uintptr_t turn = turn_service();
     if (!lock.manager || !turn) return JNI_FALSE;
-    entry<void (*)(uintptr_t, const void *, uint32_t)>(0x7e23714)(turn, bytes.data(), static_cast<uint32_t>(count));
+    entry<void (*)(uintptr_t, const void *, uint32_t)>(build_offset(0x7e23714, 0x7fe2200))
+        (turn, bytes.data(), static_cast<uint32_t>(count));
     return JNI_TRUE;
 }
 
@@ -2120,6 +2123,32 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTe
         JNIEnv *env, jobject self, jlong base, jbyteArray input) {
     if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
     return Java_com_peerlink_app_bot_EngineRuntime_nativeConfigureTurn(env, self, base, input);
+}
+
+JNIEXPORT jbyteArray JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labBuildBlock(
+        JNIEnv *env, jobject, jlong base, jint family, jstring address, jint port) {
+    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !address) return nullptr;
+    const char *text = env->GetStringUTFChars(address, nullptr);
+    if (!text) return nullptr;
+    unsigned char block[0x80]{};
+    const bool ok = build_address(block, family, text, port);
+    env->ReleaseStringUTFChars(address, text);
+    if (!ok) return nullptr;
+    jbyteArray result = env->NewByteArray(sizeof(block));
+    if (result) env->SetByteArrayRegion(result, 0, sizeof(block), reinterpret_cast<const jbyte *>(block));
+    return result;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labSetPeers(
+        JNIEnv *env, jobject self, jlong base, jbyteArray record) {
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeSetPeers(env, self, base, record);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labBeginIntroduction(
+        JNIEnv *env, jobject self, jlong base, jlong peer, jlong connecting_start) {
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeBeginIntroduction(env, self, base, peer, connecting_start);
 }
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labConfigureServerSettings(
