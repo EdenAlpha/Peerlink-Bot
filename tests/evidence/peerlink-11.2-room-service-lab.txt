@@ -370,3 +370,19 @@ test marks only the room creator as leader. The test did not connect native
 engines, report connection success, obtain a game ID, start gameplay, or use
 the owner's account. Native code verification passed against pinned old and
 new engine binaries; the lab Android build and unit tests passed.
+
+An opt-in two-engine phone test then used two disposable server identities,
+their own squads, the server-issued room/session information, and the room's
+actual rules. The engines exchanged their own packets via a local loopback
+test ferry; after both native data channels connected, both sides reported the
+real connection to the server. The server confirmed the connection and gave
+both the same game ID. Both engines completed their native user sync, applied
+the server match context/rules, and their team-transfer tasks advanced from
+state 4 to state 8 instead of ERR_INVALID_SESSION. Both original flows reached
+Match/Settings/MatchPreview, and Android reported OK (1 test).
+
+The separate settings synchronization task was still in state 2 when preview
+was reached. This test did not continue from preview, reach kickoff, run a
+stock-game opponent, or prove gameplay. It still uses some prior-version game
+assets and the lab-only match-start adaptation. No user's game account was
+transferred or used. The normal release remains guarded against 11.2.0.
