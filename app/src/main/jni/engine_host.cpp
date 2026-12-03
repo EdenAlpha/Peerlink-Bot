@@ -1074,6 +1074,44 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeAdvanceMatc
 
 JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnapshot(
         JNIEnv *env, jobject, jlong base, jboolean passive) {
+#ifdef PEERLINK_ENGINE_LAB
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1120) {
+        // Only the pre-match connection fields below are checked for 11.2.
+        // Never pretend that its match, player, or ball fields were ported.
+        if (!valid(base) || g_match_stage) return nullptr;
+        jlong state[35]{};
+        state[1] = -1;
+        state[17] = -1;
+        state[18] = -1;
+        {
+            TaskLock lock;
+            if (!lock.manager) return nullptr;
+            state[0] = *reinterpret_cast<unsigned char *>(g_base + 0xa7f65a0);
+            state[20] = entry<uint32_t (*)()>(0x2f965cc)();
+            const uintptr_t manager = session_manager();
+            if (manager) {
+                entry<void (*)(uintptr_t)>(0x2f84748)(manager);
+                const uintptr_t session = *reinterpret_cast<uintptr_t *>(manager + 0x38);
+                if (session) {
+                    state[2] = entry<uint32_t (*)(uintptr_t)>(0x7eac8c8)(session);
+                    state[3] = entry<uint32_t (*)(uintptr_t, uint32_t)>(0x7eaca6c)(session, 14);
+                    state[4] = entry<uint32_t (*)(uintptr_t, uint32_t)>(0x7eaca6c)(session, 15);
+                    const uintptr_t strategy = *reinterpret_cast<uintptr_t *>(session + 0x110);
+                    const uintptr_t type = strategy ? *reinterpret_cast<uintptr_t *>(strategy) : 0;
+                    if (type == g_base + 0x9bcaac0) state[21] = 1;
+                    else if (type == g_base + 0x9bcada8) state[21] = 2;
+                }
+                entry<void (*)(uintptr_t)>(0x8e59c50)(manager + 8);
+            }
+            const uintptr_t turn = turn_service();
+            if (turn) state[22] = entry<uint32_t (*)(uintptr_t)>(0x7fe21cc)(turn);
+            state[33] = peerlink_game_thread_tid();
+        }
+        jlongArray result = env->NewLongArray(35);
+        if (result) env->SetLongArrayRegion(result, 0, 35, state);
+        return result;
+    }
+#endif
     // Append-only IPC layout. Diagnostic fields are reads under the same
     // original task lock; they never change the engine's connection verdict.
     constexpr unsigned kStateSize = 35;
@@ -2162,6 +2200,12 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTe
         JNIEnv *env, jobject self, jlong base, jlong peer, jlong connecting_start) {
     if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
     return Java_com_peerlink_app_bot_EngineRuntime_nativeOpenSession(env, self, base, peer, connecting_start);
+}
+
+JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labSnapshot(
+        JNIEnv *env, jobject self, jlong base) {
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return nullptr;
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeSnapshot(env, self, base, JNI_TRUE);
 }
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labConfigureServerSettings(

@@ -39,6 +39,7 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labBeginIntroduction(base: Long, peer: Long, connectingStart: Long): Boolean
     private external fun labTransportIoReady(base: Long): Int
     private external fun labOpenSession(base: Long, peer: Long, connectingStart: Long): Boolean
+    private external fun labSnapshot(base: Long): LongArray?
     private external fun labConfigureServerSettings(base: Long, revision: Boolean, protocol: String,
         online: String, thresholds: IntArray): Boolean
     private external fun labServerSettingsState(base: Long): IntArray?
@@ -219,6 +220,16 @@ class UpdatedEngineStartupPhoneTest {
                         labOpenSession(base, 456, timestamp))
                     assertTrue("Engine stopped after synthetic session setup", labApplicationReady(base))
                     Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_SYNTHETIC_SESSION_INPUT_READY")
+                    assertNull("Snapshot accepted a different engine base", labSnapshot(base + 4))
+                    repeat(3) {
+                        val state = requireNotNull(labSnapshot(base)) { "Updated connection snapshot was unavailable" }
+                        assertEquals(35, state.size)
+                        assertTrue("Updated engine was not running", state[0] >= 1)
+                        assertEquals("Unsupported SDK verdict must stay unavailable", -1L, state[1])
+                        assertTrue("Invalid session state", state[2] >= 0)
+                        Thread.sleep(300)
+                    }
+                    Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_CONNECTION_SNAPSHOT_READY")
                 }
             }
             if (session != null) {
