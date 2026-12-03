@@ -102,9 +102,9 @@ bool match_scene_handoff_ready(uptr base) {
         visual_start_sent.load(std::memory_order_acquire), intro && completed, flow,
         *reinterpret_cast<unsigned char *>(match + 0x138));
 }
-bool visual_start_ready(uptr base, bool settled) {
+peerlink_preview::VisualStartView visual_start_view(uptr base, bool settled) {
     const auto *profile = peerlink_preview_engine_profile();
-    if (!profile) return false;
+    if (!profile) return {};
     unsigned flow = 0;
     bool completed = false;
     bool intro = flow_leaf(base, "Match/Enter/MatchEnterDemoOnline", flow, &completed);
@@ -112,7 +112,7 @@ bool visual_start_ready(uptr base, bool settled) {
     uptr hud = match ? *reinterpret_cast<uptr *>(match + profile->match_hud) : 0;
     uptr visual = *reinterpret_cast<uptr *>(base + profile->visual);
     uptr events = *reinterpret_cast<uptr *>(base + profile->event_slots);
-    return peerlink_preview::should_complete_visual_start({
+    return {
         demo_finished.load(std::memory_order_acquire) != 0,
         intro && completed,
         match ? static_cast<unsigned>(*reinterpret_cast<unsigned char *>(match + 0x138)) : 0U,
@@ -122,7 +122,10 @@ bool visual_start_ready(uptr base, bool settled) {
         visual && *reinterpret_cast<unsigned *>(visual + 0x59c) == 0,
         events != 0,
         settled
-    });
+    };
+}
+bool visual_start_ready(uptr base, bool settled) {
+    return peerlink_preview::should_complete_visual_start(visual_start_view(base, settled));
 }
 bool reference_visual_start_ready(uptr base, bool settled) {
     const auto *profile = peerlink_preview_engine_profile();
@@ -444,6 +447,16 @@ extern "C" long peerlink_visual_start_drive(uintptr_t base) {
     if (now_ms() - since < 3000) return 0;
     return arm(base, 4);
 }
+#ifdef PEERLINK_ENGINE_LAB
+extern "C" void peerlink_visual_start_lab_diagnostics(uptr base, char *text, size_t size) {
+    const auto state = visual_start_view(base, true);
+    snprintf(text, size, "introFinished=%d sceneComplete=%d phase=%u gateOpen=%d ready=%d "
+        "hudComplete=%d visualIdle=%d taskReady=%d eventQueued=%d",
+        state.intro_finished, state.intro_leaf_completed, state.match_phase, state.match_gate_open,
+        state.original_ready, state.hud_complete, state.visual_idle, state.event_manager_present,
+        visual_start_sent.load(std::memory_order_acquire));
+}
+#endif
 extern "C" long peerlink_reference_intro_drive(uintptr_t base, bool user_data_synchronized) {
     if (!base || !user_data_synchronized) return 0;
     if (reference_visual_start_sent.load(std::memory_order_acquire)) return 1;

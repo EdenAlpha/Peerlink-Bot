@@ -311,8 +311,11 @@ object EngineHost {
         Bundle().apply { putBoolean("start", start) }).getInt("state", -1)
     internal fun previewLab(diagnostics: Boolean): Long = request(EngineProtocol.LAB_PREVIEW,
         Bundle().apply { putBoolean("diagnostics", diagnostics) }).getLong("state", -1L)
-    internal fun introLab(diagnostics: Boolean): Long = request(EngineProtocol.LAB_INTRO,
-        Bundle().apply { putBoolean("diagnostics", diagnostics) }).getLong("state", -1L)
+    internal fun introLab(diagnostics: Boolean, startPitch: Boolean = false): Long =
+        request(EngineProtocol.LAB_INTRO, Bundle().apply {
+            putBoolean("diagnostics", diagnostics)
+            putBoolean("startPitch", startPitch)
+        }).getLong("state", -1L)
     internal fun databaseDiagnosticsLab(): String = request(EngineProtocol.LAB_DATABASE_DIAGNOSTICS)
         .getString("details").orEmpty()
     internal fun configureServerSettings(settings: MatchServerSettings): Boolean = request(EngineProtocol.SERVER_SETTINGS,

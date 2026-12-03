@@ -2,7 +2,7 @@
 """Check the old and new original preview-menu tick used by the lab hook."""
 import sys
 
-from verify_native_client_layout import Binary, global_address
+from verify_native_client_layout import Binary, adrp_add_address, branch_target, global_address
 
 if len(sys.argv) != 3:
     raise SystemExit("usage: verify_preview_1120_layout.py OLD_ENGINE NEW_ENGINE")
@@ -40,3 +40,15 @@ for image, ctor, adrp, slot in (
     assert global_address(adrp, image.words(adrp, 1)[0], image.words(adrp + 0x10, 1)[0]) == slot
     assert image.words(ctor + 0x6c, 2) == (0x9104e269, 0xf900b67f)
 print("Pinned match constructors publish the expected globals and use phase offset 0x138.")
+
+# The original updated presentation step builds event 0x0105001d and posts
+# it through the same task manager and enqueue routine used by the host.
+assert new.words(0x34939f0, 2) == (0x528003b4, 0x72a020b4)
+assert branch_target(0x3493a6c, new.words(0x3493a6c, 1)[0]) == 0x846163c
+assert new.words(0x3493a70, 2) == (0x2a1403e1, 0xaa1f03e2)
+assert branch_target(0x3493a78, new.words(0x3493a78, 1)[0]) == 0x8461a38
+assert adrp_add_address(0x8461640, *new.words(0x8461640, 2)) == 0xa8b8a28
+assert adrp_add_address(0x6a4d53c, *new.words(0x6a4d53c, 2)) == 0x9cf6bd8
+assert new.words(0x6a4d544, 2) == (0xf9400100, 0xd65f03c0)
+assert new.words(0x7169184, 1) == (0xf9400400,)  # command service's inner object at +8
+print("Updated presentation event, task manager and command service references verified.")

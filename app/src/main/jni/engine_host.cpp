@@ -42,11 +42,13 @@
 #include "game/input_readiness.h"
 #include "game/edit_work_merge.h"
 #include "game/match_pool_memory.h"
+#include "game/match_diagnostic_layout.h"
 
 extern "C" {
 int peerlink_squad_import(uintptr_t, uint32_t, uint32_t, const char *);
 int peerlink_player_cache_import(uintptr_t, uint32_t, const char *);
 #ifdef PEERLINK_ENGINE_LAB
+void peerlink_visual_start_lab_diagnostics(uintptr_t, char *, size_t);
 int peerlink_squad_metadata_verify_1120(uintptr_t, uint32_t, const char *);
 int peerlink_squad_parameters_verify_1120(uintptr_t, uint32_t, const char *);
 int peerlink_squad_metadata_install_1120_lab(uintptr_t, uint32_t, uint32_t, const char *);
@@ -1236,8 +1238,8 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
         JNIEnv *env, jobject, jlong base, jboolean passive) {
 #ifdef PEERLINK_ENGINE_LAB
     if (peerlink_engine_version() == PEERLINK_ENGINE_1120) {
-        // Only the pre-match connection fields below are checked for 11.2.
-        // Never pretend that its match, player, or ball fields were ported.
+        // The lab observes the connection, match phase and command frame.
+        // The normal player and ball readers are still version specific.
         if (!valid(base) || g_match_stage) return nullptr;
         jlong state[35]{};
         state[1] = -1;
@@ -1277,6 +1279,17 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
                 state[19] = handle && *reinterpret_cast<uintptr_t *>(handle);
                 state[24] = *reinterpret_cast<uint32_t *>(model + 0xa34);
                 state[26] = 1;
+            }
+            if (g_lab_pre_menu_queued) {
+                const auto &layout = peerlink::kMatchDiagnostic1120;
+                const auto match = *reinterpret_cast<const uintptr_t *>(g_base + layout.match);
+                if (match) state[8] = *reinterpret_cast<const uint8_t *>(match + 0x138);
+                const auto service = *reinterpret_cast<const uintptr_t *>(g_base + layout.command_service);
+                const auto inner = service && *reinterpret_cast<const uintptr_t *>(service) ==
+                    g_base + layout.service_vtable ? *reinterpret_cast<const uintptr_t *>(service + 8) : 0;
+                const auto controller = inner ? *reinterpret_cast<const uintptr_t *>(inner + 0xa0) : 0;
+                if (controller && *reinterpret_cast<const uintptr_t *>(controller) == g_base + layout.controller_vtable)
+                    state[30] = *reinterpret_cast<const uint32_t *>(controller + 0x30);
             }
             state[33] = peerlink_game_thread_tid();
         }
@@ -2660,13 +2673,22 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_
 // Once the native settings exchange has actually finished, exercise the old
 // host's headless introduction action on the mapped updated flow.
 JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeIntroLab(
-        JNIEnv *, jobject, jlong base, jboolean diagnostics) {
+        JNIEnv *, jobject, jlong base, jboolean diagnostics, jboolean startPitch) {
     if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client ||
         !g_channel_peer || !g_lab_pre_menu_queued || !g_lab_match_rules_ready || g_match_stage ||
         g_lab_settings_sync_state.load(std::memory_order_acquire) != 4) return -1;
     TaskLock lock;
     if (!lock.manager || !peerlink_null_client_rhi_ready(g_base)) return -2;
-    const long result = peerlink_demo_drive(g_base);
+    long result = peerlink_demo_drive(g_base);
+    if (startPitch && result == 1) {
+        result = peerlink_visual_start_drive(g_base);
+        if (diagnostics) {
+            char details[256]{};
+            peerlink_visual_start_lab_diagnostics(g_base, details, sizeof(details));
+            __android_log_print(ANDROID_LOG_INFO, TAG, "LAB_PITCH_START result=%ld %s", result, details);
+        }
+        return result;
+    }
     if (diagnostics) {
         char details[1024]{};
         peerlink_preview_diagnostics(details, sizeof(details));
@@ -2678,8 +2700,8 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeIntroLab(
 }
 
 JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labIntro(
-        JNIEnv *env, jobject self, jlong base, jboolean diagnostics) {
-    return Java_com_peerlink_app_bot_EngineRuntime_nativeIntroLab(env, self, base, diagnostics);
+        JNIEnv *env, jobject self, jlong base, jboolean diagnostics, jboolean startPitch) {
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeIntroLab(env, self, base, diagnostics, startPitch);
 }
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labConfigureLocalDiscovery(

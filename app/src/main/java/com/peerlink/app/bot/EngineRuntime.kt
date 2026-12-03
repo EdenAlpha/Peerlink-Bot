@@ -403,9 +403,9 @@ internal object EngineRuntime {
         if (!com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB || client == 0L) return@onRuntime -1L
         nativePreviewLab(base, diagnostics)
     }
-    internal fun introLab(diagnostics: Boolean): Long = onRuntime {
+    internal fun introLab(diagnostics: Boolean, startPitch: Boolean): Long = onRuntime {
         if (!com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB || client == 0L) return@onRuntime -1L
-        nativeIntroLab(base, diagnostics)
+        nativeIntroLab(base, diagnostics, startPitch)
     }
 
     fun configureTurn(input: ByteArray): Boolean = onRuntime {
@@ -629,7 +629,7 @@ internal object EngineRuntime {
     private external fun nativeMatchReportingLab(base: Long, start: Boolean): Int
     private external fun nativePreMenuLab(base: Long, start: Boolean): Int
     private external fun nativePreviewLab(base: Long, diagnostics: Boolean): Long
-    private external fun nativeIntroLab(base: Long, diagnostics: Boolean): Long
+    private external fun nativeIntroLab(base: Long, diagnostics: Boolean, startPitch: Boolean): Long
     private external fun nativePrepareChannels(base: Long, peer: Long, home: Long, squad: String): Boolean
     private external fun nativeSetupMatch(base: Long, peer: Long, squad: String, context: String, roomRules: String): Boolean
     private external fun nativeSnapshot(base: Long, passive: Boolean): LongArray

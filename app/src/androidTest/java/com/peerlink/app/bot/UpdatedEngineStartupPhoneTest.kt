@@ -50,7 +50,7 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labMatchReporting(base: Long, start: Boolean): Int
     private external fun labPreMenu(base: Long, start: Boolean): Int
     private external fun labPreview(base: Long, diagnostics: Boolean): Long
-    private external fun labIntro(base: Long, diagnostics: Boolean): Long
+    private external fun labIntro(base: Long, diagnostics: Boolean, startPitch: Boolean): Long
     private external fun labDatabaseDiagnostics(base: Long): String
     private external fun labLoadingDiagnostics(base: Long): String
     private external fun labSnapshot(base: Long): LongArray?
@@ -87,12 +87,14 @@ class UpdatedEngineStartupPhoneTest {
         val inspectPreview = args.getString("inspectPreview") == "true"
         val inspectPostPreview = args.getString("inspectPostPreview") == "true"
         val inspectIntro = args.getString("inspectIntro") == "true"
+        val inspectKickoff = args.getString("inspectKickoff") == "true"
         check(!authenticatedPair || (secondEngine && connectTwo && inspectPreMenu && !combinedRoom)) {
             "An authenticated lab pair requires the complete two-engine pre-menu test"
         }
         check(!inspectPreview || authenticatedPair) { "Preview test requires the authenticated lab pair" }
         check(!inspectPostPreview || inspectPreview) { "Post-preview observation requires the preview test" }
         check(!inspectIntro || inspectPreview) { "Introduction test requires the preview test" }
+        check(!inspectKickoff || inspectIntro) { "Kickoff test requires the introduction test" }
         val pair = if (authenticatedPair) UpdatedAuthenticatedPair.login(context) else null
         val firstUid = pair?.owner?.uid ?: 123L
         val secondUid = pair?.guest?.uid ?: 456L
@@ -714,7 +716,7 @@ class UpdatedEngineStartupPhoneTest {
                                                                                             Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_POST_PREVIEW_OBSERVED")
                                                                                         }
                                                                                         if (inspectIntro) {
-                                                                                            assertEquals(-1L, labIntro(base + 4, false))
+                                                                                            assertEquals(-1L, labIntro(base + 4, false, false))
                                                                                             val introDeadline = SystemClock.elapsedRealtime() + 90_000
                                                                                             var introA = 0L
                                                                                             var introB = 0L
@@ -723,7 +725,7 @@ class UpdatedEngineStartupPhoneTest {
                                                                                             while ((introA != 1L || introB != 1L) &&
                                                                                                 SystemClock.elapsedRealtime() < introDeadline) {
                                                                                                 val diagnostics = ++introPolls % 10 == 0
-                                                                                                introA = labIntro(base, diagnostics)
+                                                                                                introA = labIntro(base, diagnostics, false)
                                                                                                 introB = EngineHost.introLab(diagnostics)
                                                                                                 val sceneA = labPreMenu(base, false)
                                                                                                 val sceneB = EngineHost.preMenuLab(false)
@@ -741,6 +743,7 @@ class UpdatedEngineStartupPhoneTest {
                                                                                             assertEquals("The first introduction did not complete", 1L, introA)
                                                                                             assertEquals("The second introduction did not complete", 1L, introB)
                                                                                             Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_INTRO_COMPLETE")
+                                                                                            if (inspectKickoff) verifyPlayingFrames(base)
                                                                                         }
                                                                                     }
                                                                                 }
@@ -913,6 +916,39 @@ class UpdatedEngineStartupPhoneTest {
                 "team_name" to if (variant == 0) "Synthetic lab squad" else "Synthetic second squad",
                 "team_name_short" to if (variant == 0) "SYN" else "ALT"),
         )
+    }
+
+    private fun verifyPlayingFrames(base: Long) {
+        val deadline = SystemClock.elapsedRealtime() + 60_000
+        var polls = 0
+        var firstFrames: Pair<Long, Long>? = null
+        var lastPhase: Pair<Long, Long>? = null
+        while (SystemClock.elapsedRealtime() < deadline) {
+            val diagnostics = ++polls % 10 == 0
+            assertTrue("First pitch transition failed", labIntro(base, diagnostics, true) >= 0)
+            assertTrue("Second pitch transition failed", EngineHost.introLab(diagnostics, true) >= 0)
+            val a = requireNotNull(labSnapshot(base))
+            val b = EngineHost.snapshot().values
+            assertTrue("The peers lost a match channel before kickoff",
+                (2..4).all { a[it] == 4L && b[it] == 4L })
+            val phases = a[8] to b[8]
+            val frames = a[30] to b[30]
+            if (phases != lastPhase || diagnostics) {
+                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_PITCH a=${a[8]},${a[30]} b=${b[8]},${b[30]}")
+            }
+            lastPhase = phases
+            if (a[8] == 17L && b[8] == 17L && minOf(a[30], b[30]) > 0L) {
+                val started = firstFrames ?: frames.also { firstFrames = it }
+                if (frames.first - started.first >= 60 && frames.second - started.second >= 60) {
+                    Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_KICKOFF_FRAMES_ADVANCED")
+                    return
+                }
+            } else {
+                firstFrames = null
+            }
+            Thread.sleep(500)
+        }
+        error("Both engines did not advance match frames after their introductions")
     }
 
     private fun syntheticMatchContext(uid: Int, teamId: Int): ByteArray {

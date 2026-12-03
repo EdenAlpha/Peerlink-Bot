@@ -403,3 +403,12 @@ The next test used the old host's headless introduction action after both
 settings tasks finished. Both engines accepted their original proceed event
 and completed the introduction callback. The phone test passed. The test
 ended at the introduction transition, before checking the pitch or play.
+
+The following authenticated test exercised the old host's presentation
+completion after both introduction callbacks. Both 11.2 engines reached
+native phase 17 and advanced their command frames by at least 60 while the
+session and both data channels stayed connected. On first observing phase 17
+on both sides the command frames were 9 and 9. Android reported OK (1 test).
+This verifies the kickoff transition on the isolated phone with two bot
+engines and a loopback ferry. It does not yet verify player input, a full
+match, or play against the stock Android client.
