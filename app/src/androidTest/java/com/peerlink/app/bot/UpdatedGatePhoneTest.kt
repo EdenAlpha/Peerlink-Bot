@@ -17,6 +17,11 @@ class UpdatedGatePhoneTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         assumeTrue(context.packageName.endsWith(".enginetest"))
         assumeTrue(InstrumentationRegistry.getArguments().getString("liveGate") == "true")
+        val existing = BotIdentity.load(context)
+        if (existing != null) {
+            verifyLogin(existing)
+            return
+        }
         val create = GateCaptures.decodeBody(GateCaptures.CREATE_USER_BODY_HEX)
         assertTrue("The existing bot account template was unavailable", create.isNotEmpty())
         val random = SecureRandom()
@@ -42,7 +47,16 @@ class UpdatedGatePhoneTest {
         val user = (response["pes_user_info"] as? Map<*, *>)?.get("user_id") as? Number
         val auth = response["auth_code"] as? String
         assertTrue("The new test bot did not receive an account", user != null && user.toLong() > 0 && !auth.isNullOrBlank())
-        val identity = BotIdentity(userId = user!!.toLong(), authCode = auth!!, hash = (create["hash"] as? String).orEmpty())
+        val entryInfo = response["entry_info"] as? Map<*, *> ?: emptyMap<String, Any?>()
+        val identity = BotIdentity(userId = user!!.toLong(), authCode = auth!!,
+            hash = (create["hash"] as? String).orEmpty(),
+            entryInfoJson = if (entryInfo.isEmpty()) "" else BotSquad.mapToJson(entryInfo))
+        // Keep this test-only identity even if login needs further work.
+        BotIdentity.save(context, identity)
+        verifyLogin(identity)
+    }
+
+    private fun verifyLogin(identity: BotIdentity) {
         val loggedIn = try {
             KgsGate(identity).login()["result"] == "NOERR"
         } catch (_: Exception) {
