@@ -1,0 +1,10 @@
+Isolated eFootball 11.2.0 full update archive test
+Engine SHA-256: 1549fbfb7d1db03ddf226751396e6e26524de737179c86d16e93e0cb46a498c4
+Downloaded data SHA-256: d70df022cf6667be805d45cb67fcdf772a5ff270b4ae592afac4d7c78eb9fdde
+Disposable engine lab. Original loading path; checks player and appearance counts; no room, match, or account transfer.
+12-03 11:53:56.004 90105 24614 I PeerlinkEngineHost: LAB_UPDATED_ARCHIVE_VERIFIED players=42557 appearances=42557
+12-03 11:53:56.005 90105 24614 I PeerlinkUpdatedEngineTest: UPDATED_ENGINE_DOWNLOADED_ARCHIVE_IMPORTED players=42557 appearances=42557
+12-03 11:54:04.014 90105 24614 I PeerlinkUpdatedEngineTest: UPDATED_ENGINE_LOCAL_CLIENT_READY
+OK (1 test)
+60d26bbe23b9588690649c19a7ff0042ada752c322d2a6e6fff52e19ebf91866 /tmp/peerlink-1120-test/peerlink-test.apk
+06fd70a623fc83f3405a590b27fdd5767e3b63fa779b3440cefd7a5899c37dca /tmp/peerlink-1120-test/peerlink-instrumentation.apk
