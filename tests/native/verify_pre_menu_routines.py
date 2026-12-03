@@ -47,3 +47,14 @@ for binary, ctor, main_table, roster_factory, roster_table, secondary, secondary
     assert adrp_add_address(secondary + 0x28, *binary.words(secondary + 0x28, 2)) == secondary_table
     assert binary.words(secondary + 0x34, 1) == (0xb900727f,)  # child state at +0x70
 print("Pre-menu parent and child vtables, ownership and state fields verified.")
+assert old.relative_relocation(0x996ff60) == 0x8138044
+assert new.relative_relocation(0x9c0c9f8) == 0x836cabc
+assert new.words(0x836cabc + 0x120, 1) == (0xb9407268,)  # task state at +0x70
+assert new.words(0x836cabc + 0x3f0, 3) == (0x528cfa08, 0x8b090260, 0x8b080274)
+assert new.words(0x836cabc + 0x400, 4) == (0x39400288, 0x34fff228, 0x39400688, 0x34fff1e8)
+assert new.words(0x836cf5c, 1) == (0xf9628a60,)  # request object at task +0x4510
+assert new.words(0x836cf78, 1) == (0x39422008,)  # request flag at +0x88
+assert branch_target(0x836cf94, new.words(0x836cf94, 1)[0]) == 0x7dba6a8
+assert new.words(0x7dba6d8, 1) == (0x39424008,)  # result string at +0x90
+assert new.words(0x7dba72c, 1) == (0x39420668,)  # request flag at +0x81
+print("Team-transfer update vtable and the two original readiness-byte reads verified.")

@@ -350,3 +350,23 @@ connection transition, the local relay reported equal aggregate received and
 forwarded packet counts in each direction (1257/1257 and 1254/1254); those
 counters alone do not prove packet identity, absence of earlier loss, or a
 working real-game connection. The synthetic fixture did not reach preview.
+
+The pre-menu test was repeated with a 23-player squad fetched from the
+disposable bot's own server account, encoded for the two local synthetic
+identities. The same original team-transfer task failed. A lab-only observer
+recorded that its CmdStartGame result was ERR_INVALID_SESSION on both
+engines. The fixture supplied made-up session and game identifiers, so this
+explains that test failure; it does not identify the cause of a real match
+failure. The observer logs only an allowlisted short status and raw flags.
+
+A separate gate-only phone test created a fresh room with two disposable
+accounts, measured relay quality for both, set their entry sides, and sent
+both ready requests. The server returned NOERR, then the room transitioned
+from is_go_match=NO to YES. Both sides received P2P session replies with two
+address entries and a nonzero connecting start time. The test waits for the
+go signal; a previous iteration incorrectly stopped as soon as address
+entries appeared and had also marked both users as leaders. The corrected
+test marks only the room creator as leader. The test did not connect native
+engines, report connection success, obtain a game ID, start gameplay, or use
+the owner's account. Native code verification passed against pinned old and
+new engine binaries; the lab Android build and unit tests passed.

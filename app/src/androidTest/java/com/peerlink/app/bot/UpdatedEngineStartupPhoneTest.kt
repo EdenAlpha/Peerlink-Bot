@@ -80,6 +80,7 @@ class UpdatedEngineStartupPhoneTest {
         val inspectSettingsSync = args.getString("inspectSettingsSync") == "true"
         val inspectMatchReporting = args.getString("inspectMatchReporting") == "true"
         val inspectPreMenu = args.getString("inspectPreMenu") == "true"
+        val ownedSquadFixture = args.getString("ownedSquadFixture") == "true"
         check(args.getString("verifyLivePlayerCache") != "true" || args.getString("verifyLiveSquadMetadata") == "true") {
             "A player-cache test requires the synthetic live-team lab"
         }
@@ -94,7 +95,20 @@ class UpdatedEngineStartupPhoneTest {
         check(!inspectSettingsSync || verifyMatchRules) { "A settings-sync probe requires match rules" }
         check(!inspectMatchReporting || inspectSettingsSync) { "A reporting probe requires settings sync" }
         check(!inspectPreMenu || inspectMatchReporting) { "A pre-menu probe requires reporting setup" }
+        check(!ownedSquadFixture || verifyDataChannels) { "An owned squad fixture requires the two-engine test" }
         check(!connectTwo || secondEngine) { "A connection test requires two engines" }
+        // This is the disposable bot's own server-provided roster. It stays in
+        // the test process and is encoded for the synthetic local identities.
+        val ownedFixture = if (ownedSquadFixture) {
+            val (_, gate) = UpdatedRoomLab.login(context)
+            val flow = BotMatchFlow(gate, gate, BotMatchFlow.SquadSource { emptyList() })
+            val response = flow.userSquad(gate, gate.uid)
+            assertEquals("The disposable bot's squad was unavailable", "NOERR", response["result"])
+            val count = (response["player_list"] as? List<*>)?.size ?: 0
+            assertTrue("The disposable bot's squad was empty", count >= 11)
+            Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_SERVER_SQUAD_FIXTURE players=$count")
+            response
+        } else null
         if (secondEngine) {
             check(!combinedRoom && args.getString("updatedArchive") == "true" &&
                 args.getString("verifySessionInput") == "true") {
@@ -380,8 +394,8 @@ class UpdatedEngineStartupPhoneTest {
                             if (verifyDataChannels) {
                                 assertEquals("The first base session did not connect", 4L, firstState[2])
                                 assertEquals("The second base session did not connect", 4L, secondState[2])
-                                val squadA = SquadInput.encode(syntheticSquad(), 123L, GameDatabaseSchema.CURRENT_VERSION)
-                                val squadB = SquadInput.encode(syntheticSquad(1), 456L, GameDatabaseSchema.CURRENT_VERSION)
+                                val squadA = SquadInput.encode(ownedFixture ?: syntheticSquad(), 123L, GameDatabaseSchema.CURRENT_VERSION)
+                                val squadB = SquadInput.encode(ownedFixture ?: syntheticSquad(1), 456L, GameDatabaseSchema.CURRENT_VERSION)
                                 val fixture = File.createTempFile("synthetic-pair-squad-", ".dto", context.cacheDir)
                                 try {
                                     fixture.writeBytes(squadA)

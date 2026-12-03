@@ -345,6 +345,44 @@ uintptr_t attached_task(uintptr_t manager, uintptr_t target, uintptr_t vtable) {
 }
 
 #ifdef PEERLINK_ENGINE_LAB
+uintptr_t g_lab_observed_roster = 0;
+std::array<uintptr_t, 10> g_lab_roster_vtable{};
+
+void lab_roster_tick(uintptr_t task) {
+    const uint32_t before = *reinterpret_cast<uint32_t *>(task + 0x70);
+    reinterpret_cast<void (*)(uintptr_t)>(g_base + 0x836cabc)(task);
+    const uint32_t after = *reinterpret_cast<uint32_t *>(task + 0x70);
+    if (before != after) {
+        const uint32_t attempts = *reinterpret_cast<uint32_t *>(task + 0x74);
+        const unsigned a = *reinterpret_cast<unsigned char *>(task + 0x67d0);
+        const unsigned b = *reinterpret_cast<unsigned char *>(task + 0x67d1);
+        __android_log_print(ANDROID_LOG_INFO, TAG,
+            "LAB_ROSTER_STEP before=%u after=%u attempts=%u flagA=%u flagB=%u", before, after, attempts, a, b);
+        if (before == 4 && after == 9) {
+            // The original state-4 handler just inspected this command.
+            // Only copy a short inline status enum; never log request data.
+            const uintptr_t command = *reinterpret_cast<uintptr_t *>(task + 0x4510);
+            if (command) {
+                const unsigned char tag = *reinterpret_cast<const unsigned char *>(command + 0x90);
+                const size_t length = tag & 1 ? 0 : tag >> 1;
+                char status[24] = {};
+                bool safe = length > 0 && length <= 22;
+                for (size_t i = 0; safe && i < length; ++i) {
+                    const char c = *reinterpret_cast<const char *>(command + 0x91 + i);
+                    if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_')) safe = false;
+                    else status[i] = c;
+                }
+                __android_log_print(ANDROID_LOG_INFO, TAG,
+                    "LAB_ROSTER_COMMAND flag88=%u flag81=%u status=%s",
+                    unsigned(*reinterpret_cast<unsigned char *>(command + 0x88)),
+                    unsigned(*reinterpret_cast<unsigned char *>(command + 0x81)), safe ? status : "unavailable");
+            }
+        }
+    }
+    if (after >= 8)
+        __atomic_store_n(reinterpret_cast<uintptr_t *>(task), g_base + 0x9c0c9f8, __ATOMIC_RELEASE);
+}
+
 // Read the original pre-menu and its two owned synchronization children.
 // Every child is located in the locked task tree before it is dereferenced.
 void log_lab_pre_menu_tasks(uintptr_t manager) {
@@ -374,8 +412,26 @@ void log_lab_pre_menu_tasks(uintptr_t manager) {
         main_state = static_cast<int>(*reinterpret_cast<uint32_t *>(found + 0xa0));
         const uintptr_t roster = *reinterpret_cast<uintptr_t *>(found + 0x90);
         const uintptr_t secondary = *reinterpret_cast<uintptr_t *>(found + 0x98);
-        if (roster) roster_state = attached_task(manager, roster, g_base + 0x9c0c9f8) ?
-            static_cast<int>(*reinterpret_cast<uint32_t *>(roster + 0x70)) : -2;
+        if (roster) {
+            const uintptr_t original_table = g_base + 0x9c0c9f8;
+            const uintptr_t observer_table = reinterpret_cast<uintptr_t>(g_lab_roster_vtable.data() + 2);
+            const bool original_attached = attached_task(manager, roster, original_table) != 0;
+            const bool observer_attached = g_lab_observed_roster == roster &&
+                attached_task(manager, roster, observer_table) != 0;
+            if (original_attached || observer_attached) {
+                roster_state = static_cast<int>(*reinterpret_cast<uint32_t *>(roster + 0x70));
+                if (original_attached && !g_lab_observed_roster && roster_state >= 0 && roster_state < 8 &&
+                    *reinterpret_cast<uintptr_t *>(original_table) == g_base + 0x836cabc) {
+                    std::memcpy(g_lab_roster_vtable.data(),
+                        reinterpret_cast<const void *>(original_table - 2 * sizeof(uintptr_t)),
+                        sizeof(g_lab_roster_vtable));
+                    g_lab_roster_vtable[2] = reinterpret_cast<uintptr_t>(&lab_roster_tick);
+                    g_lab_observed_roster = roster;
+                    __atomic_store_n(reinterpret_cast<uintptr_t *>(roster), observer_table, __ATOMIC_RELEASE);
+                    __android_log_print(ANDROID_LOG_INFO, TAG, "LAB_ROSTER_OBSERVER installed=1 state=%d", roster_state);
+                }
+            } else roster_state = -2;
+        }
         if (secondary) secondary_state = attached_task(manager, secondary, g_base + 0x9c0ea88) ?
             static_cast<int>(*reinterpret_cast<uint32_t *>(secondary + 0x70)) : -2;
     }
