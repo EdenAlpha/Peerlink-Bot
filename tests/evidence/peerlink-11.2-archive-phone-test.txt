@@ -8,3 +8,11 @@ Disposable engine lab. Original loading path; checks player and appearance count
 OK (1 test)
 60d26bbe23b9588690649c19a7ff0042ada752c322d2a6e6fff52e19ebf91866 /tmp/peerlink-1120-test/peerlink-test.apk
 06fd70a623fc83f3405a590b27fdd5767e3b63fa779b3440cefd7a5899c37dca /tmp/peerlink-1120-test/peerlink-instrumentation.apk
+
+Repeat on a new disposable test phone after adding a player-identity sentinel:
+12-03 13:15:41.651 I PeerlinkEngineHost: LAB_UPDATED_ARCHIVE_VERIFIED players=42557 appearances=42557 samplePlayer=verified
+12-03 13:15:41.651 I PeerlinkUpdatedEngineTest: UPDATED_ENGINE_DOWNLOADED_ARCHIVE_IMPORTED players=42557 appearances=42557
+12-03 13:15:49.661 I PeerlinkUpdatedEngineTest: UPDATED_ENGINE_LOCAL_CLIENT_READY
+The phone used the 11.2.0 executable and the verified downloaded data archive.
+Older game asset packs were staged solely to start this disposable lab phone;
+this is not a full matching-resource or synchronized-match verification.
