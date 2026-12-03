@@ -41,6 +41,7 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labOpenSession(base: Long, peer: Long, connectingStart: Long): Boolean
     private external fun labPrepareChannels(base: Long, peer: Long, home: Long, path: String): Boolean
     private external fun labUserSync(base: Long, start: Boolean): Int
+    private external fun labContextProbe(base: Long): Int
     private external fun labSnapshot(base: Long): LongArray?
     private external fun labConfigureServerSettings(base: Long, revision: Boolean, protocol: String,
         online: String, thresholds: IntArray): Boolean
@@ -62,12 +63,14 @@ class UpdatedEngineStartupPhoneTest {
         val verifyDataChannels = args.getString("verifyDataChannels") == "true"
         val verifyMetadata = args.getString("verifyMetadata") == "true"
         val verifyUserSync = args.getString("verifyUserSync") == "true"
+        val inspectMatchContext = args.getString("inspectMatchContext") == "true"
         check(args.getString("verifyLivePlayerCache") != "true" || args.getString("verifyLiveSquadMetadata") == "true") {
             "A player-cache test requires the synthetic live-team lab"
         }
         check(!verifyDataChannels || connectTwo) { "A data-channel test requires two connected engines" }
         check(!verifyMetadata || verifyDataChannels) { "A metadata test requires connected data channels" }
         check(!verifyUserSync || verifyMetadata) { "A user-sync test requires initial metadata" }
+        check(!inspectMatchContext || verifyUserSync) { "A context inspection requires completed user synchronization" }
         check(!connectTwo || secondEngine) { "A connection test requires two engines" }
         if (secondEngine) {
             check(!combinedRoom && args.getString("updatedArchive") == "true" &&
@@ -423,6 +426,15 @@ class UpdatedEngineStartupPhoneTest {
                                             assertEquals("The first original user-sync task did not complete", 4, syncA)
                                             assertEquals("The second original user-sync task did not complete", 4, syncB)
                                             Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_USER_SYNC_COMPLETE")
+                                            if (inspectMatchContext) {
+                                                assertEquals(-1, labContextProbe(base + 4))
+                                                val contextA = labContextProbe(base)
+                                                val contextB = EngineHost.contextProbeLab()
+                                                assertTrue("The first engine's context was unavailable", contextA >= 0)
+                                                assertTrue("The second engine's context was unavailable", contextB >= 0)
+                                                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_CONTEXT_FLAGS a=$contextA b=$contextB")
+                                                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_CONTEXT_INSPECTED")
+                                            }
                                         }
                                     }
                                 } finally {

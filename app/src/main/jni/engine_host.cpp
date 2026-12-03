@@ -2204,6 +2204,27 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_l
     return Java_com_peerlink_app_bot_EngineRuntime_nativeUserSyncLab(env, self, base, start);
 }
 
+// Report only presence and identity-consistency bits, never account data.
+JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeContextProbeLab(
+        JNIEnv *, jobject, jlong base) {
+    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client || !g_uid) return -1;
+    TaskLock lock;
+    if (!lock.manager) return -2;
+    int flags = *reinterpret_cast<uint32_t *>(g_client + 0x948) == g_uid ? 1 : 0;
+    const uintptr_t services = entry<uintptr_t (*)()>(0x7fc99b8)();
+    const uintptr_t login = services ? *reinterpret_cast<uintptr_t *>(services + 8) : 0;
+    if (login) {
+        flags |= 2;
+        if (entry<uint32_t (*)(uintptr_t)>(0x7fd41ac)(login) == g_uid) flags |= 4;
+    }
+    return flags;
+}
+
+JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labContextProbe(
+        JNIEnv *env, jobject self, jlong base) {
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeContextProbeLab(env, self, base);
+}
+
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labConfigureLocalDiscovery(
         JNIEnv *env, jobject self, jlong base, jstring address) {
     if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;

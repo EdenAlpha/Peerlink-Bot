@@ -172,6 +172,10 @@ class BotEngineService : Service() {
                     check(com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB) { "Engine lab unavailable" }
                     result.putInt("state", EngineRuntime.userSyncLab(args.getBoolean("start")))
                 }
+                EngineProtocol.LAB_CONTEXT_PROBE -> {
+                    check(com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB) { "Engine lab unavailable" }
+                    result.putInt("state", EngineRuntime.contextProbeLab())
+                }
                 EngineProtocol.CHECK -> result.putLong("verdict", EngineRuntime.check())
                 EngineProtocol.CONFIGURE_TURN -> result.putBoolean("ok", EngineRuntime.configureTurn(
                     requireNotNull(args.getByteArray("input"))))

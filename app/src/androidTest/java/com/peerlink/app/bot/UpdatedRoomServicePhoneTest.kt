@@ -47,6 +47,11 @@ class UpdatedRoomServicePhoneTest {
                 logs.contains("original match transport configured from the authenticated server response"))
             assertTrue("Bot engine stopped after room creation", EngineHost.isReady)
             Log.i("PeerlinkUpdatedRoomServiceTest", "LAB_ROOM_BACKEND_TRANSPORT_READY")
+            if (InstrumentationRegistry.getArguments().getString("inspectMatchContext") == "true") {
+                val flags = EngineHost.contextProbeLab()
+                assertTrue("The bot engine's context could not be inspected", flags >= 0)
+                Log.i("PeerlinkUpdatedRoomServiceTest", "LAB_ROOM_BACKEND_CONTEXT_FLAGS flags=$flags")
+            }
         } finally {
             BotMatchDriver.stop("test_complete")
             EngineHost.stop("test_complete")

@@ -183,3 +183,10 @@ The two pinned binaries independently matched the task factory, its tick
 vtable, and the instruction that writes completion state 4. This synthetic
 local test does not prove authenticated real-game behavior, the later full
 squad transfer, match loading, kickoff or gameplay.
+
+An opt-in read-only context probe after the synthetic pair's user-sync test
+reported flags 3 on both engines: the SDK had the synthetic client ID and
+the native login object existed, but its own ID did not match. This local
+fixture has no real gate login; the result alone does not establish whether
+the authenticated room backend has the same condition. No IDs or session
+credentials are written to the log.
