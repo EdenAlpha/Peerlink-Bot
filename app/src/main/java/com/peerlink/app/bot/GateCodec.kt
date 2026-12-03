@@ -11,6 +11,12 @@ import javax.crypto.Mac
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
+/** A game build and the gate client version that belongs to it. */
+enum class GateProtocol(val clientVersion: String, val build: String) {
+    LEGACY("6.1.1", "11.1.0"),
+    EFOOTBALL_11_2("6.2.0", "11.2.0"),
+}
+
 /**
  * Gate wire codec -- the Kotlin port of `gate_client.py`.
  *
@@ -39,6 +45,7 @@ object GateCodec {
     /** Per-build obfuscated constant behind s_keyword (struct @0x9932ab0 in 11.1.0 libUE4.so). */
     private const val SK_CONST_1101 = "YE5PUd6m"
     private const val SK_CONST_1100 = "hGcKSg6k"
+    private const val SK_CONST_1120 = "4tuVmmFB"
 
     // 2026-10-15 store update: the live gate answers ERR_DEFCLIENTVER for
     // 6.1.0 and NOERR for 6.1.1 (proven live; the 11.1.0 s_keyword CONST is
@@ -51,7 +58,11 @@ object GateCodec {
      * never stored -- it silently stops matching after a game update otherwise.
      */
     fun sKeyword(clientVersion: String = CLIENT_VERSION, build: String = BUILD): String {
-        val konst = if (build == "11.0.1") SK_CONST_1100 else SK_CONST_1101
+        val konst = when (build) {
+            "11.0.1" -> SK_CONST_1100
+            "11.2.0" -> SK_CONST_1120
+            else -> SK_CONST_1101
+        }
         val cv = clientVersion.toByteArray(Charsets.ISO_8859_1)
         val out = ByteArray(konst.length)
         for (i in out.indices) {

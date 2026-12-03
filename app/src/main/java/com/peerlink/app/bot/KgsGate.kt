@@ -89,6 +89,7 @@ data class BotIdentity(
 class KgsGate(
     private val identity: BotIdentity,
     profile: NatProfile = NatProfile.undeclared(),
+    private val protocol: GateProtocol = GateProtocol.LEGACY,
 ) {
 
     var sid: String = ""
@@ -105,11 +106,11 @@ class KgsGate(
         "user_id" to uid,
         "session_id" to sid,
         "my_platform" to identity.myPlatform,
-        "s_keyword" to GateCodec.sKeyword(),
+        "s_keyword" to GateCodec.sKeyword(protocol.clientVersion, protocol.build),
         "lang" to identity.lang,
         "region" to identity.region,
         "platform" to identity.platform,
-        "client_version" to GateCodec.CLIENT_VERSION,
+        "client_version" to protocol.clientVersion,
     )
 
     /** Public ladder step: envelope for [msgid] merged with [extra], sent. */
@@ -139,7 +140,8 @@ class KgsGate(
             doOutput = true
             instanceFollowRedirects = false
             setRequestProperty("Accept-Language", "jp")
-            setRequestProperty("User-Agent", GateCodec.userAgent())
+            setRequestProperty("User-Agent", GateCodec.userAgent(
+                clientVersion = protocol.clientVersion, build = protocol.build))
             setRequestProperty("pes-custom-encrypt", "AES256")
             setRequestProperty("Accept-Encoding", "gzip")
             setRequestProperty("Content-Encoding", "gzip")
@@ -190,8 +192,8 @@ class KgsGate(
         val m = GateCaptures.decodeBody(GateCaptures.LOGIN_BODY_HEX)
         if (m.isEmpty()) throw GateException("login capture body failed to decode")
         m["rqid"] = nextRqid()
-        m["client_version"] = GateCodec.CLIENT_VERSION
-        m["s_keyword"] = GateCodec.sKeyword()
+        m["client_version"] = protocol.clientVersion
+        m["s_keyword"] = GateCodec.sKeyword(protocol.clientVersion, protocol.build)
         m["user_id"] = identity.userId
         m["auth_code"] = identity.authCode
         m["session_id"] = ""

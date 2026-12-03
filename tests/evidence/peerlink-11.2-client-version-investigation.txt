@@ -33,3 +33,9 @@ NOERR. Each request had a fresh request ID. These observations demonstrate
 that the old keyword is rejected by this endpoint and the updated keyword is
 accepted there; they do not establish successful bot account creation, login,
 room creation or synchronized gameplay.
+
+An opt-in instrumentation test on the isolated Android test app then sent the
+updated client version and decoded keyword using a fresh bot identity. The
+server returned NOERR for both CMD_CREATE_USER and CMD_LOGIN, and Android's
+test runner reported OK (1 test). No owner eFootball account or account
+transfer was used. A successful room and match have not yet been established.
