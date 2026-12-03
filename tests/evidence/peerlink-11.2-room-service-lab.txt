@@ -431,3 +431,9 @@ uses the same source getter but delegates to a setter for offset +0xf3
 instead of the old +0xd3. The pass probe now uses the updated original setters
 and records whether the flags were already enabled. This is a test candidate
 until a phone run confirms the input actually moves the ball.
+
+The controller candidate built successfully and passed Android unit tests
+and the pinned binary layout checks. It installed and began another lab
+attempt. The GitHub phone job reached its five-hour limit and ended at
+23:40:07 UTC before a pass result was collected. The last completed pass
+test remains the stationary-ball result above.
