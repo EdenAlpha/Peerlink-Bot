@@ -305,3 +305,98 @@ int peerlink_player_cache_import(uintptr_t base, u32 account, const char *path)
     free(players);
     return result;
 }
+
+#ifdef PEERLINK_ENGINE_LAB
+/* DTO version 2 is a separate 11.2.0 local diagnostic format. */
+enum { PARAMETERS_1120 = 149 };
+typedef struct { u32 id, uniform; u64 serial; u32 parameters[PARAMETERS_1120], padding; } UpdatedPlayer;
+_Static_assert(sizeof(UpdatedPlayer) == 616, "updated player DTO size");
+_Static_assert(__builtin_offsetof(UpdatedPlayer, parameters) == 16, "updated player parameter offset");
+
+static int read_updated_squad_dto(const char *path, u32 account, SquadHeader *header,
+                                  UpdatedPlayer **records)
+{
+    int fd = open(path, 0);
+    if (fd < 0) return -2;
+    if (!read_all(fd, header, sizeof(*header)) || header->magic != 0x31515350 ||
+        header->version != 2 || header->account != account || header->count < 11 || header->count > 40) {
+        close(fd);
+        return -3;
+    }
+    UpdatedPlayer *players = calloc(header->count, sizeof(*players));
+    if (!players) {
+        close(fd);
+        return -4;
+    }
+    unsigned char extra;
+    int complete = read_all(fd, players, header->count * sizeof(*players)) && read(fd, &extra, 1) == 0;
+    close(fd);
+    if (!complete) {
+        free(players);
+        return -5;
+    }
+    *records = players;
+    return 0;
+}
+
+static int updated_player_parameters_valid(const UpdatedPlayer *player)
+{
+    /* Limits obtained from the signed 11.2 getter, tested for all fields. */
+    static const u32 head_limits[] = {
+        15, 3, 3, 3, 3, 3, 3, 3, 3,
+        3, 3, 3, 3, 3, 127, 127, 127, 127,
+        127, 127, 127, 127, 127, 127, 127, 127, 127,
+        127, 127, 127, 127, 127, 127, 3, 127, 127,
+        127, 127, 127, 127, 127, 3, 3, 1, 1,
+        3, 63, 255, 255, 7, 3, 3, 7, 15,
+        7, 15, 31, 7, 15, 511, 127, 63, 63,
+    };
+    _Static_assert(sizeof(head_limits) / sizeof(head_limits[0]) == 63, "parameter limits");
+    if (!player->id || !player->serial || player->uniform > 65535 || player->padding) return 0;
+    for (u32 i = 0; i < PARAMETERS_1120; ++i) {
+        u32 limit = i < 63 ? head_limits[i] : (i < 146 ? 1 : 1023);
+        if (player->parameters[i] > limit) return 0;
+    }
+    return 1;
+}
+
+/* Lab-only round trip through the signed 11.2 loader and reader. Original
+ * 0x7d89458 reads exactly 149 u32 values. Its setter at 0x84e2424 and the
+ * getter at 0x84e1854 access a standalone 0x38-byte packed parameter bank.
+ * This entry point never installs a team or inserts a cache record. */
+__attribute__((visibility("default")))
+int peerlink_squad_parameters_verify_1120(uintptr_t base, u32 account, const char *path)
+{
+    if (!base || !account || !path || peerlink_engine_version() != PEERLINK_ENGINE_1120) return -1;
+    SquadHeader header;
+    UpdatedPlayer *players;
+    int result = read_updated_squad_dto(path, account, &header, &players);
+    if (result < 0) return result;
+    result = (int)header.count;
+    typedef void (*LoadParameters)(const uintptr_t *, void *, u32);
+    typedef u32 (*GetParameter)(const void *, u32, u32 *);
+    for (u32 i = 0; i < header.count; ++i) {
+        if (!updated_player_parameters_valid(&players[i])) { result = -6; break; }
+        const u32 *values = players[i].parameters;
+        uintptr_t parameters[3] = {(uintptr_t)values, (uintptr_t)(values + PARAMETERS_1120),
+                                  (uintptr_t)(values + PARAMETERS_1120)};
+        _Alignas(u64) u32 packed[0x38 / sizeof(u32)] = {0};
+        ((LoadParameters)(base + 0x7d89458))(parameters, packed, 0);
+        for (u32 j = 0; j < PARAMETERS_1120; ++j) {
+            u32 value = 0;
+            if (!((GetParameter)(base + 0x84e1854))(packed, j, &value) || value != values[j]) {
+                dprintf(2, "SQUAD_PARAMETER_MISMATCH version=11.2.0 player=%u parameter=%u value=%u/%u\n",
+                        i, j, value, values[j]);
+                result = -7;
+                break;
+            }
+        }
+        if (result < 0) break;
+    }
+    if (result > 0)
+        dprintf(2, "SQUAD_PARAMETERS_VERIFIED version=11.2.0 players=%u parameters_each=%u\n",
+                header.count, PARAMETERS_1120);
+    free(players);
+    return result;
+}
+#endif /* PEERLINK_ENGINE_LAB */
