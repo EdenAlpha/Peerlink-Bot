@@ -17,7 +17,7 @@ internal object SquadInput {
         7, 15, 31, 7, 15, 511, 127, 63, 63,
     ) + IntArray(83) { 1 } + intArrayOf(1023, 1023, 1023)
 
-    fun encode(response: Map<*, *>, account: Long, engineVersion: String = GameDatabaseSchema.LEGACY_VERSION): ByteArray {
+    fun encode(response: Map<*, *>, account: Long, engineVersion: String): ByteArray {
         val parameterCount = when (engineVersion) {
             GameDatabaseSchema.LEGACY_VERSION -> 147
             GameDatabaseSchema.CURRENT_VERSION -> 149

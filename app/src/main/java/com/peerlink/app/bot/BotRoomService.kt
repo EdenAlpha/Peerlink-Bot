@@ -122,7 +122,7 @@ object BotRoomService : BotRoomBackend {
             val rid = ((r["room_id"] as? Map<*, *>)?.get("id") as? Number)?.toLong() ?: 0L
             if (rid <= 0L) throw KgsGate.GateException("Room opened without a valid matchmaking ID.")
             PeerBotService.start(ctx, num)
-            check(BotMatchDriver.start(gate, rid, num, onMatchStarting) { active ->
+            check(BotMatchDriver.start(gate, rid, num, checkNotNull(installation.versionName), onMatchStarting) { active ->
                 if (EngineBridge.ensureEngineForSession(ctx, allowResourceDownload, active)) null
                 else EngineHost.lastError.ifBlank { "The bot engine could not restart." }.also {
                     check(EngineHost.startupRetryable) { it }

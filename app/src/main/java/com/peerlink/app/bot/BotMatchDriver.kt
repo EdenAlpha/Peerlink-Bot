@@ -52,12 +52,13 @@ object BotMatchDriver {
     private val running get() = Thread.currentThread() === driver && !stopping
     internal val isIdle get() = driver == null
 
-    @Synchronized fun start(gate: KgsGate, rid: Long, roomNumber: String, onMatchStarting: (() -> Unit)?,
+    @Synchronized fun start(gate: KgsGate, rid: Long, roomNumber: String, engineVersion: String,
+                            onMatchStarting: (() -> Unit)?,
                             prepareNextEngine: (() -> Boolean) -> String?): Boolean {
         if (driver != null) return false
         stopping = false
         val worker = thread(start = false, name = "bot-match-driver") {
-            run(gate, rid, roomNumber, onMatchStarting, prepareNextEngine)
+            run(gate, rid, roomNumber, engineVersion, onMatchStarting, prepareNextEngine)
         }
         driver = worker
         worker.start()
@@ -87,13 +88,14 @@ object BotMatchDriver {
     private fun already(result: String?): Boolean =
         result?.startsWith("ERR_ALREADY") == true
 
-    private fun run(gate: KgsGate, rid: Long, roomNumber: String, onMatchStarting: (() -> Unit)?,
+    private fun run(gate: KgsGate, rid: Long, roomNumber: String, engineVersion: String,
+                    onMatchStarting: (() -> Unit)?,
                     prepareNextEngine: (() -> Boolean) -> String?) {
         val flow = BotMatchFlow(gate, gate, BotMatchFlow.SquadSource { emptyList() })
         try {
             BotRoomRounds(
                 active = { running },
-                play = { room, prior -> playRound(flow, gate, room, roomNumber, prior,
+                play = { room, prior -> playRound(flow, gate, room, roomNumber, engineVersion, prior,
                     onMatchStarting.takeIf { prior == null }) },
                 readRoom = { room -> flow.roomReply(gate, room) },
                 finishEngine = {
@@ -125,7 +127,7 @@ object BotMatchDriver {
         }
     }
 
-    private fun playRound(flow: BotMatchFlow, gate: KgsGate, rid: Long, roomNumber: String,
+    private fun playRound(flow: BotMatchFlow, gate: KgsGate, rid: Long, roomNumber: String, engineVersion: String,
                           previous: CompletedRoomMatch?, onMatchStarting: (() -> Unit)?): CompletedRoomMatch? {
         val self = gate.uid
         val pid = EngineHost.enginePid
@@ -152,7 +154,7 @@ object BotMatchDriver {
             if (!running) return null
             val squadReply = flow.userSquad(gate, self)
             check(squadReply["result"] == "NOERR") { "Could not read the bot's current squad" }
-            val squadInput = SquadInput.encode(squadReply, self)
+            val squadInput = SquadInput.encode(squadReply, self, engineVersion)
             while (running) {
                 val turn = flow.turnServerList(gate, EngineHost.turnRequest())
                 val result = turn["result"]?.toString()

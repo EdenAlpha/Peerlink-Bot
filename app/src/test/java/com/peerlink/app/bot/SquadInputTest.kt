@@ -10,11 +10,10 @@ import java.nio.ByteOrder
 class SquadInputTest {
     private val account = 0x76543210L
 
-    @Test fun legacyDefaultMatchesTheOriginalLayout() {
+    @Test fun legacyVersionMatchesTheOriginalLayout() {
         val parameters = List(147) { it + 100 }
         val response = syntheticSquad(parameters)
-        val encoded = SquadInput.encode(response, account)
-        assertArrayEquals(encoded, SquadInput.encode(response, account, GameDatabaseSchema.LEGACY_VERSION))
+        val encoded = SquadInput.encode(response, account, GameDatabaseSchema.LEGACY_VERSION)
         assertArrayEquals(expectedDto(1, 608, parameters), encoded)
     }
 
@@ -27,7 +26,9 @@ class SquadInputTest {
     @Test fun versionsRejectOppositeBanksAndUnknownLayouts() {
         val legacy = syntheticSquad(List(147) { 0 })
         val updated = syntheticSquad(List(149) { 0 })
-        assertThrows(IllegalArgumentException::class.java) { SquadInput.encode(updated, account) }
+        assertThrows(IllegalArgumentException::class.java) {
+            SquadInput.encode(updated, account, GameDatabaseSchema.LEGACY_VERSION)
+        }
         assertThrows(IllegalArgumentException::class.java) {
             SquadInput.encode(legacy, account, GameDatabaseSchema.CURRENT_VERSION)
         }

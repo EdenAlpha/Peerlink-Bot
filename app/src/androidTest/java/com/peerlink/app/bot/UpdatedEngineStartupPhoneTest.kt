@@ -14,7 +14,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Runs the updated engine only in the disposable test app, without creating a room. */
+/** Runs the updated engine in the disposable test app; room creation is opt-in. */
 @RunWith(AndroidJUnit4::class)
 class UpdatedEngineStartupPhoneTest {
     private external fun labLoad(path: String): Long
@@ -39,6 +39,17 @@ class UpdatedEngineStartupPhoneTest {
     fun initializesUpdatedEngineAndDatabase() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         assumeTrue(context.packageName.endsWith(".enginetest"))
+        val args = InstrumentationRegistry.getArguments()
+        val combinedRoom = args.getString("combinedRoom") == "true"
+        if (combinedRoom) {
+            check(args.getString("updatedArchive") == "true" &&
+                args.getString("localDiscovery") == "true" && args.getString("localClient") == "true") {
+                "A combined room test requires the updated archive, local discovery, and client"
+            }
+        }
+        // Match the normal setup order: log in and prepare the bot squad,
+        // then start the engine, then ask the server to open the room.
+        val session = if (combinedRoom) UpdatedRoomLab.login(context) else null
         val files = GameAssets.prepare(context, {}, allowMissingMatchResources = true,
             engineVersion = GameDatabaseSchema.CURRENT_VERSION)
         val updatedData = InstrumentationRegistry.getArguments().getString("updatedDataTables") == "true"
@@ -109,13 +120,23 @@ class UpdatedEngineStartupPhoneTest {
             if (InstrumentationRegistry.getArguments().getString("localClient") == "true") {
                 assertEquals("The local discovery override must be verified first", "true",
                     InstrumentationRegistry.getArguments().getString("localDiscovery"))
-                assertEquals("A different engine base must be rejected", 0L, labStartClient(base + 4, 123))
+                val uid = session?.first?.userId ?: 123L
+                check(uid in 1..0xffffffffL) { "The disposable bot ID is not supported by the engine" }
+                val otherUid = if (uid == 0xffffffffL) uid - 1 else uid + 1
+                assertEquals("A different engine base must be rejected", 0L, labStartClient(base + 4, uid))
                 assertEquals("An invalid user ID must be rejected", 0L, labStartClient(base, 0))
-                assertNotEquals("Updated native client did not start", 0L, labStartClient(base, 123))
-                assertEquals("A different account must not reuse the same client", 0L, labStartClient(base, 124))
+                assertNotEquals("Updated native client did not start", 0L, labStartClient(base, uid))
+                assertEquals("A different account must not reuse the same client", 0L, labStartClient(base, otherUid))
                 Thread.sleep(3_000)
                 assertTrue("Engine stopped after local client startup", labApplicationReady(base))
                 Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_LOCAL_CLIENT_READY")
+            }
+            if (session != null) {
+                UpdatedRoomLab.create(session.second)
+                if (args.getString("verifySquad") == "true") UpdatedRoomLab.verifyOwnedSquad(session.second)
+                assertTrue("Engine stopped while creating the room", labApplicationReady(base))
+                assertEquals(labHeadlessDiagnostics(), 1, labHeadlessState(base))
+                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_ENGINE_AND_GATE_ROOM_READY")
             }
             if (InstrumentationRegistry.getArguments().getString("serverSettings") == "true") {
                 assertEquals("The local client must be started first", "true",

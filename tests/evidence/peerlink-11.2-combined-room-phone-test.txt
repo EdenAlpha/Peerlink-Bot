@@ -1,0 +1,20 @@
+Disposable test phone, eFootball 11.2.0, 2026-12-03.
+The isolated test app used a disposable bot identity and the updated gate profile.
+No existing eFootball account was signed in or transferred.
+
+BOT_ROOM_LOGIN NOERR
+BOT_ROOM_SQUAD READY
+LAB_UPDATED_ARCHIVE_VERIFIED players=42557 appearances=42557 samplePlayer=verified
+UPDATED_ENGINE_DOWNLOADED_ARCHIVE_IMPORTED players=42557 appearances=42557
+UPDATED_ENGINE_LOCAL_CLIENT_READY
+BOT_ROOM_CREATE NOERR valid_id=true
+UPDATED_ENGINE_AND_GATE_ROOM_READY
+Android instrumentation: OK (1 test)
+
+The gate login, bot squad, updated data loading, engine startup, and room
+creation happened in one test using the same disposable bot identity. The
+endpoint used a synthetic local profile. The disposable phone staged older
+game asset packs because its complete 11.2 resource download was unavailable;
+the 11.2 executable and data archive were independently hash verified.
+This did not exercise the normal Create Room button, the room driver, an
+opponent joining, or gameplay. Production 11.2 compatibility remains guarded.
