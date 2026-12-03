@@ -412,3 +412,22 @@ on both sides the command frames were 9 and 9. Android reported OK (1 test).
 This verifies the kickoff transition on the isolated phone with two bot
 engines and a loopback ferry. It does not yet verify player input, a full
 match, or play against the stock Android client.
+
+A follow-up observed both engines with 22 player objects and a stationary
+ball at the centre. A single pass request at frame 95 was correctly rejected
+by the test host's readiness gate (engine wait code 2, tick gate closed).
+Neither engine was stuck at kickoff. The test was adjusted to wait for
+readiness before sending exactly one press and release.
+
+On the retest the native gate was open at command frame 89. The input
+queued successfully, but the ball stayed at centre on both engines through
+frame 484. This was a control failure after kickoff, with both teams and the
+ball loaded and their command frames still advancing. The normal app and
+instrumentation built successfully with Android unit tests passing.
+
+The earlier host has a separate step that applies the room's permission for
+controller input to the constructed match. The updated native settings copy
+uses the same source getter but delegates to a setter for offset +0xf3
+instead of the old +0xd3. The pass probe now uses the updated original setters
+and records whether the flags were already enabled. This is a test candidate
+until a phone run confirms the input actually moves the ball.

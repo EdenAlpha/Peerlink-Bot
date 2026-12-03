@@ -51,6 +51,7 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labPreMenu(base: Long, start: Boolean): Int
     private external fun labPreview(base: Long, diagnostics: Boolean): Long
     private external fun labIntro(base: Long, diagnostics: Boolean, startPitch: Boolean): Long
+    private external fun labPass(base: Long, down: Boolean): Boolean
     private external fun labDatabaseDiagnostics(base: Long): String
     private external fun labLoadingDiagnostics(base: Long): String
     private external fun labSnapshot(base: Long): LongArray?
@@ -88,6 +89,7 @@ class UpdatedEngineStartupPhoneTest {
         val inspectPostPreview = args.getString("inspectPostPreview") == "true"
         val inspectIntro = args.getString("inspectIntro") == "true"
         val inspectKickoff = args.getString("inspectKickoff") == "true"
+        val inspectPass = args.getString("inspectPass") == "true"
         check(!authenticatedPair || (secondEngine && connectTwo && inspectPreMenu && !combinedRoom)) {
             "An authenticated lab pair requires the complete two-engine pre-menu test"
         }
@@ -95,6 +97,7 @@ class UpdatedEngineStartupPhoneTest {
         check(!inspectPostPreview || inspectPreview) { "Post-preview observation requires the preview test" }
         check(!inspectIntro || inspectPreview) { "Introduction test requires the preview test" }
         check(!inspectKickoff || inspectIntro) { "Kickoff test requires the introduction test" }
+        check(!inspectPass || inspectKickoff) { "Pass test requires the kickoff test" }
         val pair = if (authenticatedPair) UpdatedAuthenticatedPair.login(context) else null
         val firstUid = pair?.owner?.uid ?: 123L
         val secondUid = pair?.guest?.uid ?: 456L
@@ -744,6 +747,10 @@ class UpdatedEngineStartupPhoneTest {
                                                                                             assertEquals("The second introduction did not complete", 1L, introB)
                                                                                             Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_INTRO_COMPLETE")
                                                                                             if (inspectKickoff) verifyPlayingFrames(base)
+                                                                                            if (inspectPass) {
+                                                                                                assertTrue("The lab room does not allow controllers", authenticatedRoom?.controllersAllowed == true)
+                                                                                                verifyOpeningPass(base)
+                                                                                            }
                                                                                         }
                                                                                     }
                                                                                 }
@@ -949,6 +956,56 @@ class UpdatedEngineStartupPhoneTest {
             Thread.sleep(500)
         }
         error("Both engines did not advance match frames after their introductions")
+    }
+
+    private fun verifyOpeningPass(base: Long) {
+        fun snapshotPair() = requireNotNull(labSnapshot(base)) to EngineHost.snapshot().values
+        fun atCentre(pitch: LongArray) = kotlin.math.abs(pitch[12]) < 1000 &&
+            kotlin.math.abs(pitch[14]) < 1000 && pitch[15] < 100
+        fun report(label: String, a: LongArray, b: LongArray) {
+            fun fields(state: LongArray) = "phase=${state[8]} core=${state[9]} players=${state[10]} " +
+                "ball=${state[11]},${state[12]},${state[14]},${state[15]} frame=${state[30]}"
+            Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_PASS_$label A[${fields(a)}] B[${fields(b)}]")
+        }
+        repeat(2) {
+            val (a, b) = snapshotPair()
+            report("BEFORE", a, b)
+            for (side in listOf(a, b)) {
+                assertTrue("Pitch did not contain both squads and a stationary ball at centre",
+                    side[8] == 17L && side[9] == 54L && side[10] == 22L && side[11] == 1L && atCentre(side))
+            }
+            Thread.sleep(500)
+        }
+        val inputDeadline = SystemClock.elapsedRealtime() + 4_000
+        var sent = labPass(base, true)
+        while (!sent && SystemClock.elapsedRealtime() < inputDeadline) {
+            // The native gate can be closed while a connected peer's next
+            // commands are still arriving. Recheck it without posting input.
+            Thread.sleep(75)
+            sent = labPass(base, true)
+        }
+        assertTrue("The host never became ready to send one pass", sent)
+        Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_PASS_INPUT_SENT")
+        try {
+            Thread.sleep(BotAction.PASS.holdMs)
+        } finally {
+            assertTrue("The host did not release the pass button", labPass(base, false))
+        }
+        val deadline = SystemClock.elapsedRealtime() + 15_000
+        var last: Pair<LongArray, LongArray>
+        do {
+            last = snapshotPair()
+            val (a, b) = last
+            fun moved(pitch: LongArray) = pitch[11] == 1L &&
+                maxOf(kotlin.math.abs(pitch[12]), kotlin.math.abs(pitch[14])) >= 2000
+            if ((2..4).all { a[it] == 4L && b[it] == 4L } && moved(a) && moved(b)) {
+                report("BALL_MOVED", a, b)
+                return
+            }
+            Thread.sleep(200)
+        } while (SystemClock.elapsedRealtime() < deadline)
+        report("TIMEOUT", last.first, last.second)
+        error("The centre pass did not move the ball on both connected engines")
     }
 
     private fun syntheticMatchContext(uid: Int, teamId: Int): ByteArray {

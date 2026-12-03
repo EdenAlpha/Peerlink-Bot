@@ -52,3 +52,27 @@ assert adrp_add_address(0x6a4d53c, *new.words(0x6a4d53c, 2)) == 0x9cf6bd8
 assert new.words(0x6a4d544, 2) == (0xf9400100, 0xd65f03c0)
 assert new.words(0x7169184, 1) == (0xf9400400,)  # command service's inner object at +8
 print("Updated presentation event, task manager and command service references verified.")
+
+assert new.words(0x7169074, 1) == (0xf9405128,)  # controller at inner +0xa0
+assert new.relative_relocation(0x9b45bd0) == 0x716cf44
+assert new.words(0x716cf44, 2) == (0xb9403000, 0xd65f03c0)  # frame at controller +0x30
+assert global_address(0x6cb59b8, *new.words(0x6cb59b8, 2)) == 0xa7fc5c0
+assert branch_target(0x6ba295c, new.words(0x6ba295c, 1)[0]) == 0x6c11258
+assert new.words(0x6ba2960, 1) == (0xf9017e74,)  # match holds its core at +0x2f8
+assert adrp_add_address(0x6c112a4, *new.words(0x6c112a4, 2)) == 0x9b30aa0
+assert adrp_add_address(0x6c4798c, *new.words(0x6c4798c, 2)) == 0x9b30f10
+assert adrp_add_address(0x6c479c8, *new.words(0x6c479c8, 2)) == 0xa84b710
+assert new.words(0x6c479d0, 1) == (0xf900b513,)  # ball manager at bank +0x168
+assert adrp_add_address(0x72de298, *new.words(0x72de298, 2)) == 0x9b490f8
+assert adrp_add_address(0x72de3f0, *new.words(0x72de3f0, 2)) == 0xa84b710
+assert new.words(0x72de3f8, 2) == (0x8b080d28, 0xf900b913)  # player array at bank +0x170
+print("Pinned current match core, command frame, player and ball manager ownership verified.")
+
+assert old.words(0x72ea4dc, 2) == (0x39034c01, 0xd65f03c0)
+assert new.words(0x7443d90, 2) == (0x3903cc01, 0xd65f03c0)
+assert new.words(0x84cd2d8, 2) == (0x39040801, 0xd65f03c0)
+assert branch_target(0x6baf4b4, new.words(0x6baf4b4, 1)[0]) == 0x7443d90
+assert adrp_add_address(0x6ae26e8, *new.words(0x6ae26e8, 2)) == 0xa848b98
+assert new.words(0x6ae7bac, 2) == (0x91158000, 0x17fff5ec)
+assert new.words(0x6ae5360, 2) == (0xf9400800, 0xd65f03c0)
+print("Updated controller setting moved from +0xd3 to +0xf3; original setters and getter verified.")

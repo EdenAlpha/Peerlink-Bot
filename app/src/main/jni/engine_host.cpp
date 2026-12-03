@@ -347,6 +347,52 @@ uintptr_t attached_task(uintptr_t manager, uintptr_t target, uintptr_t vtable) {
 }
 
 #ifdef PEERLINK_ENGINE_LAB
+uintptr_t lab_command_controller(uintptr_t *service_out = nullptr) {
+    const auto &layout = peerlink::kMatchDiagnostic1120;
+    const auto service = *reinterpret_cast<const uintptr_t *>(g_base + layout.command_service);
+    if (!service || *reinterpret_cast<const uintptr_t *>(service) != g_base + layout.service_vtable) return 0;
+    const auto inner = *reinterpret_cast<const uintptr_t *>(service + 8);
+    const auto controller = inner ? *reinterpret_cast<const uintptr_t *>(inner + 0xa0) : 0;
+    if (!controller || *reinterpret_cast<const uintptr_t *>(controller) != g_base + layout.controller_vtable) return 0;
+    if (service_out) *service_out = service;
+    return controller;
+}
+
+void read_lab_pitch(jlong *state) {
+    constexpr uintptr_t player_vtable = 0x9b490f8;
+    const auto &layout = peerlink::kMatchDiagnostic1120;
+    const auto match = *reinterpret_cast<const uintptr_t *>(g_base + layout.match);
+    if (!match) return;
+    state[8] = *reinterpret_cast<const uint8_t *>(match + 0x138);
+    const auto controller = lab_command_controller();
+    if (controller) state[30] = *reinterpret_cast<const uint32_t *>(controller + 0x30);
+    if (state[8] != 17) return;
+    const auto core = *reinterpret_cast<const uintptr_t *>(match + 0x2f8);
+    if (!core || *reinterpret_cast<const uintptr_t *>(core) != g_base + layout.core_vtable) return;
+    state[9] = *reinterpret_cast<const uint32_t *>(core + 8);
+    if (state[9] != 54) return;
+    const uintptr_t bank = g_base + layout.player_bank;
+    for (unsigned slot = 0; slot < 22; ++slot) {
+        const auto player = *reinterpret_cast<const uintptr_t *>(bank + 0x170 + slot * sizeof(uintptr_t));
+        if (player && *reinterpret_cast<const uintptr_t *>(player) == g_base + player_vtable &&
+            *reinterpret_cast<const uint32_t *>(player + 0x18) == slot) ++state[10];
+    }
+    const auto balls = *reinterpret_cast<const uintptr_t *>(bank + 0x168);
+    if (!balls || *reinterpret_cast<const uintptr_t *>(balls) != g_base + layout.ball_vtable) return;
+    const auto ball = *reinterpret_cast<const uintptr_t *>(balls + 0x30);
+    const auto index = *reinterpret_cast<const uint32_t *>(balls + 0xc);
+    if (!ball || index >= 3 || *reinterpret_cast<const uintptr_t *>(balls + 0x38 + index * sizeof(uintptr_t)) != ball) return;
+    const auto p = reinterpret_cast<const float *>(ball + 0x30);
+    const auto v = reinterpret_cast<const float *>(ball + 0x3c);
+    for (unsigned i = 0; i < 3; ++i) {
+        if (!std::isfinite(p[i]) || !std::isfinite(v[i]) || std::abs(p[i]) > 80 || std::abs(v[i]) > 160)
+            return;
+        state[12 + i] = static_cast<jlong>(p[i] * 1000);
+    }
+    state[11] = std::abs(p[0]) <= 60 && std::abs(p[2]) <= 42;
+    state[15] = static_cast<jlong>(std::sqrt(v[0]*v[0] + v[1]*v[1] + v[2]*v[2]) * 1000);
+}
+
 uintptr_t g_lab_observed_roster = 0;
 std::array<uintptr_t, 10> g_lab_roster_vtable{};
 
@@ -1238,8 +1284,8 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
         JNIEnv *env, jobject, jlong base, jboolean passive) {
 #ifdef PEERLINK_ENGINE_LAB
     if (peerlink_engine_version() == PEERLINK_ENGINE_1120) {
-        // The lab observes the connection, match phase and command frame.
-        // The normal player and ball readers are still version specific.
+        // The lab has a bounded read of the pinned match and input objects.
+        // It does not invoke the older tactical or lifecycle readers.
         if (!valid(base) || g_match_stage) return nullptr;
         jlong state[35]{};
         state[1] = -1;
@@ -1280,17 +1326,7 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
                 state[24] = *reinterpret_cast<uint32_t *>(model + 0xa34);
                 state[26] = 1;
             }
-            if (g_lab_pre_menu_queued) {
-                const auto &layout = peerlink::kMatchDiagnostic1120;
-                const auto match = *reinterpret_cast<const uintptr_t *>(g_base + layout.match);
-                if (match) state[8] = *reinterpret_cast<const uint8_t *>(match + 0x138);
-                const auto service = *reinterpret_cast<const uintptr_t *>(g_base + layout.command_service);
-                const auto inner = service && *reinterpret_cast<const uintptr_t *>(service) ==
-                    g_base + layout.service_vtable ? *reinterpret_cast<const uintptr_t *>(service + 8) : 0;
-                const auto controller = inner ? *reinterpret_cast<const uintptr_t *>(inner + 0xa0) : 0;
-                if (controller && *reinterpret_cast<const uintptr_t *>(controller) == g_base + layout.controller_vtable)
-                    state[30] = *reinterpret_cast<const uint32_t *>(controller + 0x30);
-            }
+            if (g_lab_pre_menu_queued) read_lab_pitch(state);
             state[33] = peerlink_game_thread_tid();
         }
         jlongArray result = env->NewLongArray(35);
@@ -2702,6 +2738,44 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeIntroLab(
 JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labIntro(
         JNIEnv *env, jobject self, jlong base, jboolean diagnostics, jboolean startPitch) {
     return Java_com_peerlink_app_bot_EngineRuntime_nativeIntroLab(env, self, base, diagnostics, startPitch);
+}
+
+// One ordinary pass for the private lab's home team. The real engine still
+// decides whether the input takes effect and transmits its own commands.
+JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labPass(
+        JNIEnv *env, jobject, jlong base, jboolean down) {
+    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_controller_scanned ||
+        !g_lab_pre_menu_queued || g_channel_home != g_uid || !g_uid || g_match_stage ||
+        g_lab_settings_sync_state.load(std::memory_order_acquire) != 4) return JNI_FALSE;
+    if (down) {
+        TaskLock lock;
+        if (!lock.manager) return JNI_FALSE;
+        const auto match = *reinterpret_cast<const uintptr_t *>(g_base + peerlink::kMatchDiagnostic1120.match);
+        if (!match || *reinterpret_cast<const uint8_t *>(match + 0x138) != 17) return JNI_FALSE;
+        uintptr_t service = 0;
+        const auto controller = lab_command_controller(&service);
+        const auto frame = controller ? *reinterpret_cast<const uint32_t *>(controller + 0x30) : 0;
+        uint32_t reason = 0;
+        const auto waiting = frame ? entry<uint32_t (*)(uintptr_t, uint32_t *)>(0x7169184)(service, &reason) : ~0U;
+        const unsigned tick_gate = *reinterpret_cast<const uint8_t *>(g_base + 0xa7fc5c0);
+        __android_log_print(ANDROID_LOG_INFO, TAG, "LAB_PASS frame=%u waiting=%u tickGate=%u", frame, waiting, tick_gate);
+        if (!frame || waiting || tick_gate != 1) return JNI_FALSE;
+        // The old host applied both original controller setters after the
+        // pitch loaded. This test is called only for a room that permits it.
+        const auto owner = entry<uintptr_t (*)()>(0x847fb58)();
+        const auto work = owner ? *reinterpret_cast<const uintptr_t *>(owner + 0x48) : 0;
+        if (!work) return JNI_FALSE;
+        const auto source = work + 0x6c4c0;
+        const auto root = entry<uintptr_t (*)()>(0x6ae26e8)();
+        const auto settings = root ? entry<uintptr_t (*)(uintptr_t)>(0x6ae7bac)(root) : 0;
+        const unsigned prior_source = *reinterpret_cast<const uint8_t *>(source + 0x102);
+        const int prior_settings = settings ? *reinterpret_cast<const uint8_t *>(settings + 0xf3) : -1;
+        if (prior_source != 1) entry<void (*)(uintptr_t, uint32_t)>(0x84cd2d8)(source, 1);
+        if (settings && prior_settings != 1) entry<void (*)(uintptr_t, uint32_t)>(0x7443d90)(settings, 1);
+        __android_log_print(ANDROID_LOG_INFO, TAG, "LAB_PASS_CONTROLLER source=%u settings=%d",
+                            prior_source, prior_settings);
+    }
+    return gamepad_key(env, 96, down ? 0 : 1) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labConfigureLocalDiscovery(

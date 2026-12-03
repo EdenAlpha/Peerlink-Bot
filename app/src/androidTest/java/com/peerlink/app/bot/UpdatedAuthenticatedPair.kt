@@ -22,6 +22,7 @@ internal data class UpdatedLabRoom(
     val guestSession: Map<*, *>,
     val connectingStart: Long,
     val rules: ByteArray,
+    val controllersAllowed: Boolean,
 )
 
 internal object UpdatedAuthenticatedPair {
@@ -100,7 +101,8 @@ internal object UpdatedAuthenticatedPair {
                 val environment = settings?.get("match_env") as? Map<*, *>
                     ?: error("Server room did not provide match rules")
                 log("SESSION_READY")
-                return UpdatedLabRoom(pair, roomId, os, gs, first, RoomMatchRules.encode(environment))
+                return UpdatedLabRoom(pair, roomId, os, gs, first, RoomMatchRules.encode(environment),
+                    environment["can_use_mobile_controller"] == "YES")
             }
             Thread.sleep(1_000)
         }
