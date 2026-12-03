@@ -130,6 +130,8 @@ bool g_preview_proceeded = false;
 bool g_controller_scanned = false;
 #ifdef PEERLINK_ENGINE_LAB
 bool g_lab_match_resources_ready = false;
+bool g_lab_match_context_ready = false;
+bool g_lab_match_rules_ready = false;
 #endif
 int g_eager_memory_release = 0;
 uint32_t g_channel_peer = 0;
@@ -2303,6 +2305,7 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeMatchConte
         const uintptr_t task = lock.manager ? attached_task(lock.manager, g_user_sync_task, g_base + 0x9ba9370) : 0;
         if (task && *reinterpret_cast<uint32_t *>(task + 0x70) == 4)
             result = peerlink_live_match_context_input(g_base, file);
+        if (result == 1) g_lab_match_context_ready = true;
     }
     env->ReleaseStringUTFChars(path, file);
     return result;
@@ -2311,6 +2314,41 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeMatchConte
 JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labMatchContext(
         JNIEnv *env, jobject self, jlong base, jstring path) {
     return Java_com_peerlink_app_bot_EngineRuntime_nativeMatchContextLab(env, self, base, path);
+}
+
+// Continue only in the private lab, using original commissioner and rule
+// setters after the context input. The normal match remains unstarted.
+JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeMatchRulesLab(
+        JNIEnv *env, jobject, jlong base, jstring path) {
+    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client ||
+        !g_channel_peer || !g_lab_match_context_ready || g_match_stage || !path || g_squad_path.empty()) return -100;
+    const char *file = env->GetStringUTFChars(path, nullptr);
+    if (!file) return -101;
+    long result = -102;
+    {
+        TaskLock lock;
+        if (lock.manager) {
+            if (g_lab_match_rules_ready) result = 2;
+            else {
+                entry<void (*)()>(0x7cec0ec)();
+                const uintptr_t commissioner = entry<uintptr_t (*)()>(0x7cec434)();
+                if (!commissioner || *reinterpret_cast<uintptr_t *>(commissioner) != g_base + 0x9ba73c8) result = -103;
+                else {
+                    result = peerlink_room_rules_input(g_base, file);
+                    if (result == 1 && peerlink_squad_metadata_install_1120_lab(g_base, 0, g_uid, g_squad_path.c_str()) <= 0)
+                        result = -104;
+                    if (result == 1) g_lab_match_rules_ready = true;
+                }
+            }
+        }
+    }
+    env->ReleaseStringUTFChars(path, file);
+    return result;
+}
+
+JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labMatchRules(
+        JNIEnv *env, jobject self, jlong base, jstring path) {
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeMatchRulesLab(env, self, base, path);
 }
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labConfigureLocalDiscovery(

@@ -301,6 +301,8 @@ object EngineHost {
     internal fun matchResourcesLab(): Int = request(EngineProtocol.LAB_MATCH_RESOURCES).getInt("state", -1)
     internal fun matchContextLab(input: ByteArray): Long = request(EngineProtocol.LAB_MATCH_CONTEXT,
         Bundle().apply { putByteArray("input", input) }).getLong("state", -100L)
+    internal fun matchRulesLab(input: ByteArray): Long = request(EngineProtocol.LAB_MATCH_RULES,
+        Bundle().apply { putByteArray("input", input) }).getLong("state", -100L)
     internal fun configureServerSettings(settings: MatchServerSettings): Boolean = request(EngineProtocol.SERVER_SETTINGS,
         Bundle().apply {
             putBoolean("revisionCheck", settings.revisionCheck)
@@ -425,6 +427,7 @@ internal object EngineProtocol {
     const val LAB_BIND_LOGIN_UID = 27
     const val LAB_MATCH_RESOURCES = 28
     const val LAB_MATCH_CONTEXT = 29
+    const val LAB_MATCH_RULES = 30
     const val NATIVE_STATE = 101
     const val DIAGNOSTIC = 102
     const val ROUND_ENDED = 103

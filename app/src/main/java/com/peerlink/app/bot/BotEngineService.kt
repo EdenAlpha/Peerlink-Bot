@@ -188,6 +188,10 @@ class BotEngineService : Service() {
                     check(com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB) { "Engine lab unavailable" }
                     result.putLong("state", EngineRuntime.matchContextLab(requireNotNull(args.getByteArray("input"))))
                 }
+                EngineProtocol.LAB_MATCH_RULES -> {
+                    check(com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB) { "Engine lab unavailable" }
+                    result.putLong("state", EngineRuntime.matchRulesLab(requireNotNull(args.getByteArray("input"))))
+                }
                 EngineProtocol.CHECK -> result.putLong("verdict", EngineRuntime.check())
                 EngineProtocol.CONFIGURE_TURN -> result.putBoolean("ok", EngineRuntime.configureTurn(
                     requireNotNull(args.getByteArray("input"))))

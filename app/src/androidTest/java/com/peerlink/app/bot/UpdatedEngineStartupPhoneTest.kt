@@ -45,6 +45,7 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labBindLoginUid(base: Long): Int
     private external fun labMatchResources(base: Long): Int
     private external fun labMatchContext(base: Long, path: String): Long
+    private external fun labMatchRules(base: Long, path: String): Long
     private external fun labSnapshot(base: Long): LongArray?
     private external fun labConfigureServerSettings(base: Long, revision: Boolean, protocol: String,
         online: String, thresholds: IntArray): Boolean
@@ -70,6 +71,7 @@ class UpdatedEngineStartupPhoneTest {
         val bindLoginUid = args.getString("bindLoginUid") == "true"
         val verifyMatchResources = args.getString("verifyMatchResources") == "true"
         val verifyMatchContext = args.getString("verifyMatchContext") == "true"
+        val verifyMatchRules = args.getString("verifyMatchRules") == "true"
         check(args.getString("verifyLivePlayerCache") != "true" || args.getString("verifyLiveSquadMetadata") == "true") {
             "A player-cache test requires the synthetic live-team lab"
         }
@@ -80,6 +82,7 @@ class UpdatedEngineStartupPhoneTest {
         check(!bindLoginUid || inspectMatchContext) { "A login ID test requires context inspection" }
         check(!verifyMatchResources || bindLoginUid) { "A match-resource test requires the login ID check" }
         check(!verifyMatchContext || verifyMatchResources) { "A match-context test requires match initialization" }
+        check(!verifyMatchRules || verifyMatchContext) { "A rules test requires match context" }
         check(!connectTwo || secondEngine) { "A connection test requires two engines" }
         if (secondEngine) {
             check(!combinedRoom && args.getString("updatedArchive") == "true" &&
@@ -486,6 +489,34 @@ class UpdatedEngineStartupPhoneTest {
                                                                 assertTrue("The first engine stopped after context setup", labApplicationReady(base))
                                                                 assertTrue("The second engine stopped after context setup", EngineHost.isReady)
                                                                 Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_MATCH_CONTEXT_READY")
+                                                                if (verifyMatchRules) {
+                                                                    val rules = RoomMatchRules.encode(linkedMapOf<String, Any>(
+                                                                        "condition_home" to "CONDITION_RANDOM", "condition_away" to "CONDITION_GOOD",
+                                                                        "cpu_level" to "EASY", "match_time" to 6L, "injury" to "NO", "ball_type" to 22L,
+                                                                        "exTime" to "NO", "pk" to "YES", "substitution_times" to 3L, "substitution" to 5L,
+                                                                        "exSubstitution" to "", "limitTime" to "MIDDLE", "equalization" to "NO",
+                                                                        "regulation" to "NORMAL", "can_use_mobile_controller" to "YES"))
+                                                                    val rulesFile = File.createTempFile("synthetic-match-rules-", ".dto", context.cacheDir)
+                                                                    try {
+                                                                        rulesFile.writeBytes(rules)
+                                                                        assertEquals(-100L, labMatchRules(base + 4, rulesFile.absolutePath))
+                                                                        Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_MATCH_RULES_A_START")
+                                                                        val rulesA = labMatchRules(base, rulesFile.absolutePath)
+                                                                        Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_MATCH_RULES_A_RESULT result=$rulesA")
+                                                                        assertEquals("The first engine rejected the match rules", 1L, rulesA)
+                                                                        Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_MATCH_RULES_B_START")
+                                                                        val rulesB = EngineHost.matchRulesLab(rules)
+                                                                        Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_MATCH_RULES_B_RESULT result=$rulesB")
+                                                                        assertEquals("The second engine rejected the match rules", 1L, rulesB)
+                                                                        assertEquals(2L, labMatchRules(base, rulesFile.absolutePath))
+                                                                        assertEquals(2L, EngineHost.matchRulesLab(rules))
+                                                                        assertTrue("The first engine stopped after applying match rules", labApplicationReady(base))
+                                                                        assertTrue("The second engine stopped after applying match rules", EngineHost.isReady)
+                                                                        Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_MATCH_RULES_READY")
+                                                                    } finally {
+                                                                        rulesFile.delete()
+                                                                    }
+                                                                }
                                                             } finally {
                                                                 input.delete()
                                                             }

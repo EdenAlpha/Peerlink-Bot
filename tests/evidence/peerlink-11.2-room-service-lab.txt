@@ -255,3 +255,22 @@ UPDATED_PAIR_MATCH_CONTEXT_READY
 Android reported OK (1 test). These were deliberately made-up values, not
 server-authorized match credentials. This verifies the adapter on local
 fixtures only; it does not establish a live match, kickoff, or gameplay.
+
+The isolated pair next called the original 11.2 commissioner initializer,
+then imported synthetic six-minute lobby rules and reinstalled each side's
+own synthetic team metadata, as the old host does after commissioner setup.
+Both original rule setters returned success. The native adapter checked the
+requested, imported and active match length; each was six minutes. Both
+engines remained ready, and repeating the lab request was idempotent:
+
+UPDATED_PAIR_MATCH_RULES_A_RESULT result=1
+UPDATED_PAIR_MATCH_RULES_B_RESULT result=1
+UPDATED_PAIR_MATCH_RULES_READY
+
+Android reported OK (1 test); the debug build and JVM unit tests passed. A
+pinned-binary verification checks the commissioner entry points and selected
+rule-application layout. It also records that an internal enum and a native
+data offset differ between versions. Normalized similarity does not prove
+all rule fields or a real game work. These are synthetic two-engine inputs,
+not a server-authorized match; the setup exchange, asset loading, kickoff and
+actual gameplay remain to be verified. This code is engine-test-only.
