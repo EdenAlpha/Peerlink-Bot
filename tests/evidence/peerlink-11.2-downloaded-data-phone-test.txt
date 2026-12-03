@@ -1,0 +1,10 @@
+Isolated eFootball 11.2.0 downloaded database table test
+Engine SHA-256: 1549fbfb7d1db03ddf226751396e6e26524de737179c86d16e93e0cb46a498c4
+Downloaded data SHA-256: d70df022cf6667be805d45cb67fcdf772a5ff270b4ae592afac4d7c78eb9fdde
+Test uses a disposable app. This verifies only 44 core tables, not separate appearance resources or match synchronization.
+12-03 11:41:10.732 85641 20148 I PeerlinkUpdatedEngineTest: UPDATED_ENGINE_PRELOAD_STADIUMS false
+12-03 11:41:10.860 85641 20148 I PeerlinkUpdatedEngineTest: UPDATED_ENGINE_DOWNLOADED_TABLES_IMPORTED tables=44
+12-03 11:41:10.860 85641 20148 I PeerlinkUpdatedEngineTest: UPDATED_ENGINE_DATABASE_READY
+OK (1 test)
+c87c51e936ebdbd14d9c56fc2320ea9d4d506a083995f9330efe8ef221f2b868 /tmp/peerlink-1120-test/peerlink-test.apk
+12457cf90993735618184fa27a9b812d9e72b497bcacbcc1e2e46988403f55f9 /tmp/peerlink-1120-test/peerlink-instrumentation.apk
