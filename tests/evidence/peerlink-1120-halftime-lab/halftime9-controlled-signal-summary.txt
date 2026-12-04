@@ -1,0 +1,2 @@
+12-04 04:59:27.275 14417 14467 I PeerlinkUpdatedEngineTest: UPDATED_PAIR_HALFTIME_RESUMED a=5859 b=5860
+12-04 04:59:27.362 14417 14467 I PeerlinkUpdatedEngineTest: UPDATED_PAIR_AUTOMATION_SUMMARY seconds=420 frames=5806,5807 states=70 actions=197 moved=true tacticsStopped=0 readRejectSamples=3

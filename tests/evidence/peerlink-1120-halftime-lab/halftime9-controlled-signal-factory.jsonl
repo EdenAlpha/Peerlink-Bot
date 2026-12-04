@@ -1,0 +1,4 @@
+{"kind": "half-signal-factory-ready", "pid": 14417, "process": "PeerLink", "timeMs": 1796385407422}
+{"kind": "watching", "pid": 14417, "process": "PeerLink"}
+{"kind": "half-signal-factory-ready", "pid": 14476, "process": "com.peerlink.app.enginetest:botengine", "timeMs": 1796385407471}
+{"kind": "watching", "pid": 14476, "process": "com.peerlink.app.enginetest:botengine"}

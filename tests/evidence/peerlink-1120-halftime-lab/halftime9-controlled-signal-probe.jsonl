@@ -1,0 +1,43 @@
+{"kind": "watching", "pid": 14334, "process": "PeerLink"}
+{"kind": "watching", "pid": 14417, "process": "PeerLink"}
+{"kind": "watching", "pid": 14476, "process": "com.peerlink.app.enginetest:botengine"}
+{"controlledMutation": true, "kind": "gate-probe-ready", "pid": 14476, "process": "com.peerlink.app.enginetest:botengine", "timeMs": 1796385194281}
+{"controlledMutation": true, "kind": "gate-probe-ready", "pid": 14417, "process": "PeerLink", "timeMs": 1796385198013}
+{"after": 21, "before": 17, "kind": "gate-probe-phase", "pid": 14476, "process": "com.peerlink.app.enginetest:botengine", "requested": 21, "timeMs": 1796385470216}
+{"done": false, "gate": 0, "kind": "gate-probe-state", "phase": 21, "pid": 14476, "postSeen": false, "process": "com.peerlink.app.enginetest:botengine", "subphase": 0, "timeMs": 1796385470216}
+{"after": 21, "before": 17, "kind": "gate-probe-phase", "pid": 14417, "process": "PeerLink", "requested": 21, "timeMs": 1796385470246}
+{"done": false, "gate": 0, "kind": "gate-probe-state", "phase": 21, "pid": 14417, "postSeen": false, "process": "PeerLink", "subphase": 0, "timeMs": 1796385470246}
+{"done": false, "gate": 0, "kind": "gate-probe-state", "phase": 21, "pid": 14476, "postSeen": false, "process": "com.peerlink.app.enginetest:botengine", "subphase": 5, "timeMs": 1796385470253}
+{"done": false, "gate": 0, "kind": "gate-probe-state", "phase": 21, "pid": 14417, "postSeen": false, "process": "PeerLink", "subphase": 5, "timeMs": 1796385470283}
+{"done": false, "gate": 0, "kind": "gate-probe-state", "phase": 21, "pid": 14476, "postSeen": false, "process": "com.peerlink.app.enginetest:botengine", "subphase": 6, "timeMs": 1796385470290}
+{"done": false, "gate": 0, "kind": "gate-probe-state", "phase": 21, "pid": 14417, "postSeen": false, "process": "PeerLink", "subphase": 6, "timeMs": 1796385470320}
+{"done": false, "gate": 0, "kind": "gate-probe-state", "phase": 21, "pid": 14476, "postSeen": false, "process": "com.peerlink.app.enginetest:botengine", "subphase": 6, "timeMs": 1796385485290}
+{"done": false, "gate": 0, "kind": "gate-probe-state", "phase": 21, "pid": 14417, "postSeen": false, "process": "PeerLink", "subphase": 6, "timeMs": 1796385485320}
+{"done": false, "gate": 0, "kind": "gate-probe-state", "phase": 21, "pid": 14476, "postSeen": false, "process": "com.peerlink.app.enginetest:botengine", "subphase": 6, "timeMs": 1796385500290}
+{"done": false, "gate": 0, "kind": "gate-probe-state", "phase": 21, "pid": 14417, "postSeen": false, "process": "PeerLink", "subphase": 6, "timeMs": 1796385500320}
+{"done": false, "gate": 0, "kind": "gate-probe-state", "phase": 21, "pid": 14476, "postSeen": false, "process": "com.peerlink.app.enginetest:botengine", "subphase": 6, "timeMs": 1796385515290}
+{"done": false, "gate": 0, "kind": "gate-probe-state", "phase": 21, "pid": 14417, "postSeen": false, "process": "PeerLink", "subphase": 6, "timeMs": 1796385515320}
+{"done": false, "gate": 0, "kind": "gate-probe-state", "phase": 21, "pid": 14476, "postSeen": false, "process": "com.peerlink.app.enginetest:botengine", "subphase": 6, "timeMs": 1796385530290}
+{"done": false, "gate": 0, "kind": "gate-probe-state", "phase": 21, "pid": 14417, "postSeen": false, "process": "PeerLink", "subphase": 6, "timeMs": 1796385530320}
+{"done": false, "gate": 0, "kind": "gate-probe-state", "phase": 21, "pid": 14417, "postSeen": false, "process": "PeerLink", "subphase": 5, "timeMs": 1796385532506}
+{"done": false, "gate": 0, "kind": "gate-probe-state", "phase": 21, "pid": 14417, "postSeen": false, "process": "PeerLink", "subphase": 6, "timeMs": 1796385532542}
+{"done": false, "gate": 0, "kind": "gate-probe-state", "phase": 21, "pid": 14476, "postSeen": false, "process": "com.peerlink.app.enginetest:botengine", "subphase": 5, "timeMs": 1796385532549}
+{"done": false, "gate": 0, "kind": "gate-probe-state", "phase": 21, "pid": 14476, "postSeen": false, "process": "com.peerlink.app.enginetest:botengine", "subphase": 6, "timeMs": 1796385532586}
+{"kind": "gate-probe-post-observed", "pid": 14417, "process": "PeerLink", "timeMs": 1796385533098}
+{"done": false, "gate": 0, "kind": "gate-probe-state", "phase": 21, "pid": 14417, "postSeen": true, "process": "PeerLink", "subphase": 6, "timeMs": 1796385533098}
+{"kind": "gate-probe-post-observed", "pid": 14476, "process": "com.peerlink.app.enginetest:botengine", "timeMs": 1796385533142}
+{"done": false, "gate": 0, "kind": "gate-probe-state", "phase": 21, "pid": 14476, "postSeen": true, "process": "com.peerlink.app.enginetest:botengine", "subphase": 6, "timeMs": 1796385533142}
+{"after": 0, "before": 0, "kind": "gate-probe-signal-injected", "pid": 14417, "process": "PeerLink", "result": 1, "sincePostMs": 5000, "timeMs": 1796385538098}
+{"done": true, "gate": 0, "kind": "gate-probe-state", "phase": 21, "pid": 14417, "postSeen": true, "process": "PeerLink", "subphase": 6, "timeMs": 1796385538135}
+{"after": 0, "before": 0, "kind": "gate-probe-signal-injected", "pid": 14476, "process": "com.peerlink.app.enginetest:botengine", "result": 1, "sincePostMs": 5000, "timeMs": 1796385538142}
+{"event": 17105146, "kind": "gate-probe-signal-observed", "nested": 0, "pid": 14417, "process": "PeerLink", "timeMs": 1796385538172}
+{"after": 1, "before": 0, "kind": "gate-probe-setter-observed", "pid": 14417, "process": "PeerLink", "timeMs": 1796385538173}
+{"done": true, "gate": 1, "kind": "gate-probe-state", "phase": 21, "pid": 14417, "postSeen": true, "process": "PeerLink", "subphase": 6, "timeMs": 1796385538173}
+{"done": true, "gate": 0, "kind": "gate-probe-state", "phase": 21, "pid": 14476, "postSeen": true, "process": "com.peerlink.app.enginetest:botengine", "subphase": 6, "timeMs": 1796385538179}
+{"done": true, "gate": 1, "kind": "gate-probe-state", "phase": 21, "pid": 14417, "postSeen": true, "process": "PeerLink", "subphase": 7, "timeMs": 1796385538209}
+{"after": 23, "before": 21, "kind": "gate-probe-phase", "pid": 14417, "process": "PeerLink", "requested": 23, "timeMs": 1796385538209}
+{"event": 17105146, "kind": "gate-probe-signal-observed", "nested": 0, "pid": 14476, "process": "com.peerlink.app.enginetest:botengine", "timeMs": 1796385538216}
+{"after": 1, "before": 0, "kind": "gate-probe-setter-observed", "pid": 14476, "process": "com.peerlink.app.enginetest:botengine", "timeMs": 1796385538216}
+{"done": true, "gate": 1, "kind": "gate-probe-state", "phase": 21, "pid": 14476, "postSeen": true, "process": "com.peerlink.app.enginetest:botengine", "subphase": 6, "timeMs": 1796385538216}
+{"done": true, "gate": 1, "kind": "gate-probe-state", "phase": 21, "pid": 14476, "postSeen": true, "process": "com.peerlink.app.enginetest:botengine", "subphase": 7, "timeMs": 1796385538253}
+{"after": 23, "before": 21, "kind": "gate-probe-phase", "pid": 14476, "process": "com.peerlink.app.enginetest:botengine", "requested": 23, "timeMs": 1796385538253}

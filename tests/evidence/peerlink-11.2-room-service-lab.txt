@@ -1024,3 +1024,16 @@ halftime, retaining its prior default of 30. An expanded test is running with
 in the disposable engines after the observed post-scene event; this is an
 experiment, not a production fix. The test checks match-driver and channel
 liveness while frames advance; it does not compare all simulation state.
+
+The 600-frame controlled signal experiment completed. Both engines entered
+phase 21 at frame 5,256. After the observed 0x1050038 event, the lab called
+one original game event sender. Each engine received 0x10500fa, called the
+original gate setter and resumed phase 17. Both advanced at least 600 frames
+while the test continued to check native match-driver and channel liveness.
+The factory observer attached to both before halftime and recorded no calls
+to that task's registered wrapper, factory or constructor in the observed
+phase range. This identifies an absent task path in the test, not proof that
+an unmodified game necessarily creates it in the same circumstances. The
+injected signal is still a laboratory intervention; no stock opponent or
+complete second half was tested. Filtered outputs are saved as
+`peerlink-1120-halftime-lab/halftime9-controlled-signal-*`.
