@@ -38,3 +38,8 @@ did not record a call. A subsequent working-resource experiment 27 positively
 controlled the same observer and recorded Create and StartDemo on both engines.
 See `resume-producer-clean-summary.txt` and
 `resume-producer-working-control-summary.txt` for the limitations.
+
+Experiment 28 repeated the clean-file run with a positive-controlled
+Create/StartDemo observer. Both observers armed before halftime; neither
+recorded these calls through the driver failure. See
+`resume-demo-clean-control-summary.txt` for the comparison and its limits.

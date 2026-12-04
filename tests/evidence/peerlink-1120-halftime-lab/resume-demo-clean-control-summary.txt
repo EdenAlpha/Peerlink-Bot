@@ -1,0 +1,23 @@
+Experiment 28: clean-file control of the presentation lifecycle observers.
+Two experimental 11.2 PeerLink engines used the same APK, the experimental
+0x10500fa halftime handoff and observer offsets as the working-resource test,
+but their saved 30-file set was absent. These are separate runs: exact match
+state and timing were not controlled.
+
+Both Create/StartDemo observers armed before halftime. At frame 2792, while
+both engines were in phase 17, a snapshot showed only the two armed markers
+and no Create/StartDemo events. Later, the producer observer explicitly saw
+phase 21 on both engines, and each engine sent 0x1050023. No Create/StartDemo,
+producer tick, 0x1050024 send/receive, completion handler, or observer error
+was recorded by the end of the test. This is bounded absence from the
+recording, not proof of all possible hidden call paths.
+
+After the experimental handoff, both sides returned to phase 17 with tick=0
+and frame 5238 unchanged while relay counters advanced. The test driver
+reported stage -201 and no post-halftime checksum comparisons. It is an
+automated two-bot laboratory failure and does not establish the reason for
+every phone disconnect. Contrast experiment 27, where the same observer
+sites recorded Create, StartDemo, the original completion event and 600
+post-break frames with matching sampled checksums using the 30-file set.
+The exact missing resource or upstream state is not yet identified. No
+production fix or stock-game compatibility is established by this test.

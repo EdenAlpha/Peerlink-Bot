@@ -1,0 +1,6 @@
+{"kind": "resume-event-observer-armed", "pid": 50345}
+{"kind": "resume-event-observer-armed", "pid": 50281}
+{"kind": "restart-producer-half-seen", "pid": 50345}
+{"kind": "restart-producer-half-seen", "pid": 50281}
+{"kind": "demo-api-armed", "pid": 50281}
+{"kind": "demo-api-armed", "pid": 50345}
