@@ -1,0 +1,13 @@
+{"kind": "watching", "pid": 10032, "process": "PeerLink"}
+{"kind": "watching", "pid": 10114, "process": "PeerLink"}
+{"kind": "watching", "pid": 10175, "process": "com.peerlink.app.enginetest:botengine"}
+{"kind": "subphase-observer-ready", "pid": 10175, "process": "com.peerlink.app.enginetest:botengine", "timeMs": 1796383631516}
+{"kind": "subphase-observer-ready", "pid": 10114, "process": "PeerLink", "timeMs": 1796383635528}
+{"after": 5, "before": 0, "caller": "0x6bcbc8c", "kind": "half-subphase", "occurrence": 1, "phase": 21, "pid": 10175, "process": "com.peerlink.app.enginetest:botengine", "requested": 5, "timeMs": 1796383916565}
+{"after": 5, "before": 0, "caller": "0x6bcbc8c", "kind": "half-subphase", "occurrence": 1, "phase": 21, "pid": 10114, "process": "PeerLink", "requested": 5, "timeMs": 1796383916568}
+{"after": 6, "before": 5, "caller": "outside-engine", "kind": "half-subphase", "occurrence": 1, "phase": 21, "pid": 10175, "process": "com.peerlink.app.enginetest:botengine", "requested": 6, "timeMs": 1796383916602}
+{"after": 6, "before": 5, "caller": "outside-engine", "kind": "half-subphase", "occurrence": 1, "phase": 21, "pid": 10114, "process": "PeerLink", "requested": 6, "timeMs": 1796383916604}
+{"after": 5, "before": 6, "caller": "0x6be1018", "kind": "half-subphase", "occurrence": 1, "phase": 21, "pid": 10114, "process": "PeerLink", "requested": 5, "timeMs": 1796383978826}
+{"after": 6, "before": 5, "caller": "outside-engine", "kind": "half-subphase", "occurrence": 2, "phase": 21, "pid": 10114, "process": "PeerLink", "requested": 6, "timeMs": 1796383978827}
+{"after": 5, "before": 6, "caller": "0x6be1018", "kind": "half-subphase", "occurrence": 1, "phase": 21, "pid": 10175, "process": "com.peerlink.app.enginetest:botengine", "requested": 5, "timeMs": 1796383978898}
+{"after": 6, "before": 5, "caller": "outside-engine", "kind": "half-subphase", "occurrence": 2, "phase": 21, "pid": 10175, "process": "com.peerlink.app.enginetest:botengine", "requested": 6, "timeMs": 1796383978899}

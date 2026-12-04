@@ -16,6 +16,15 @@ subphase setter, including transitions too brief for a periodic snapshot.
 its dispatcher and event helper; it records whether an event destination was
 present but does not include the destination, session, or packet data.
 
+`probe-gate-11.2.js` is a deliberately mutating experiment, separate from
+the observers and from the Android application. It accepts only the exact
+disposable `com.peerlink.app.enginetest` processes and the pinned engine. It
+calls the original gate setter at most once per process, after the recorded
+halftime post event, to test whether that blocked check alone is sufficient
+for progress. This is not the game's natural sequence, a gameplay fix, or a
+reason to enable the behavior in a release. Running with instrumentation can
+alter timing; any apparent improvement still needs an unmodified-game test.
+
 The read-only checks below validate the observer's reject behavior and pin its
 assumptions to a game ELF. They do not establish that the captured values
 explain a failure, prove a fix, or exercise a stock opponent.

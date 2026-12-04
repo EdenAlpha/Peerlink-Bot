@@ -964,3 +964,30 @@ state 7 calls 0x6c6158c and that the producer constructs 0x10500fa at
 stage, return and destination-presence flag without recording an address or
 payload. It has not yet been exercised in a match and does not prove this
 producer is required for the stalled transition.
+
+A second instrumented disposable-pair test reached phase 21 at command frame
+5,257. At approximately 61.3 seconds it observed 0x1050020; at 62.3 seconds
+it observed 0x1050022; at 63.0 seconds it observed 0x1050038. Both sides
+remained in phase 21 with match+0x169a4 zero, then changed to phase 28 at
+approximately 149.8 seconds, and the test driver again reported -201. The
+relay reported no local queue drops, but that is not proof of delivery into
+both engines. As in the earlier run, neither the gate setter nor direct or
+nested 0x10500fa was recorded during phase 21.
+
+The separate candidate producer was exercised immediately BEFORE halftime
+in phase 17: on both engines its stage advanced 0->1->2->3->4->0, returned
+success, and had a destination. It did not emit 0x10500fa during the observed
+phase 17 through phase 21. The halftime event 0x105001e was observed directly
+after its completion, but this alone does not establish which route a stock
+match uses after the timer. No candidate observed here proves the missing
+signal is required for second-half play or explains why the game is waiting.
+Raw filtered logs are saved as `peerlink-1120-halftime-lab/halftime7-*.jsonl`.
+
+A separate deliberately mutating, build- and process-pinned experiment was
+prepared to test whether calling the original gate setter after the game's
+own post event is sufficient to move past the stalled condition. It is
+restricted to disposable enginetest processes and is not in the APK. Its
+outcome cannot establish that the intervention is a correct gameplay fix.
+The first attempt to attach was safely rejected: the process-name reader
+returned an empty name for procfs. The reader was changed to request bytes
+explicitly and the probe was restarted during the same disposable match.

@@ -1,0 +1,26 @@
+{"kind": "producer-observer-ready", "pid": 10114, "process": "PeerLink", "timeMs": 1796383731230}
+{"kind": "watching", "pid": 10114, "process": "PeerLink"}
+{"kind": "producer-observer-ready", "pid": 10175, "process": "com.peerlink.app.enginetest:botengine", "timeMs": 1796383731281}
+{"kind": "watching", "pid": 10175, "process": "com.peerlink.app.enginetest:botengine"}
+{"destinationPresent": true, "kind": "half-producer-dispatch", "mode": 0, "object": 1, "occurrence": 1, "phase": 17, "pid": 10175, "process": "com.peerlink.app.enginetest:botengine", "selector": 7, "timeMs": 1796383912342}
+{"after": 1, "before": 0, "destinationPresent": true, "flag": 0, "flag1fae": 1, "kind": "half-producer", "mode": 0, "object": 1, "phase": 17, "pid": 10175, "process": "com.peerlink.app.enginetest:botengine", "result": 0, "timeMs": 1796383912343}
+{"destinationPresent": true, "kind": "half-producer-dispatch", "mode": 0, "object": 1, "occurrence": 1, "phase": 17, "pid": 10114, "process": "PeerLink", "selector": 7, "timeMs": 1796383912345}
+{"after": 1, "before": 0, "destinationPresent": true, "flag": 0, "flag1fae": 1, "kind": "half-producer", "mode": 0, "object": 1, "phase": 17, "pid": 10114, "process": "PeerLink", "result": 0, "timeMs": 1796383912346}
+{"destinationPresent": true, "kind": "half-producer-dispatch", "mode": 0, "object": 1, "occurrence": 2, "phase": 17, "pid": 10175, "process": "com.peerlink.app.enginetest:botengine", "selector": 7, "timeMs": 1796383912379}
+{"after": 1, "before": 1, "destinationPresent": true, "flag": 0, "flag1fae": 1, "kind": "half-producer", "mode": 0, "object": 1, "phase": 17, "pid": 10175, "process": "com.peerlink.app.enginetest:botengine", "result": 0, "timeMs": 1796383912379}
+{"destinationPresent": true, "kind": "half-producer-dispatch", "mode": 0, "object": 1, "occurrence": 2, "phase": 17, "pid": 10114, "process": "PeerLink", "selector": 7, "timeMs": 1796383912382}
+{"after": 1, "before": 1, "destinationPresent": true, "flag": 0, "flag1fae": 1, "kind": "half-producer", "mode": 0, "object": 1, "phase": 17, "pid": 10114, "process": "PeerLink", "result": 0, "timeMs": 1796383912382}
+{"destinationPresent": true, "kind": "half-producer-dispatch", "mode": 0, "object": 1, "occurrence": 3, "phase": 17, "pid": 10175, "process": "com.peerlink.app.enginetest:botengine", "selector": 7, "timeMs": 1796383912416}
+{"destinationPresent": true, "kind": "half-producer-dispatch", "mode": 0, "object": 1, "occurrence": 3, "phase": 17, "pid": 10114, "process": "PeerLink", "selector": 7, "timeMs": 1796383912420}
+{"after": 2, "before": 1, "destinationPresent": true, "flag": 0, "flag1fae": 1, "kind": "half-producer", "mode": 0, "object": 1, "phase": 17, "pid": 10175, "process": "com.peerlink.app.enginetest:botengine", "result": 0, "timeMs": 1796383915453}
+{"after": 2, "before": 1, "destinationPresent": true, "flag": 0, "flag1fae": 1, "kind": "half-producer", "mode": 0, "object": 1, "phase": 17, "pid": 10114, "process": "PeerLink", "result": 0, "timeMs": 1796383915456}
+{"after": 2, "before": 2, "destinationPresent": true, "flag": 0, "flag1fae": 1, "kind": "half-producer", "mode": 0, "object": 1, "phase": 17, "pid": 10175, "process": "com.peerlink.app.enginetest:botengine", "result": 0, "timeMs": 1796383915490}
+{"after": 2, "before": 2, "destinationPresent": true, "flag": 0, "flag1fae": 1, "kind": "half-producer", "mode": 0, "object": 1, "phase": 17, "pid": 10114, "process": "PeerLink", "result": 0, "timeMs": 1796383915493}
+{"after": 3, "before": 2, "destinationPresent": true, "flag": 0, "flag1fae": 1, "kind": "half-producer", "mode": 0, "object": 1, "phase": 17, "pid": 10175, "process": "com.peerlink.app.enginetest:botengine", "result": 0, "timeMs": 1796383915972}
+{"after": 3, "before": 2, "destinationPresent": true, "flag": 0, "flag1fae": 1, "kind": "half-producer", "mode": 0, "object": 1, "phase": 17, "pid": 10114, "process": "PeerLink", "result": 0, "timeMs": 1796383915975}
+{"after": 3, "before": 3, "destinationPresent": true, "flag": 0, "flag1fae": 1, "kind": "half-producer", "mode": 0, "object": 1, "phase": 17, "pid": 10175, "process": "com.peerlink.app.enginetest:botengine", "result": 0, "timeMs": 1796383916009}
+{"after": 3, "before": 3, "destinationPresent": true, "flag": 0, "flag1fae": 1, "kind": "half-producer", "mode": 0, "object": 1, "phase": 17, "pid": 10114, "process": "PeerLink", "result": 0, "timeMs": 1796383916012}
+{"after": 4, "before": 3, "destinationPresent": true, "flag": 0, "flag1fae": 1, "kind": "half-producer", "mode": 0, "object": 1, "phase": 17, "pid": 10175, "process": "com.peerlink.app.enginetest:botengine", "result": 0, "timeMs": 1796383916490}
+{"after": 4, "before": 3, "destinationPresent": true, "flag": 0, "flag1fae": 1, "kind": "half-producer", "mode": 0, "object": 1, "phase": 17, "pid": 10114, "process": "PeerLink", "result": 0, "timeMs": 1796383916493}
+{"after": 0, "before": 4, "destinationPresent": true, "flag": 0, "flag1fae": 0, "kind": "half-producer", "mode": 0, "object": 1, "phase": 17, "pid": 10175, "process": "com.peerlink.app.enginetest:botengine", "result": 1, "timeMs": 1796383916527}
+{"after": 0, "before": 4, "destinationPresent": true, "flag": 0, "flag1fae": 0, "kind": "half-producer", "mode": 0, "object": 1, "phase": 17, "pid": 10114, "process": "PeerLink", "result": 1, "timeMs": 1796383916530}
