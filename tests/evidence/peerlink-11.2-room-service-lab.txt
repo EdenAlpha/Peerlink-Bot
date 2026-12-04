@@ -524,3 +524,12 @@ home engine queued one pass while its input gate was open. The ball remained
 at the centre on both connected engines through approximately frame 478.
 This verifies neither normal player input nor full-match compatibility.
 The release app remains guarded against 11.2.0.
+
+A follow-up test used the lab handoff to reach kickoff again and sent one
+pass from each side, with the first observed for three seconds before the
+second. Both sends passed the engine's input-readiness gate, but the ball
+stayed at the centre on both connected engines through frame 568. A passive
+observer of the away engine recorded Android gamepad button 96, device 4242,
+with distinct press and release actions entering the original native input
+dispatcher. The observer did not establish whether the game's player cursor
+consumed either event. The pass failure is still under investigation.
