@@ -68,6 +68,7 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labNormalSetup(base: Long, peer: Long, squad: String, context: String, rules: String): Boolean
     private external fun labNormalAdvance(base: Long): Int
     private external fun labNormalInput(base: Long, key: Int, down: Boolean): Boolean
+    private external fun labHalftimeConfirm(base: Long): Boolean
     private external fun labNormalPlayState(base: Long, afterFrame: Int): IntArray?
     private external fun labContextProbe(base: Long): Int
     private external fun labBindLoginUid(base: Long): Int
@@ -1230,11 +1231,19 @@ class UpdatedEngineStartupPhoneTest {
         val firstA = requireNotNull(labSnapshot(base))[30]
         val firstB = EngineHost.snapshot().values[30]
         val durationSeconds = InstrumentationRegistry.getArguments().getString("automationDurationSec")
-            ?.toLongOrNull()?.coerceIn(10, 120) ?: 30
+            ?.toLongOrNull()?.coerceIn(10, 420) ?: 30
+        val checkHalftime = InstrumentationRegistry.getArguments().getString("halftimeProbe") == "true"
         val deadline = SystemClock.elapsedRealtime() + durationSeconds * 1000
         var lastA = firstA
         var lastB = firstB
         var nextReport = 0L
+        var sawBreakA = false
+        var sawBreakB = false
+        var resumedAt: Pair<Long, Long>? = null
+        var resumed = false
+        var nextConfirm = 0L
+        var confirmMenu = -1L
+        var confirms = 0
         while (SystemClock.elapsedRealtime() < deadline) {
             val stage = labNormalAdvance(base)
             assertTrue("The first match driver stopped during automatic play ($stage)", stage >= 0)
@@ -1243,6 +1252,29 @@ class UpdatedEngineStartupPhoneTest {
             assertTrue("A data channel stopped during automatic play", (2..4).all { a[it] == 4L && b[it] == 4L })
             lastA = a[30]; lastB = b[30]
             val now = SystemClock.elapsedRealtime()
+            if (checkHalftime) {
+                if (a[8] == 21L) {
+                    sawBreakA = true
+                    if (a[32] != confirmMenu) { confirmMenu = a[32]; confirms = 0; nextConfirm = 0 }
+                    if ((a[32] == 3L || a[32] == 5L) && confirms < 2 && now >= nextConfirm && labHalftimeConfirm(base)) {
+                        Thread.sleep(120)
+                        assertTrue("The first engine could not release its halftime button", labNormalInput(base, 96, false))
+                        confirms++
+                        nextConfirm = now + 2500
+                        Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_HALFTIME_CONFIRM menu=${a[32]} attempt=$confirms")
+                    }
+                }
+                if (b[8] == 21L) sawBreakB = true
+                if (sawBreakA && sawBreakB && a[8] == 17L && b[8] == 17L) {
+                    val first = resumedAt
+                    if (first == null) resumedAt = a[30] to b[30]
+                    else if (a[30] >= first.first + 30 && b[30] >= first.second + 30) {
+                        resumed = true
+                        Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_HALFTIME_RESUMED a=${a[30]} b=${b[30]}")
+                        break
+                    }
+                }
+            }
             if (now >= nextReport && b.size >= 98) {
                 Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_AUTOMATION_SAMPLE frame=${b[30]} phase=${b[8]} " +
                     "ready=${b[29]} waiting=${b[92]} tick=${b[93]} stop=${b[94]},${b[95]} " +
@@ -1263,6 +1295,7 @@ class UpdatedEngineStartupPhoneTest {
         Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_AUTOMATION_SUMMARY seconds=$durationSeconds frames=${lastA-firstA},${lastB-firstB} " +
             "states=$states actions=$actions moved=$moved tacticsStopped=$stopped readRejectSamples=$rejects")
         assertTrue("The matches did not continue advancing", lastA - firstA > 300 && lastB - firstB > 300)
+        if (checkHalftime) assertTrue("Both engines did not resume after halftime (breakA=$sawBreakA breakB=$sawBreakB)", resumed)
         assertEquals("The bot's tactical worker stopped", 0, stopped)
         // Action records are emitted only after a tactical state was decoded;
         // the periodic state log can be skipped when input is briefly unavailable.

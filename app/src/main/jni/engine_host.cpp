@@ -3198,6 +3198,11 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_
     return Java_com_peerlink_app_bot_EngineRuntime_nativeStart(env, self, base, uid);
 }
 
+JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labHalftimeConfirm(
+        JNIEnv *env, jobject self, jlong base) {
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeHalftimeConfirm(env, self, base);
+}
+
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labOpenRestart(
         JNIEnv *env, jobject, jstring path) {
     if (peerlink_engine_version() != PEERLINK_ENGINE_1120 || !path) return JNI_FALSE;

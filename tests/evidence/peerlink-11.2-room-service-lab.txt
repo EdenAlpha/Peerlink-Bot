@@ -791,3 +791,14 @@ the original helper captured three corresponding frames: restart decision
 and selected player agreed in all three, with zero mismatches. This was an
 opening-kickoff observation, not a proof for every free kick or full match.
 A longer automatic-play observation is pending.
+
+In a subsequent 80-second automatic-play lab run with the current-frame
+capture, both engines stayed connected and advanced 2,147 and 2,146 command
+frames. The bot journal recorded 56 actions and 27 periodic state reports;
+the tactical worker did not stop. Two throttled unavailable-state samples
+were logged, compared with 27 in the earlier 80-second run before this
+change. These are samples emitted at most once per three seconds, not counts
+of every missed decision, and the match situations differed. They indicate
+that the specific reading gap occurred less often in this lab run; they do
+not quantify a real-phone CPU improvement or prove match sync against the
+stock game. A further lab test through halftime is being prepared.
