@@ -41,6 +41,55 @@ internal object GameResourcePacks {
     private fun manifest(context: Context) = context.assets.open(MANIFEST).bufferedReader().use { parse(it.readText()) }
     private fun directory(context: Context) = File(context.filesDir, "bot-game-11.1.1/project/PesMobile/Content/Paks")
 
+    // This is the exact set used in the 11.2 laboratory matches, not a claim
+    // that it is complete for every team or match. Never replace newer packs
+    // just because their names happen to match this older, pinned set.
+    private val updatedLabStems = setOf("pc0101", "pc0102", "pc0103", "pc1000", "pc1001",
+        "pc3001", "pc3611", "pc3700", "pc4000", "pc7000")
+
+    internal fun testedUpdatedLabPacks(packs: List<Pack>): List<Pack> {
+        val selected = packs.filter { it.name.substringBefore('_') in updatedLabStems }
+        require(selected.size == updatedLabStems.size * 3 &&
+            selected.groupBy { it.name.substringBefore('_') }.keys == updatedLabStems &&
+            selected.groupBy { it.name.substringBefore('_') }.values.all { group ->
+                group.map { it.name.substringAfterLast('.') }.toSet() == setOf("pak", "utoc", "ucas")
+            }) { "Incomplete 11.2 test resource manifest" }
+        return selected
+    }
+
+    /** Link only exact, previously tested private copies. Missing or different
+     * files are reported and existing destinations are never overwritten.
+     */
+    internal fun linkAvailableUpdatedLabSet(source: File, project: File, native: File,
+        packs: List<Pack>, report: (String) -> Unit,
+        verified: (File, Pack) -> Boolean): Int {
+        var unavailable = 0
+        for (pack in packs) {
+            val targets = listOf(File(project, pack.name), File(native, pack.name))
+            val existingTargets = targets.filter { it.exists() || Files.isSymbolicLink(it.toPath()) }
+            if (existingTargets.any { !verified(it, pack) }) {
+                unavailable++
+                report("[BOT-FILES] UPDATED_LAB_RESOURCE file=${pack.name} result=DIFFERENT_NOT_REPLACED")
+                continue
+            }
+            val input = (existingTargets + File(source, pack.name)).firstOrNull { verified(it, pack) }
+            if (input == null) {
+                unavailable++
+                report("[BOT-FILES] UPDATED_LAB_RESOURCE file=${pack.name} result=NOT_AVAILABLE")
+                continue
+            }
+            for (target in targets) if (!target.exists()) link(input, target, pack.fingerprint, report)
+        }
+        report("[BOT-FILES] UPDATED_LAB_RESOURCE_SET known=${packs.size - unavailable}/${packs.size} " +
+            "completeness=NOT_VERIFIED_FOR_ALL_MATCHES")
+        return unavailable
+    }
+
+    internal fun linkAvailableUpdatedLab(context: Context, project: File, native: File,
+        report: (String) -> Unit, verified: (File, Pack) -> Boolean): Int =
+        linkAvailableUpdatedLabSet(directory(context), project, native,
+            testedUpdatedLabPacks(manifest(context)), report, verified)
+
     /** Run before the bounded engine startup IPC and before opening a room. */
     @Suppress("UNUSED_PARAMETER")
     fun prepare(context: Context, allowDownload: Boolean = false) {

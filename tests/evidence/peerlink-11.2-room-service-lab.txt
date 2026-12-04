@@ -1123,3 +1123,11 @@ game's external files directory was readable. This is not proof about any
 other phone or about files in that external directory. The app does not yet
 automatically make this resource set available for the 11.2 lab build.
 Filtered output: `peerlink-1120-halftime-lab/halftime13-resource-control-summary.txt`.
+
+A smaller set consisting of only the pc3001, pc3611, pc3700, pc4000 and
+pc7000 triplets was then tested using the same app and working directory.
+Both lab engines connected but remained in phase 16 before kickoff and the
+match driver reported -201. This partial set is not sufficient in that run;
+it does not identify an individual necessary file. The complementary five
+triplets are being tested separately. The intact 30-file fixture was
+preserved before either subset was selected.

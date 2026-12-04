@@ -54,6 +54,17 @@ internal object GameAssets {
             "${stat.st_mtim.tv_sec}.${stat.st_mtim.tv_nsec}"
     }.getOrNull()
 
+    // Match-resource aliases can be private hard links. Use inode, ownership,
+    // size and nanosecond change times to reuse a prior pinned digest without
+    // rereading gigabytes on every room creation.
+    private fun privateResourceStamp(file: File): String? = runCatching {
+        val stat = Os.lstat(file.absolutePath)
+        if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_uid != android.os.Process.myUid() ||
+            stat.st_ctim.tv_nsec == 0L && stat.st_mtim.tv_nsec == 0L) return null
+        "${stat.st_dev}/${stat.st_ino}/${stat.st_size}/${stat.st_ctim.tv_sec}.${stat.st_ctim.tv_nsec}/" +
+            "${stat.st_mtim.tv_sec}.${stat.st_mtim.tv_nsec}"
+    }.getOrNull()
+
     private fun prepareChecked(owner: Context, status: (String) -> Unit, audit: (String) -> Unit,
                                allowMissingMatchResources: Boolean,
                                releaseVerifiedCache: (File) -> Long,
@@ -217,6 +228,32 @@ internal object GameAssets {
         }
         val missingMatchResources = if (legacy) {
             GameResourcePacks.verifyAndLink(owner, nativePaks, audit, allowMissingMatchResources)
+        } else if (EngineBridge.updatedRoomLab(owner)) {
+            val verifiedInThisRun = mutableMapOf<Pair<String, GameFileIntegrity.Fingerprint>, Boolean>()
+            GameResourcePacks.linkAvailableUpdatedLab(owner, File(prepared.project, "Content/Paks"), nativePaks, audit) { file, pack ->
+                if (!file.isFile || Files.isSymbolicLink(file.toPath())) false else {
+                    val before = privateResourceStamp(file)
+                    val memoKey = before?.let { it to pack.fingerprint }
+                    val key = "updated-lab-resource/${file.absolutePath}"
+                    val previous = memoKey?.let { verifiedInThisRun[it] }
+                    when {
+                        previous != null -> previous
+                        fingerprints.hasVerifiedCopy(key, before, pack.fingerprint) -> {
+                            if (memoKey != null) verifiedInThisRun[memoKey] = true
+                            true
+                        }
+                        else -> {
+                            val matches = runCatching { fingerprintPrivateFile(file) == pack.fingerprint }.getOrDefault(false)
+                            val after = privateResourceStamp(file)
+                            if (matches && before != null && before == after) {
+                                fingerprints.rememberCopy(key, before, pack.fingerprint)
+                                if (memoKey != null) verifiedInThisRun[memoKey] = true
+                            }
+                            matches && (before == null || before == after)
+                        }
+                    }
+                }
+            }
         } else {
             audit("[BOT-FILES] RESOURCE_SET status=installed_assets_only version=$engineVersion")
             0

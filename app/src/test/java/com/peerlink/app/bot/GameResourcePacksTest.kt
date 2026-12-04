@@ -134,4 +134,41 @@ class GameResourcePacksTest {
             assertEquals(packs.drop(1).map { it.name }, network)
         } finally { root.deleteRecursively() }
     }
+
+    @Test fun updatedLabUsesOnlyTheCompleteTenTestedTriplets() {
+        val stems = listOf("pc0101", "pc0102", "pc0103", "pc1000", "pc1001",
+            "pc3001", "pc3611", "pc3700", "pc4000", "pc7000")
+        val wanted = stems.flatMap { stem -> listOf("pak", "utoc", "ucas").map {
+            GameResourcePacks.Pack("${stem}_mobile_and.$it", fingerprint.bytes, fingerprint.sha256)
+        } }
+        val extra = packs.map { it.copy(name = it.name.replace("pc1000", "pc9257")) }
+        assertEquals(wanted, GameResourcePacks.testedUpdatedLabPacks(wanted + extra))
+        assertThrows(IllegalArgumentException::class.java) {
+            GameResourcePacks.testedUpdatedLabPacks(wanted.dropLast(1) + extra)
+        }
+    }
+
+    @Test fun updatedLabReusesVerifiedCopiesWithoutReplacingDifferentFiles() {
+        val root = kotlin.io.path.createTempDirectory("updated-resource-reuse").toFile()
+        try {
+            val source = File(root, "legacy").apply { mkdirs() }
+            val project = File(root, "project").apply { mkdirs() }
+            val native = File(root, "native").apply { mkdirs() }
+            File(source, packs[0].name).writeBytes(contents)
+            File(source, packs[1].name).writeBytes(contents)
+            val changed = byteArrayOf(1, 2, 3)
+            File(project, packs[1].name).writeBytes(changed)
+            File(native, packs[2].name).writeBytes(contents)
+            val result = GameResourcePacks.linkAvailableUpdatedLabSet(source, project, native, packs, {}) { file, pack ->
+                file.isFile && !java.nio.file.Files.isSymbolicLink(file.toPath()) &&
+                    file.inputStream().use(GameFileIntegrity::fingerprint) == pack.fingerprint
+            }
+            assertEquals(1, result)
+            assertArrayEquals(contents, File(project, packs[0].name).readBytes())
+            assertArrayEquals(contents, File(native, packs[0].name).readBytes())
+            assertArrayEquals(changed, File(project, packs[1].name).readBytes())
+            assertFalse(File(native, packs[1].name).exists())
+            assertArrayEquals(contents, File(project, packs[2].name).readBytes())
+        } finally { root.deleteRecursively() }
+    }
 }
