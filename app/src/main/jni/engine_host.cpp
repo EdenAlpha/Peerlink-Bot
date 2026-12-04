@@ -307,7 +307,13 @@ bool matches_saved_database(uintptr_t owner, uint32_t expected_players) {
 
 // Called under the original TaskLock. A constructed pitch can still be at
 // command frame zero waiting for its peer, so construction is not input-ready.
+#ifdef PEERLINK_ENGINE_LAB
+peerlink::InputReadiness updated_input_readiness();
+#endif
 peerlink::InputReadiness input_readiness() {
+#ifdef PEERLINK_ENGINE_LAB
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1120) return updated_input_readiness();
+#endif
     peerlink::InputReadiness state;
     uintptr_t service = *reinterpret_cast<uintptr_t *>(g_base + 0x9a6a020);
     if (!service || *reinterpret_cast<uintptr_t *>(service) != g_base + 0x98ae9e0) return state;
@@ -361,6 +367,23 @@ uintptr_t lab_command_controller(uintptr_t *service_out = nullptr) {
     if (!controller || *reinterpret_cast<const uintptr_t *>(controller) != g_base + layout.controller_vtable) return 0;
     if (service_out) *service_out = service;
     return controller;
+}
+
+// The same controller and stop checks used by the separately verified lab
+// button probe. Called only while holding the original task lock.
+peerlink::InputReadiness updated_input_readiness() {
+    peerlink::InputReadiness state;
+    uintptr_t service = 0;
+    const auto controller = lab_command_controller(&service);
+    if (!controller) return state;
+    uint32_t reason = 0;
+    state.valid = true;
+    state.frame = *reinterpret_cast<const uint32_t *>(controller + 0x30);
+    state.waiting = state.frame ? entry<uint32_t (*)(uintptr_t, uint32_t *)>(0x7169184)(service, &reason) : ~0U;
+    state.tick_gate = *reinterpret_cast<const uint8_t *>(g_base + 0xa7fc5c0);
+    state.pending_stop = *reinterpret_cast<const uint8_t *>(controller + 0x45);
+    state.stopped = *reinterpret_cast<const uint8_t *>(controller + 0x49);
+    return state;
 }
 
 void read_lab_pitch(jlong *state) {
@@ -1696,13 +1719,15 @@ JNIEXPORT jintArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativePlaySt
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeInputMotion(
         JNIEnv *env, jobject, jlong base, jfloat x, jfloat y, jfloat dash) {
+#ifndef PEERLINK_ENGINE_LAB
     if (peerlink_engine_version() == PEERLINK_ENGINE_1120) return JNI_FALSE;
+#endif
     if (!valid(base) || !g_match_stage || !g_settings_sync_complete ||
         !std::isfinite(x) || std::abs(x) > 1 || !std::isfinite(y) || std::abs(y) > 1 ||
         !std::isfinite(dash) || dash < 0 || dash > 1) return JNI_FALSE;
     if (x || y || dash) {
         TaskLock lock;
-        const uintptr_t match = *reinterpret_cast<uintptr_t *>(g_base + 0xa533ec0);
+        const uintptr_t match = *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa533ec0, 0xa7eec10));
         if (!lock.manager || !match || *reinterpret_cast<uint8_t *>(match + 0x138) != 17 ||
             !input_readiness().ready()) return JNI_FALSE;
     }
@@ -1723,13 +1748,15 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeHalftim
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeInputKey(
         JNIEnv *env, jobject, jlong base, jint code, jint action) {
+#ifndef PEERLINK_ENGINE_LAB
     if (peerlink_engine_version() == PEERLINK_ENGINE_1120) return JNI_FALSE;
+#endif
     if (!valid(base) || !g_match_stage || !g_settings_sync_complete) return JNI_FALSE;
     peerlink::InputReadiness readiness;
     if (action == 0) {
         {
             TaskLock lock;
-            const uintptr_t match = *reinterpret_cast<uintptr_t *>(g_base + 0xa533ec0);
+            const uintptr_t match = *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa533ec0, 0xa7eec10));
             if (lock.manager && match && *reinterpret_cast<uint8_t *>(match + 0x138) == 17)
                 readiness = input_readiness();
         }
@@ -2537,7 +2564,13 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTe
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labNormalAdvance(
         JNIEnv *env, jobject self, jlong base) {
     if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return -1;
-    return Java_com_peerlink_app_bot_EngineRuntime_nativeAdvanceMatch(env, self, base, JNI_FALSE);
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeAdvanceMatch(env, self, base, JNI_TRUE);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labNormalInput(
+        JNIEnv *env, jobject self, jlong base, jint key, jboolean down) {
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeInputKey(env, self, base, key, down ? 0 : 1);
 }
 
 // Report only presence and identity-consistency bits, never account data.

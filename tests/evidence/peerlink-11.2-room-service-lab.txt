@@ -674,3 +674,14 @@ reached completion state 4; an invalid engine base and a repeated setup were
 rejected. Android reported OK (1 test). The remainder of the normal 11.2
 match driver was not enabled in this test, and the production app's 11.2
 guard remains in force. This is not yet an end-to-end real-game result.
+
+The lab-only version of the app's normal match driver was then connected to
+the mapped 11.2 synchronization, match context, rules, reporting, preview,
+and introduction steps. Two authenticated disposable bots used the normal
+setup entry point, with one bot driven by the service's normal 500 ms poll.
+Both reached phase 17/core 54 with 22 players, maintained their three native
+connection states at 4, and advanced their command frames from kickoff.
+Android reported OK (1 test). Tactical-state reads and controls remain
+explicitly blocked in this normal 11.2 lab path until they are ported and
+tested. This test used a loopback ferry and partially staged assets, not a
+stock eFootball opponent, and the production version guard remains enabled.

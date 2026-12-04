@@ -66,6 +66,7 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labUserSync(base: Long, start: Boolean): Int
     private external fun labNormalSetup(base: Long, peer: Long, squad: String, context: String, rules: String): Boolean
     private external fun labNormalAdvance(base: Long): Int
+    private external fun labNormalInput(base: Long, key: Int, down: Boolean): Boolean
     private external fun labContextProbe(base: Long): Int
     private external fun labBindLoginUid(base: Long): Int
     private external fun labMatchResources(base: Long): Int
@@ -531,7 +532,7 @@ class UpdatedEngineStartupPhoneTest {
                                                 assertFalse("Duplicate setup must be rejected",
                                                     labNormalSetup(base, secondUid, fixture.absolutePath, contextFile.absolutePath, rulesFile.absolutePath))
                                                 if (args.getString("normalFlowProbe") == "true") {
-                                                    probeNormalMatchFlow(base)
+                                                    probeNormalMatchFlow(base, args.getString("normalInputProbe") == "true")
                                                     return
                                                 }
                                                 val deadline = SystemClock.elapsedRealtime() + 60_000
@@ -1113,7 +1114,7 @@ class UpdatedEngineStartupPhoneTest {
             "movedA=$movedA movedB=$movedB missingA=$missingA missingB=$missingB peakA=$peakA peakB=$peakB")
     }
 
-    private fun probeNormalMatchFlow(base: Long) {
+    private fun probeNormalMatchFlow(base: Long, checkInput: Boolean) {
         val deadline = SystemClock.elapsedRealtime() + 120_000
         var nextReport = 0L
         var firstFrames: Pair<Long, Long>? = null
@@ -1137,6 +1138,7 @@ class UpdatedEngineStartupPhoneTest {
                 if (initial == null) firstFrames = a[30] to b[30]
                 else if (a[30] >= initial.first + 30 && b[30] >= initial.second + 30) {
                     Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_NORMAL_FLOW_KICKOFF_FRAMES_ADVANCED")
+                    if (checkInput) probePassAfterKickoff(base, normalInput = true)
                     return
                 }
             }
@@ -1150,7 +1152,7 @@ class UpdatedEngineStartupPhoneTest {
     // Move past automatic kickoff. Use the old bot's geometry check to find
     // an unambiguous selected player near the ball; this is not proof of
     // possession, so a press and subsequent motion remain inconclusive.
-    private fun probePassAfterKickoff(base: Long) {
+    private fun probePassAfterKickoff(base: Long, normalInput: Boolean = false) {
         fun snapshotPair() = requireNotNull(labSnapshot(base)) to EngineHost.snapshot().values
         fun playable(s: LongArray) = s.size >= 39 && s[8] == 17L && s[9] == 54L && s[10] == 22L && s[11] == 1L
         fun connected(a: LongArray, b: LongArray) = (2..4).all { a[it] == 4L && b[it] == 4L }
@@ -1203,7 +1205,7 @@ class UpdatedEngineStartupPhoneTest {
                 }
                 val side = when {
                     nearbySelectedPlayerCandidate(a) -> "home"
-                    nearbySelectedPlayerCandidate(b) -> "away"
+                    !normalInput && nearbySelectedPlayerCandidate(b) -> "away"
                     else -> null
                 }
                 if (side != null && stableSince != 0L && now - stableSince >= 2500 && now >= nextProbe) {
@@ -1215,8 +1217,10 @@ class UpdatedEngineStartupPhoneTest {
                         if (connected(before.first, before.second) && playable(before.first) && playable(before.second) &&
                             before.first[15] < 150 && before.second[15] < 150 && nearbySelectedPlayerCandidate(local)) {
                             report("READY_$side", before.first, before.second)
-                            val send: (Boolean) -> Boolean = if (side == "home")
-                                { down -> labPass(base, down) } else { down -> EngineHost.passLab(down) }
+                            val send: (Boolean) -> Boolean = if (normalInput)
+                                { down -> labNormalInput(base, BotAction.PASS.key, down) }
+                            else if (side == "home") { down -> labPass(base, down) }
+                            else { down -> EngineHost.passLab(down) }
                             check(send(true)) { "In-play test inconclusive: the input gate closed" }
                             Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_IN_PLAY_INPUT_SENT side=$side")
                             try { Thread.sleep(BotAction.PASS.holdMs) }
