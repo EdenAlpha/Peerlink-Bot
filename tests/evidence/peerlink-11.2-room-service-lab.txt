@@ -852,3 +852,30 @@ remaining in the break phase. These logs support that the stall can predate
 root cause. In disassembly, the corresponding old and new HalfTimePost setup
 routines both pass the same literal 60 to the corresponding scene setup
 helper. This match is not by itself proof of timer semantics or of a fix.
+
+A follow-up used the exact replacement experimental APK (SHA-256
+AFFC69A9F09BB7D175BB16414E7E9094ABC5706CF3401FD6DC559204493D94F0),
+with its mismatch-flush correction, and two disposable lab engines. Both
+reached command frame 5,992 and phase 21. The first saved phase-21 sample was
+at 03:35:57 and they were still in phase 21, MatchIdle, at 03:37:36. At
+03:37:37 the first driver returned -201; both samples had a nonzero native
+online-model error byte and the passive observer captured phase 21 -> 28 on
+both sides. The JUnit assertion is the test runner reporting the failure,
+not evidence that Android killed either engine. The saved log excerpt has no
+Android fatal crash; it cannot prove why the native error was raised. The
+local packet ferry reported no queue drops and no worker failure; this alone
+cannot prove packet delivery into both engines. Both engines reached the
+same logged halftime event IDs, including 0x1050002, 0x1050020, 0x1050022,
+0x1050038, 0x1050039 and 0x105009f before 0x1050007. These are observations,
+not a demonstrated root cause or permission to inject an event. The passive
+Frida observers may affect timing. The cloud test phone expired after the
+summary and failure excerpt were saved; no user account was transferred.
+The 11.2 APK is not verified against an unmodified game or through halftime.
+Filtered outputs are in tests/evidence/peerlink-1120-halftime-lab/.
+
+Static follow-up: 11.2's original phase-dispatch table at 0xc6aa0e maps
+phase 21 to a path calling 0x6bcb7e8. That routine dispatches on the native
+match byte at +0x139 to eight original subphase handlers. One later
+phase-resuming routine was also inspected, but no runtime subphase or a
+successful full-game comparison was captured in this run. Its address is a
+trace target, not a verified replacement or gameplay fix.

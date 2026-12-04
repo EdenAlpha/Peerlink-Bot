@@ -1,0 +1,16 @@
+INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: The first match driver stopped during automatic play (-201)
+java.lang.AssertionError: The first match driver stopped during automatic play (-201)
+java.lang.AssertionError: The first match driver stopped during automatic play (-201)
+FAILURES!!!
+Tests run: 1,  Failures: 1
+12-04 03:37:37.867 67704  2217 I PeerlinkUpdatedEngineTest: UPDATED_PAIR_AUTOMATION_FAILURE stage=-201 a=5,6,6,5,0,1 b=5,6,6,5,0,1 relay=received=10991,10987 forwarded=10987,10991 dropped=0,0 receiveAgeMs=29,3 forwardAgeMs=3,29 workerFailed=false
+12-04 03:37:37.876 67704  2204 E TestRunner: java.lang.AssertionError: The first match driver stopped during automatic play (-201)
+total 32
+-rw------- 1 u0_a105 u0_a105 315 2026-12-04 03:30 1796380205714-67766.log
+-rw------- 1 u0_a105 u0_a105 315 2026-12-04 03:11 1796379098352-65267.log
+-rw------- 1 u0_a105 u0_a105 315 2026-12-04 02:55 1796378105591-63313.log
+-rw------- 1 u0_a105 u0_a105 315 2026-12-04 02:49 1796377783034-61652.log
+-rw------- 1 u0_a105 u0_a105 315 2026-12-04 02:47 1796377628004-60188.log
+-rw------- 1 u0_a105 u0_a105 315 2026-12-04 02:42 1796377334272-58573.log
+-rw------- 1 u0_a105 u0_a105 194 2026-12-04 02:34 1796376874019-56923.log
+-rw------- 1 u0_a105 u0_a105 194 2026-12-04 02:30 1796376613469-55329.log
