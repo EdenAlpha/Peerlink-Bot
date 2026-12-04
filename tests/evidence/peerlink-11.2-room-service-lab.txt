@@ -1080,3 +1080,14 @@ recorded 22 comparisons after the break, all equal (frames 6,075 through
 6,642). This repeat used the same previously staged resources and two lab
 engines; it is not a stock-game interoperability or full-match result. The
 filtered output is `peerlink-1120-halftime-lab/halftime11-app-only-summary.txt`.
+
+The cloud phone's stock eFootball package reports version 11.2.0, but its
+30 downloaded match-resource files are in the previously staged 11.1.1
+asset-pack version directories. To avoid mistaking that fixture for a clean
+installation, the disposable test app's entire earlier working directory
+was moved aside intact. A fresh Create Room UI test then passed using the
+files the app prepared from the installed 11.2 package and the selected 11.2
+data archive. The fresh project has 8 pack files versus 38 in the preserved
+fixture-backed project; the difference is the 30 staged older files. Creating
+a room does not establish that those missing resources are unnecessary during
+actual play. An app-only match test without the earlier fixture is running.
