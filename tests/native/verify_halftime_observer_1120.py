@@ -55,8 +55,13 @@ direct = struct.unpack('<H', read(0xc6c0fc + 2 * (0xfa - 1), 2))[0]
 assert 0x6bd5710 + 4 * direct == 0x6bd6af0
 for call in (0x6bd5a78, 0x6bd6afc):
     assert branch_target(call, image.words(call, 1)[0]) == 0x6be1098
+assert image.words(0x753d250, 3) == (0x52801f41, 0xaa1f03e2, 0x72a020a1)
+assert branch_target(0x753d25c, image.words(0x753d25c, 1)[0]) == 0x8461a38
 assert image.words(0x6bd0650, 2) == (0x91002000, 0xd65f03c0)  # nested event at +8
 assert image.words(0x6be10a0, 5) == (0x528d3488, 0x39452c09, 0x72a00028,
                                     0x5280002a, 0x3828680a)
+for call, destination in ((0x6bcb978, 0x6b98970), (0x6bcb994, 0x6a49dd4),
+                          (0x6bcbb68, 0x6a49dd4), (0x6bcbda4, 0x6a2b144)):
+    assert branch_target(call, image.words(call, 1)[0]) == destination
 print('Observer signatures, phase dispatch, subphase, gate and signal verified against the pinned ELF.')
 print('This does not establish which branch ran during a match or prove a fix.')
