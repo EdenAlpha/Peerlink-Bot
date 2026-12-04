@@ -706,3 +706,16 @@ reused the 11.1 offsets for 11.2. The updated diagnostic uses the verified
 phase and kind offsets and marks the other, not-yet-mapped 11.2 fields as
 unknown instead of reporting misleading values. Native tests place decoys
 at the old offsets to catch regressions on the updated version.
+
+The 11.2 lab match driver now exposes a tactical state using the mapped
+player, ball, velocity, goalkeeper and restart data. It refuses to produce
+that state when the pitch, command readiness, or restart information is
+unavailable. On the disposable phone, eight same-frame readings matched a
+second native snapshot and were accepted by the bot's state decoder. A
+separate read-only observer of the original game's memory captured six
+corresponding frames; five agreed on all 22 player positions and ball position
+within 2 mm, ball velocity within 2 mm/s, and the restart decision. One
+of the six did not meet the comparison tolerance, and two test samples had
+no matching observer frame. These samples were taken during the kickoff
+opening; they do not establish correctness across the whole match, at every
+restart, or against a stock game.

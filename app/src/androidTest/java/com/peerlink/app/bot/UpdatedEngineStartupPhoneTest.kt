@@ -534,7 +534,7 @@ class UpdatedEngineStartupPhoneTest {
                                                     labNormalSetup(base, secondUid, fixture.absolutePath, contextFile.absolutePath, rulesFile.absolutePath))
                                                 if (args.getString("normalFlowProbe") == "true") {
                                                     probeNormalMatchFlow(base, args.getString("normalInputProbe") == "true",
-                                                        args.getString("tacticalProbe") == "true")
+                                                        args.getString("tacticalProbe") == "true", args.getString("automationProbe") == "true")
                                                     return
                                                 }
                                                 val deadline = SystemClock.elapsedRealtime() + 60_000
@@ -1116,7 +1116,7 @@ class UpdatedEngineStartupPhoneTest {
             "movedA=$movedA movedB=$movedB missingA=$missingA missingB=$missingB peakA=$peakA peakB=$peakB")
     }
 
-    private fun probeNormalMatchFlow(base: Long, checkInput: Boolean, checkTactical: Boolean) {
+    private fun probeNormalMatchFlow(base: Long, checkInput: Boolean, checkTactical: Boolean, checkAutomation: Boolean) {
         val deadline = SystemClock.elapsedRealtime() + 120_000
         var nextReport = 0L
         var firstFrames: Pair<Long, Long>? = null
@@ -1141,6 +1141,7 @@ class UpdatedEngineStartupPhoneTest {
                 else if (a[30] >= initial.first + 30 && b[30] >= initial.second + 30) {
                     Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_NORMAL_FLOW_KICKOFF_FRAMES_ADVANCED")
                     if (checkTactical) probeUpdatedTacticalReader(base)
+                    if (checkAutomation) probeAutonomousBot(base)
                     if (checkInput) probePassAfterKickoff(base, normalInput = true)
                     return
                 }
@@ -1186,6 +1187,42 @@ class UpdatedEngineStartupPhoneTest {
             Thread.sleep(100)
         }
         error("Too few tactical states matched a second same-frame pitch snapshot ($matched matches, $examined candidates)")
+    }
+
+    private fun probeAutonomousBot(base: Long) {
+        assertTrue("The updated bot did not accept automatic control", EngineHost.startInputTest(true, automatic = true))
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val pid = EngineHost.enginePid
+        require(pid > 0)
+        val journal = File(context.filesDir, "engine-events").listFiles()?.singleOrNull { it.name.endsWith("-$pid.log") }
+            ?: error("The test bot's event journal is unavailable")
+        val firstA = requireNotNull(labSnapshot(base))[30]
+        val firstB = EngineHost.snapshot().values[30]
+        val deadline = SystemClock.elapsedRealtime() + 30_000
+        var lastA = firstA
+        var lastB = firstB
+        while (SystemClock.elapsedRealtime() < deadline) {
+            val stage = labNormalAdvance(base)
+            assertTrue("The first match driver stopped during automatic play ($stage)", stage >= 0)
+            val a = requireNotNull(labSnapshot(base))
+            val b = EngineHost.snapshot().values
+            assertTrue("A data channel stopped during automatic play", (2..4).all { a[it] == 4L && b[it] == 4L })
+            lastA = a[30]; lastB = b[30]
+            Thread.sleep(250)
+        }
+        val lines = journal.readLines().filter { it.contains("BOT_PLAY_STATE ") || it.contains("BOT_PLAY_ACTION ") ||
+            it.contains("BOT_PLAY_TACTICS_STOPPED ") }
+        val states = lines.count { it.contains("BOT_PLAY_STATE ") }
+        val actions = lines.count { it.contains("BOT_PLAY_ACTION ") }
+        val stopped = lines.count { it.contains("BOT_PLAY_TACTICS_STOPPED ") }
+        val movement = Regex("stick[XY]=(-?[0-9.]+)")
+        val moved = lines.any { line -> movement.findAll(line).any { it.groupValues[1].toDoubleOrNull()?.let { n -> kotlin.math.abs(n) > 0.01 } == true } }
+        Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_AUTOMATION_SUMMARY frames=${lastA-firstA},${lastB-firstB} " +
+            "states=$states actions=$actions moved=$moved tacticsStopped=$stopped")
+        assertTrue("The matches did not continue advancing", lastA - firstA > 300 && lastB - firstB > 300)
+        assertEquals("The bot's tactical worker stopped", 0, stopped)
+        assertTrue("The bot did not report any readable tactical state", states > 0)
+        assertTrue("No movement or action from the bot was recorded", moved || actions > 0)
     }
 
     // Move past automatic kickoff. Use the old bot's geometry check to find
