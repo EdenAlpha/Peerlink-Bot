@@ -55,3 +55,6 @@ setup; the match still stalled. See `halftime31-original-task-findings.txt`
 for the experimental intervention and its limitations. Its mutating script
 is `start-original-restart-task-experiment.sh`; it is only for the
 disposable lab and must not be run against a normal device.
+
+Four verified 11.1.1 match indexes were recovered before the cloud phone ended;
+the other archive parts were not transferred. See `preserved-old-game-indexes.txt`.

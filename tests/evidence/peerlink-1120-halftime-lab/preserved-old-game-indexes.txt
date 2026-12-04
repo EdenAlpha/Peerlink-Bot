@@ -1,0 +1,14 @@
+Recovered old-game match indexes, 2026-12-04
+
+Four complete 11.1.1 .utoc indexes were extracted from the first transferred
+part of a partial archive. Each hash matches the pinned 11.1.1 resource
+manifest. The transfer of the remaining archive parts did not complete before
+cloud-phone run 47319873448 ended. These are indexes, not game assets; they
+do not constitute the full 30-file resource set or an 11.2 asset catalog.
+Local copy: /workspace/shared/peerlink-game-research/indexes-11.1.1
+The binary indexes themselves are not in the public source repository.
+
+pc0101_mobile_and.utoc	243294	2afacf240fdde88f8a9232129af15f82351e050c5a6ccb771966ac0f36e33f76
+pc0102_mobile_and.utoc	1762114	2e18884adee2e96e991e28eb27bcdfd90a7dc33706fb7f597c9676cbca4c641d
+pc0103_mobile_and.utoc	950227	eb555296b3635e2fef26f78e122922a21134b19f244065c5db6ae09b1ea2ac66
+pc1000_mobile_and.utoc	4788620	ebefc38b872bf3b77896353169732be1cf3a2ea5927932a84f4f867eb3547f24
