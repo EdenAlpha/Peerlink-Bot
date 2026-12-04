@@ -13,3 +13,11 @@ are included in these filtered summaries.
 The recorded native online error and unfinished halftime do not establish
 the cause of the failure. See `../peerlink-11.2-room-service-lab.txt` for
 interpretation and limits.
+
+The later clean-file experiment 21 recorded the transition blocked at
+match+0x148 in both engines. In experiment 22, with the saved file set, the
+original engine received event 0x1050024, cleared the block, and advanced 600
+frames. See `restart-prerequisites-empty.txt` and
+`resume-path-working-summary.txt` for exact observations and limitations.
+The experiment 21 observer did not record event 0x1050024, so its presence or
+absence in that run is not known.

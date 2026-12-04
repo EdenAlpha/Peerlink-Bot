@@ -1,0 +1,19 @@
+Experiment 22: read-only observation of two PeerLink 11.2 test engines with
+the 30-file saved set. The experimental halftime handoff was enabled.
+
+Both engines entered the second-half transition with the resume-blocking byte
+set. Each entered the original engine's transition substate 3 and waited for
+the completion byte at match+0x141. The recorded condition changed from 0 to
+1 in both. The game's dispatcher invoked 0x6b9e238 on event 0x1050024; that
+function sets the completion byte. The original transition code then cleared
+the resume-blocking byte at 0x6b9b15c, allowing the sender at 0x6b9c274 to
+run its normal resume path. Both engines advanced 600 command frames after
+halftime. The observer did not send the 0x1050024 event or modify game state.
+
+The recorded event source has not yet been identified. The clean comparison
+from experiment 21 did not observe the new transition-substate fields or event
+0x1050024, so absence of that event in the failed run is not established.
+Other paths can also set or clear the byte. These results do not prove which
+of the 30 files matters or that the behavior is correct against stock game.
+
+Lab success marker: UPDATED_PAIR_HALFTIME_RESUMED a=6454 b=6453

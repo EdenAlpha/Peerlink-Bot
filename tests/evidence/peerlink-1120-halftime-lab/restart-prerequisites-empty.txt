@@ -1,0 +1,22 @@
+Experiment 21: read-only observation, two PeerLink test engines, no saved 30-file set.
+Both reached the post-half phase 17 at frame 5941 and remained there until the
+automation returned stage -201. The relay continued forwarding packets in the
+sample; this observation does not establish the cause of other disconnects.
+
+For each engine, on 28 observations during phase 17:
+- match+0x148 low byte = 1 (resume-blocking state)
+- *(match+0x2f8)+8 = 54 (the state checked by the resume sender)
+- original sender routine 0x6b9c274 was called with these same values
+- tick-gate owner flags = 0 and tick gate = 0
+
+Static inspection of this 11.2 engine: sender 0x6b9c274 invokes a helper if
+match+0x148 is set, checks it again, and returns before the two observed
+original resume signals if it remains set. The observed byte is therefore a
+necessary condition on this path, not a complete explanation of why it stayed
+set. Sender calls were not injected and game memory was not modified by the
+observer. Its earlier experimental halftime handoff remains enabled.
+
+Two complete 600-frame post-half tests with all 30 known files present passed
+and produced only equal checksums within the lab's two bot engines. A clean
+setup failed in this run. This comparison does not prove a particular file is
+responsible and does not verify behavior against stock eFootball.
