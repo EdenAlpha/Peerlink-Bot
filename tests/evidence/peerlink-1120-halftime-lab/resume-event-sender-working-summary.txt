@@ -1,0 +1,17 @@
+Experiment 25: two PeerLink 11.2 test engines with the saved 30-file set,
+experimental halftime handoff, and one lightweight read-only Frida observer.
+Both engines advanced at least 600 frames after the break (to 8188,8188).
+The bot journal PID was not saved in this run, so no checksum conclusion is
+available for this experiment.
+
+The original producer called event enqueue 0x8461a38 with 0x1050024 from
+return address 0x3493a7c on both engines. Both then dispatched 0x1050024 to
+0x6b9e238. Disassembly places the sender in the game function at 0x3493998.
+On this path the function checks a manager's readiness, and uses task field
++0x3c to select the 0x1050024 event. Nearby original task code requests the
+strings "proceed" and "forward" in its mode 2 branch; their presence alone
+does not establish that a specific asset or animation caused the clean failure.
+
+The event producer's absence, creation, and manager state were not observed in
+experiment 23. This comparison does not establish compatibility with the
+unmodified eFootball app and is not evidence for injecting the event.

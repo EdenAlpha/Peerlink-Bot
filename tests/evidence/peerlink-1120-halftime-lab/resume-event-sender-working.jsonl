@@ -1,0 +1,12 @@
+{"kind": "resume-event-observer-armed", "pid": 44787}
+{"kind": "resume-event-observer-armed", "pid": 44726}
+{"caller": "0x6b9b0f4", "event": 17104931, "kind": "resume-event-sender", "phase": 17, "pid": 44787, "site": "0x6acdd60"}
+{"caller": "0x6b9b0f4", "event": 17104931, "kind": "resume-event-sender", "phase": 17, "pid": 44726, "site": "0x6acdd60"}
+{"argument": -182702512, "caller": "0x6b9b104", "event": 1, "kind": "resume-wait-start", "phase": 17, "pid": 44787}
+{"argument": -524537760, "caller": "0x6b9b104", "event": 1, "kind": "resume-wait-start", "phase": 17, "pid": 44726}
+{"caller": "0x3493a7c", "event": 17104932, "kind": "resume-event-sender", "phase": 17, "pid": 44787, "site": "0x8461a38"}
+{"caller": "0x3493a7c", "event": 17104932, "kind": "resume-event-sender", "phase": 17, "pid": 44726, "site": "0x8461a38"}
+{"caller": "0x6abd5e8", "event": 17104932, "kind": "resume-event-received", "phase": 17, "pid": 44787}
+{"argument": -182702512, "caller": "0x6bd62a8", "event": 17104932, "kind": "resume-ready", "phase": 17, "pid": 44787}
+{"caller": "0x6abd5e8", "event": 17104932, "kind": "resume-event-received", "phase": 17, "pid": 44726}
+{"argument": -524537760, "caller": "0x6bd62a8", "event": 17104932, "kind": "resume-ready", "phase": 17, "pid": 44726}

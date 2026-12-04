@@ -28,3 +28,7 @@ no completion-handler call was observed before the driver stopped. See
 Experiment 24 crashed in the external Frida observer rather than providing a
 valid halftime outcome. The observer was simplified before any further use;
 see `halftime24-observer-crash.txt`.
+
+Experiment 25 reached 600 post-break frames using the saved resources and
+the experimental handoff, and identified the original sender of event
+0x1050024 on both engines. See `resume-event-sender-working-summary.txt`.
