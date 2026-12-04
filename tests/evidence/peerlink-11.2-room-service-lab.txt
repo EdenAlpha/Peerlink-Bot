@@ -839,3 +839,16 @@ match-idle view while the match remained at halftime. The run used two
 headless lab engines, so the reason and the behavior against a stock game
 remain unverified. A 11.2 diagnostic flush fix has been built separately;
 this run used temporary observers to flush a pending mismatch trace.
+
+Comparison against old phone exports (the attached archive may also include
+journals from earlier sessions): three distinct 11.1-era engine journals show
+similar break behavior. In engine_events/1795246741311-28777.log the first
+halftime frame was 6,925; 119.7 s later its last simulation observation was
+still phase 21 at frame 6,925. In 1795416022315-31611.log the interval was
+124.5 s at frame 5,150, and in 1796119381776-26476.log it was 132.4 s at
+frame 6,250. Each recorded the post scene and a return to match-idle while
+remaining in the break phase. These logs support that the stall can predate
+11.2, but do not prove the older phone stalls and the new lab stall share a
+root cause. In disassembly, the corresponding old and new HalfTimePost setup
+routines both pass the same literal 60 to the corresponding scene setup
+helper. This match is not by itself proof of timer semantics or of a fix.
