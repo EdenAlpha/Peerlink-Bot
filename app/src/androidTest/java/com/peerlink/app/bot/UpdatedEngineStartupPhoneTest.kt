@@ -1234,6 +1234,11 @@ class UpdatedEngineStartupPhoneTest {
         val durationSeconds = InstrumentationRegistry.getArguments().getString("automationDurationSec")
             ?.toLongOrNull()?.coerceIn(10, 420) ?: 30
         val checkHalftime = InstrumentationRegistry.getArguments().getString("halftimeProbe") == "true"
+        // A brief 30-frame restart is useful for diagnosis but does not test
+        // sustained second-half synchronization. Lab callers can demand a
+        // longer continuous run while preserving the existing default.
+        val resumedFrames = InstrumentationRegistry.getArguments().getString("halftimeResumeFrames")
+            ?.toLongOrNull()?.coerceIn(30, 900) ?: 30
         val deadline = SystemClock.elapsedRealtime() + durationSeconds * 1000
         var lastA = firstA
         var lastB = firstB
@@ -1311,7 +1316,7 @@ class UpdatedEngineStartupPhoneTest {
                 if (sawBreakA && sawBreakB && a[8] == 17L && b[8] == 17L) {
                     val first = resumedAt
                     if (first == null) resumedAt = a[30] to b[30]
-                    else if (a[30] >= first.first + 30 && b[30] >= first.second + 30) {
+                    else if (a[30] >= first.first + resumedFrames && b[30] >= first.second + resumedFrames) {
                         resumed = true
                         Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_HALFTIME_RESUMED a=${a[30]} b=${b[30]}")
                         break

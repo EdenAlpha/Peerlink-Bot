@@ -3,7 +3,8 @@ const assert = require('assert');
 const observers = [require('../../tools/halftime-lab/observe-11.2.js'),
   require('../../tools/halftime-lab/observe-subphase-11.2.js'),
   require('../../tools/halftime-lab/observe-producer-11.2.js'),
-  require('../../tools/halftime-lab/probe-gate-11.2.js')];
+  require('../../tools/halftime-lab/probe-gate-11.2.js'),
+  require('../../tools/halftime-lab/probe-signal-11.2.js')];
 
 function image({checks, note}, {badNote = false, badInstruction = false} = {}) {
   const words = new Map();
@@ -22,7 +23,7 @@ for (const observer of observers) {
   assert.throws(() => observer.verify(image(observer, {badNote: true})), /build ID/);
   assert.throws(() => observer.verify(image(observer, {badInstruction: true})), /engine (code|instruction)/);
 }
-const {allowProcess, shouldProbe, processName} = observers[3];
+for (const {allowProcess, shouldProbe, processName} of observers.slice(3)) {
 assert(allowProcess('com.peerlink.app.enginetest'));
 assert(allowProcess('com.peerlink.app.enginetest:botengine'));
 for (const name of ['com.peerlink.app', 'jp.konami.pesam', 'com.peerlink.app.enginetest.evil'])
@@ -43,4 +44,5 @@ const ready = {done:false, postSeen:true, sincePostMs:5000, phase:21, subphase:6
 assert(shouldProbe(ready));
 for (const change of [{done:true}, {postSeen:false}, {sincePostMs:4999}, {phase:17},
   {subphase:5}, {gate:1}, {sameMatch:false}]) assert(!shouldProbe({...ready, ...change}));
+}
 console.log('Observers and the lab-only gate probe reject unsupported builds; probe guards passed.');

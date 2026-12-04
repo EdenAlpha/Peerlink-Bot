@@ -28,6 +28,12 @@ The probe verifies the original instructions before attaching and therefore
 must run without a second observer hooking those same entry points; otherwise
 it correctly rejects the modified instructions.
 
+`probe-signal-11.2.js` is a separate, deliberately mutating experiment with
+the same restrictions. It invokes one original game event sender after the
+observed post-scene event and records delivery and the original gate setter.
+This injects an event in a test and does not show that the game would normally
+send it at that time. It is not an application fix.
+
 The read-only checks below validate the observer's reject behavior and pin its
 assumptions to a game ELF. They do not establish that the captured values
 explain a failure, prove a fix, or exercise a stock opponent.
