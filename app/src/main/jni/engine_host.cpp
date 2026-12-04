@@ -1296,10 +1296,14 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
         // The lab has a bounded read of the pinned match and input objects.
         // It does not invoke the older tactical or lifecycle readers.
         if (!valid(base) || g_match_stage) return nullptr;
-        jlong state[35]{};
+        // The extra three values are test-only observations of the original
+        // local controller's side and player-selection chain.
+        jlong state[38]{};
         state[1] = -1;
         state[17] = -1;
         state[18] = -1;
+        state[35] = -1;
+        state[36] = -1;
         {
             TaskLock lock;
             if (!lock.manager) return nullptr;
@@ -1336,10 +1340,48 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
                 state[26] = 1;
             }
             if (g_lab_pre_menu_queued) read_lab_pitch(state);
+            if (g_lab_pre_menu_queued && state[8] == 17) {
+                const auto owner = entry<uintptr_t (*)()>(0x847fb58)();
+                const auto work = owner ? *reinterpret_cast<const uintptr_t *>(owner + 0x48) : 0;
+                if (work) state[16] = *reinterpret_cast<const uint8_t *>(work + 0x6c4c0 + 0x102);
+                const auto sim = entry<uintptr_t (*)()>(0x6ae26e8)();
+                const auto settings = sim ? entry<uintptr_t (*)(uintptr_t)>(0x6ae7bac)(sim) : 0;
+                if (settings) state[17] = *reinterpret_cast<const uint8_t *>(settings + 0xf3);
+                uintptr_t command_service = 0;
+                const auto controller = lab_command_controller(&command_service);
+                if (controller) {
+                    const auto frame = *reinterpret_cast<const uint32_t *>(controller + 0x30);
+                    uint32_t reason = 0;
+                    const auto waiting = frame ? entry<uint32_t (*)(uintptr_t, uint32_t *)>(0x7169184)(command_service, &reason) : ~0U;
+                    const auto tick_gate = *reinterpret_cast<const uint8_t *>(g_base + 0xa7fc5c0);
+                    const auto pending_stop = *reinterpret_cast<const uint8_t *>(controller + 0x45);
+                    const auto stopped = *reinterpret_cast<const uint8_t *>(controller + 0x49);
+                    state[29] = frame && !waiting && tick_gate == 1 && !pending_stop && !stopped;
+                }
+                state[31] = g_channel_home && g_channel_home == g_uid;
+                const auto game = entry<uintptr_t (*)(uint32_t)>(0x7c46718)(1);
+                const auto info = game ? *reinterpret_cast<const uintptr_t *>(game + 0x20) : 0;
+                const auto context = info ? entry<uintptr_t (*)(uintptr_t)>(0x7c17290)(info) : 0;
+                if (context) {
+                    const auto side = *reinterpret_cast<const uint32_t *>(context + 0x2c);
+                    if (side < 2) state[35] = side;
+                }
+                const auto cursors = sim ? entry<uintptr_t (*)(uintptr_t)>(0x6ae26f8)(sim) : 0;
+                if (cursors) {
+                    state[37] = 1;
+                    const auto pad = entry<unsigned (*)()>(0x845bb84)();
+                    const auto slot = entry<unsigned (*)(uintptr_t, unsigned)>(0x6ae2700)(cursors, pad);
+                    if (slot < 24) {
+                        const auto cursor = entry<uintptr_t (*)(uintptr_t, unsigned)>(0x6ae29c8)(cursors, slot);
+                        const auto player = entry<unsigned (*)(uintptr_t)>(0x6ba08bc)(cursor);
+                        if (player < 22) state[36] = player;
+                    }
+                }
+            }
             state[33] = peerlink_game_thread_tid();
         }
-        jlongArray result = env->NewLongArray(35);
-        if (result) env->SetLongArrayRegion(result, 0, 35, state);
+        jlongArray result = env->NewLongArray(38);
+        if (result) env->SetLongArrayRegion(result, 0, 38, state);
         return result;
     }
 #endif
@@ -1651,9 +1693,17 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeProbeCo
         JNIEnv *env, jobject, jlong base) {
     if (!valid(base) || !g_core_ready) return JNI_FALSE;
     TaskLock lock;
-    entry<void (*)()>(0x6772fbc)();
+#ifdef PEERLINK_ENGINE_LAB
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1120 && !lock.manager) return JNI_FALSE;
+    const auto scan = build_offset(0x6772fbc, 0x68c5a94);
+    const auto available = build_offset(0x6773d1c, 0x68c67f4);
+#else
+    constexpr uintptr_t scan = 0x6772fbc;
+    constexpr uintptr_t available = 0x6773d1c;
+#endif
+    entry<void (*)()>(scan)();
     if (env->ExceptionCheck() || !neutral_event(env)) return JNI_FALSE;
-    return entry<unsigned char (*)(uint32_t)>(0x6773d1c)(0) ? JNI_TRUE : JNI_FALSE;
+    return entry<unsigned char (*)(uint32_t)>(available)(0) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativePreviewProbe(
@@ -2768,13 +2818,16 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativePassLab
         if (!match || *reinterpret_cast<const uint8_t *>(match + 0x138) != 17) return JNI_FALSE;
         uintptr_t service = 0;
         const auto controller = lab_command_controller(&service);
-        const auto frame = controller ? *reinterpret_cast<const uint32_t *>(controller + 0x30) : 0;
+        if (!controller) return JNI_FALSE;
+        const auto frame = *reinterpret_cast<const uint32_t *>(controller + 0x30);
         uint32_t reason = 0;
         const auto waiting = frame ? entry<uint32_t (*)(uintptr_t, uint32_t *)>(0x7169184)(service, &reason) : ~0U;
         const unsigned tick_gate = *reinterpret_cast<const uint8_t *>(g_base + 0xa7fc5c0);
-        __android_log_print(ANDROID_LOG_INFO, TAG, "LAB_PASS home=%u frame=%u waiting=%u tickGate=%u",
-                            unsigned(g_channel_home == g_uid), frame, waiting, tick_gate);
-        if (!frame || waiting || tick_gate != 1) return JNI_FALSE;
+        const unsigned pending_stop = *reinterpret_cast<const uint8_t *>(controller + 0x45);
+        const unsigned stopped = *reinterpret_cast<const uint8_t *>(controller + 0x49);
+        __android_log_print(ANDROID_LOG_INFO, TAG, "LAB_PASS home=%u frame=%u waiting=%u tickGate=%u pendingStop=%u stopped=%u",
+                            unsigned(g_channel_home == g_uid), frame, waiting, tick_gate, pending_stop, stopped);
+        if (!frame || waiting || tick_gate != 1 || pending_stop || stopped) return JNI_FALSE;
         // The old host applied both original controller setters after the
         // pitch loaded. This test is called only for a room that permits it.
         const auto owner = entry<uintptr_t (*)()>(0x847fb58)();
@@ -2796,6 +2849,11 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativePassLab
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labPass(
         JNIEnv *env, jobject self, jlong base, jboolean down) {
     return Java_com_peerlink_app_bot_EngineRuntime_nativePassLab(env, self, base, down);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labProbeController(
+        JNIEnv *env, jobject self, jlong base) {
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeProbeController(env, self, base);
 }
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labConfigureLocalDiscovery(

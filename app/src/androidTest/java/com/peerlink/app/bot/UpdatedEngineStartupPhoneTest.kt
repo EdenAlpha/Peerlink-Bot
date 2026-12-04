@@ -51,6 +51,7 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labPreMenu(base: Long, start: Boolean): Int
     private external fun labPreview(base: Long, diagnostics: Boolean): Long
     private external fun labIntro(base: Long, diagnostics: Boolean, startPitch: Boolean): Long
+    private external fun labProbeController(base: Long): Boolean
     private external fun labPass(base: Long, down: Boolean): Boolean
     private external fun labDatabaseDiagnostics(base: Long): String
     private external fun labLoadingDiagnostics(base: Long): String
@@ -973,19 +974,66 @@ class UpdatedEngineStartupPhoneTest {
         fun snapshotPair() = requireNotNull(labSnapshot(base)) to EngineHost.snapshot().values
         fun atCentre(pitch: LongArray) = kotlin.math.abs(pitch[12]) < 1000 &&
             kotlin.math.abs(pitch[14]) < 1000 && pitch[15] < 100
+        fun connected(a: LongArray, b: LongArray) = (2..4).all { a[it] == 4L && b[it] == 4L }
+        fun playable(pitch: LongArray) = pitch[8] == 17L && pitch[9] == 54L &&
+            pitch[10] == 22L && pitch[11] == 1L
+        fun playerSelected(pitch: LongArray) = pitch.size >= 38 && pitch[37] == 1L &&
+            pitch[35] in 0L..1L && pitch[36] in 0L..21L && pitch[36] / 11 == pitch[35]
         fun report(label: String, a: LongArray, b: LongArray) {
             fun fields(state: LongArray) = "phase=${state[8]} core=${state[9]} players=${state[10]} " +
-                "ball=${state[11]},${state[12]},${state[14]},${state[15]} frame=${state[30]}"
+                "ball=${state[11]},${state[12]},${state[13]},${state[14]},${state[15]} " +
+                "frame=${state[30]} cursor=${state.getOrElse(37) { 0 }} " +
+                "side=${state.getOrElse(35) { -1 }} selected=${state.getOrElse(36) { -1 }}"
             Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_PASS_$label A[${fields(a)}] B[${fields(b)}]")
         }
-        repeat(2) {
-            val (a, b) = snapshotPair()
-            report("BEFORE", a, b)
-            for (side in listOf(a, b)) {
-                assertTrue("Pitch did not contain both squads and a stationary ball at centre",
-                    side[8] == 17L && side[9] == 54L && side[10] == 22L && side[11] == 1L && atCentre(side))
+        // An earlier successful 11.1 test observed eight stationary seconds
+        // before one home pass. A separate success counted playable samples,
+        // which need not be consecutive. Do not mistake an opening transition
+        // for a pass failure, or press before a player actually has a cursor.
+        fun awaitOpening(label: String, probe: () -> Boolean): Pair<LongArray, LongArray> {
+            val deadline = SystemClock.elapsedRealtime() + 90_000
+            var stableSince = 0L
+            var firstFrames = 0L to 0L
+            var nextReport = 0L
+            var nextProbe = 0L
+            while (SystemClock.elapsedRealtime() < deadline) {
+                val pair = snapshotPair()
+                val (a, b) = pair
+                val now = SystemClock.elapsedRealtime()
+                assertTrue("Pass test inconclusive: a match channel stopped before $label input", connected(a, b))
+                if (now >= nextReport) {
+                    report("BASELINE_${label.uppercase()}", a, b)
+                    nextReport = now + 5000
+                }
+                if (playable(a) && playable(b) && atCentre(a) && atCentre(b)) {
+                    if (stableSince == 0L) {
+                        stableSince = now
+                        firstFrames = a[30] to b[30]
+                    }
+                    val controlled = if (label == "home") a else b
+                    if (now - stableSince >= 8000 && a[30] > firstFrames.first && b[30] > firstFrames.second &&
+                        playerSelected(controlled) && controlled[29] == 1L && now >= nextProbe) {
+                        nextProbe = now + 1000
+                        if (probe()) {
+                            val verified = snapshotPair()
+                            val local = if (label == "home") verified.first else verified.second
+                            if (connected(verified.first, verified.second) && playable(verified.first) &&
+                                playable(verified.second) && atCentre(verified.first) && atCentre(verified.second) &&
+                                playerSelected(local) && local[29] == 1L) {
+                                report("READY_${label.uppercase()}", verified.first, verified.second)
+                                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_PASS_CONTROLLER side=$label enumerated=true")
+                                return verified
+                            }
+                        }
+                    }
+                } else {
+                    stableSince = 0L
+                }
+                Thread.sleep(200)
             }
-            Thread.sleep(500)
+            val last = snapshotPair()
+            report("INCONCLUSIVE_${label.uppercase()}", last.first, last.second)
+            error("Pass test inconclusive: no stable opening with a selected $label player")
         }
         fun attempt(label: String, send: (Boolean) -> Boolean) {
             val deadline = SystemClock.elapsedRealtime() + 4_000
@@ -1003,29 +1051,59 @@ class UpdatedEngineStartupPhoneTest {
                 assertTrue("The $label did not release the pass button", send(false))
             }
         }
-        fun waitForBall(duration: Long): Boolean {
+        fun waitForBall(label: String, before: Pair<LongArray, LongArray>, duration: Long): Boolean {
             val deadline = SystemClock.elapsedRealtime() + duration
+            var firstMoved = false
+            var secondMoved = false
+            var peakA = 0L
+            var peakB = 0L
+            var lastReport = 0L
             do {
                 val (a, b) = snapshotPair()
-                fun moved(pitch: LongArray) = pitch[11] == 1L &&
-                    maxOf(kotlin.math.abs(pitch[12]), kotlin.math.abs(pitch[14])) >= 2000
-                if ((2..4).all { a[it] == 4L && b[it] == 4L } && moved(a) && moved(b)) {
+                assertTrue("Pass test inconclusive: a match channel stopped after $label input", connected(a, b))
+                fun moved(pitch: LongArray, baseline: LongArray) = pitch[11] == 1L &&
+                    maxOf(kotlin.math.abs(pitch[12] - baseline[12]),
+                        kotlin.math.abs(pitch[14] - baseline[14])) >= 300
+                firstMoved = firstMoved || moved(a, before.first)
+                secondMoved = secondMoved || moved(b, before.second)
+                peakA = maxOf(peakA, a[15])
+                peakB = maxOf(peakB, b[15])
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastReport >= 1000) {
+                    report("AFTER_${label.uppercase()}", a, b)
+                    lastReport = now
+                }
+                // A pass is only verified when the two engines report the
+                // same ball location at the same simulation frame. Merely
+                // seeing unrelated motion on each side is not sufficient.
+                val sameFrame = a[30] == b[30] && a[30] > 0
+                val sameBall = maxOf(kotlin.math.abs(a[12] - b[12]),
+                    kotlin.math.abs(a[14] - b[14])) <= 100
+                if (firstMoved && secondMoved && moved(a, before.first) && moved(b, before.second) &&
+                    sameFrame && sameBall) {
                     report("BALL_MOVED", a, b)
+                    Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_PASS_MOTION side=$label peakA=$peakA peakB=$peakB")
                     return true
                 }
-                Thread.sleep(200)
+                Thread.sleep(100)
             } while (SystemClock.elapsedRealtime() < deadline)
+            Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_PASS_OBSERVATION_END side=$label movedA=$firstMoved movedB=$secondMoved peakA=$peakA peakB=$peakB")
+            check(!firstMoved && !secondMoved) {
+                "Pass test inconclusive: motion was observed without matching the two engines at the same frame"
+            }
             return false
         }
-        // Either side may take the kickoff. Give the host one pass and, if
-        // the ball stays at the centre, give the guest one pass as well.
+        // Send one home press as in the earlier successful test. Only try the
+        // other participant if neither copy has moved in the observation window.
+        val homeBefore = awaitOpening("home") { labProbeController(base) }
         attempt("home") { down -> labPass(base, down) }
-        if (waitForBall(3_000)) return
+        if (waitForBall("home", homeBefore, 15_000)) return
+        val awayBefore = awaitOpening("away") { EngineHost.probeController() }
         attempt("away") { down -> EngineHost.passLab(down) }
-        if (waitForBall(15_000)) return
+        if (waitForBall("away", awayBefore, 15_000)) return
         val last = snapshotPair()
         report("TIMEOUT", last.first, last.second)
-        error("The centre pass did not move the ball on both connected engines")
+        error("No measurable ball response to either pass in this lab test")
     }
 
     private fun syntheticMatchContext(uid: Int, teamId: Int): ByteArray {

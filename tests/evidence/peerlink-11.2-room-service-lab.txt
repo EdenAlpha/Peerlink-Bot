@@ -533,3 +533,43 @@ observer of the away engine recorded Android gamepad button 96, device 4242,
 with distinct press and release actions entering the original native input
 dispatcher. The observer did not establish whether the game's player cursor
 consumed either event. The pass failure is still under investigation.
+
+Pass-test comparison, 2026-12-04:
+
+The retained working 11.1.1 test in local-bot-discovery-20261116 used one
+headless bot and one rendered reference. It waited for 30 playable samples,
+then sent a single home pass. The ball went from [0,108,0] mm to
+[-9243,108,-5522] mm; its measured peak speed was 13064 mm/s. A different
+successful 11.1 test had eight seconds of stationary ball observations
+before input. Neither test was a full physical-phone game.
+
+The earlier updated test pressed within seconds of phase 17. A read-only
+observer attached to both disposable lab engines showed that both button 96
+presses and releases reached the original gamepad dispatcher and changed its
+button state. At that early moment the local player cursors were absent on
+both sides, so delivery to a player was not established. This makes the
+initial lack of ball movement an inconclusive pass test.
+
+A separate updated run waited without any press. Both engines initially
+reported [0,108,0] mm at centre. Player cursors later appeared briefly,
+roughly 18 to 21 seconds after phase 17, including the local pad and its
+selected player. A test requiring 30 uninterrupted stationary observations
+stopped during the opening before it sent a press. The old 11.1 test counted
+playable samples and did not require uninterrupted samples, so this abort is
+not evidence that Pass failed.
+
+The revised lab check reads the local pad, player selection, command-frame
+and stop flags from the original 11.2 engine. It waits for a selected player
+and eight stationary seconds, confirms the original controller enumeration,
+then sends one press and release. It treats missing player control and
+unmatched ball samples as inconclusive. Motion is counted only when both
+engines report the displaced ball at the same frame and within 100 mm.
+The lab's log is cleared before each run on the disposable guest to prevent
+an older result from being used as the new one.
+
+The pinned old and updated binaries independently confirm that the game
+copies ball position into the same fields read by the lab at ball+0x30 and
+clears the adjacent vector at ball+0x3c. They also use identical cursor and
+player-index getter instructions. These checks support the field mapping;
+the actual pass still needs a successful controlled run. The comparison uses
+two updated headless engines, unlike the older headless/rendered pair.

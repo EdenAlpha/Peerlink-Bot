@@ -64,6 +64,9 @@ print("Updated presentation event, task manager and command service references v
 assert new.words(0x7169074, 1) == (0xf9405128,)  # controller at inner +0xa0
 assert new.relative_relocation(0x9b45bd0) == 0x716cf44
 assert new.words(0x716cf44, 2) == (0xb9403000, 0xd65f03c0)  # frame at controller +0x30
+# The updated command controller tests the same stop flags as 11.1.1.
+assert new.words(0x716cf98, 1) == (0x39412408,)  # stopped at +0x49
+assert new.words(0x716cfa4, 1) == (0x39411408,)  # pending stop at +0x45
 assert global_address(0x6cb59b8, *new.words(0x6cb59b8, 2)) == 0xa7fc5c0
 assert branch_target(0x6ba295c, new.words(0x6ba295c, 1)[0]) == 0x6c11258
 assert new.words(0x6ba2960, 1) == (0xf9017e74,)  # match holds its core at +0x2f8
@@ -75,6 +78,41 @@ assert adrp_add_address(0x72de298, *new.words(0x72de298, 2)) == 0x9b490f8
 assert adrp_add_address(0x72de3f0, *new.words(0x72de3f0, 2)) == 0xa84b710
 assert new.words(0x72de3f8, 2) == (0x8b080d28, 0xf900b913)  # player array at bank +0x170
 print("Pinned current match core, command frame, player and ball manager ownership verified.")
+
+# The normal ball-placement call passes the live ball as x0 and a position
+# vector as x1. Both original versions copy that vector into ball+0x30 and
+# clear the adjacent vector at ball+0x3c. This checks the test reader against
+# the game's own writes, including the unmasked field offsets.
+for image, call, place, zero in (
+    (old, 0x6af6d0c, 0x6f57860, 0x6984350),
+    (new, 0x6c49cfc, 0x70ae604, 0x6ad716c),
+):
+    assert image.words(call - 12, 3) == (0x9100a3e1, 0xd10063a2, 0xaa1703e0)
+    assert branch_target(call, image.words(call, 1)[0]) == place
+    assert image.words(call - 0x20, 1) == (0xf9400317,)  # ball from the current slot
+    # The same routine iterates the three ball-manager slots at +0x38.
+    assert image.words(call + 0x20, 2) == (0x910006b5, 0xf1000ebf)
+    assert image.words(call + 0x2c, 2) == (0x8b150e78, 0xf8438f00)
+    assert image.words(place + 0x10, 2) == (0xaa0003f3, 0x9100f000)
+    assert branch_target(place + 0x20, image.words(place + 0x20, 1)[0]) == zero
+    assert image.words(zero, 3) == (0x2f00e400, 0x2f00e401, 0x2f00e402)
+    assert image.words(place + 0x2c, 7) == (
+        0xf94002c8, 0xaa1303f4, 0xb9400ac9, 0x5280e00a,
+        0xf8030e88, 0x91026296, 0xb9000a89,
+    )
+print("Both original ball-placement routines write the position and velocity fields read by the pass test.")
+
+# The lab's selected-player observer follows the same cursor getters as the
+# working 11.1 bot. Verify the original +0x340 cursor pointer and +0x10
+# player index without normalizing away the object-field immediates.
+for old_pc, new_pc, expected in (
+    (0x698f7f0, 0x6ae26f8, (0x910cc000, 0x1400011c)),
+    (0x698fc64, 0x6ae2b6c, (0xf9400800, 0xd65f03c0)),
+    (0x6a4eb78, 0x6ba08bc, (0xb9401000, 0xd65f03c0)),
+    (0x698fac0, 0x6ae29c8, (0x1400006d,)),
+):
+    assert old.words(old_pc, len(expected)) == new.words(new_pc, len(expected)) == expected
+print("Old and updated local-controller cursor and selected-player getters match.")
 
 assert old.words(0x72ea4dc, 2) == (0x39034c01, 0xd65f03c0)
 assert new.words(0x7443d90, 2) == (0x3903cc01, 0xd65f03c0)
