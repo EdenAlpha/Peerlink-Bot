@@ -879,3 +879,23 @@ match byte at +0x139 to eight original subphase handlers. One later
 phase-resuming routine was also inspected, but no runtime subphase or a
 successful full-game comparison was captured in this run. Its address is a
 trace target, not a verified replacement or gameplay fix.
+
+The user reports that a normal match proceeds automatically when the
+approximately 50-second halftime countdown expires, even if neither player
+presses Continue. Do not attribute the observed stall to the absence of a
+button press: the saved traces do not establish that a press was necessary.
+The two-engine run was still in phase 21 at least 99 seconds after an earlier
+phase-21 sample, and the prior run moved from its halftime time-up scene to
+its post scene after approximately 61 seconds. Neither observation measures
+the visible countdown itself, so the timer failing and a later handoff
+stall remain distinct possibilities.
+
+Offline comparison located the corresponding original phase-21 handler at
+0x6a79530 in 11.1.1 and 0x6bcb7e8 in 11.2. Each has a 0x864-byte function
+and its eight-entry subphase jump table contains the same relative offsets.
+Its instruction skeleton matches after normalizing relocated operands; some
+member offsets have changed (including +0x164a4 to +0x169a4). This comparison
+does not validate called helpers or prove which subphase ran in either
+recorded failure. An apparent gate in one branch is a trace target only:
+the runtime subphase and gate values were not captured. No new gameplay fix
+or APK was produced from this comparison.
