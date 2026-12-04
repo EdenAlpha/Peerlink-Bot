@@ -52,4 +52,6 @@ See `halftime30-attach-failure.txt`; it is not a gameplay or fix result.
 
 Experiment 31 called the original restart-task APIs in a disposable clean
 setup; the match still stalled. See `halftime31-original-task-findings.txt`
-for the experimental intervention and its limitations.
+for the experimental intervention and its limitations. Its mutating script
+is `start-original-restart-task-experiment.sh`; it is only for the
+disposable lab and must not be run against a normal device.
