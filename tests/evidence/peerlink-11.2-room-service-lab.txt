@@ -421,9 +421,10 @@ readiness before sending exactly one press and release.
 
 On the retest the native gate was open at command frame 89. The input
 queued successfully, but the ball stayed at centre on both engines through
-frame 484. This was a control failure after kickoff, with both teams and the
-ball loaded and their command frames still advancing. The normal app and
-instrumentation built successfully with Android unit tests passing.
+frame 484. The probe did not check whether the controller had been assigned
+to a player, so the nonresponse is not conclusive evidence of a broken pass.
+The normal app and instrumentation built successfully with Android unit
+tests passing.
 
 The earlier host has a separate step that applies the room's permission for
 controller input to the constructed match. The updated native settings copy
@@ -532,7 +533,7 @@ stayed at the centre on both connected engines through frame 568. A passive
 observer of the away engine recorded Android gamepad button 96, device 4242,
 with distinct press and release actions entering the original native input
 dispatcher. The observer did not establish whether the game's player cursor
-consumed either event. The pass failure is still under investigation.
+consumed either event. The cause of the initial nonresponse remains unverified.
 
 Pass-test comparison, 2026-12-04:
 
@@ -573,3 +574,23 @@ clears the adjacent vector at ball+0x3c. They also use identical cursor and
 player-index getter instructions. These checks support the field mapping;
 the actual pass still needs a successful controlled run. The comparison uses
 two updated headless engines, unlike the older headless/rendered pair.
+
+The corrected test subsequently completed its authenticated two-engine
+phone run. Before input the home engine reported side 0 / selected player 10
+at frame 351, with a centre ball. It confirmed controller enumeration, sent
+one 140 ms button-96 press, and both engines reported the same ball position
+[-856,108,-464] mm at frame 373. Both reported 13071 mm/s at that sample;
+the peak observed speed was 13227 mm/s on each side. The instrumentation
+finished OK (1 test). A passive observer also saw the press and release enter
+the original input dispatcher. This establishes delivery and matching ball
+motion, but does not on its own establish that the press caused the motion.
+
+An otherwise similar 45-second no-press control also reached kickoff and
+reported no pass-button events in either observed engine. Both engines kept
+the ball at centre in the sample at frame 570, then both reported the ball at
+[-3310,108,9167] mm at frame 706. Peak observed speed was 12317 mm/s on both
+sides, with no missing ball samples. Thus a matching ball movement can occur
+without a press. The earlier positive motion occurred much sooner (frame 373),
+but it was a different match and timing alone does not prove causation. A
+passing verdict for the 11.2 control requires evidence of the actual input
+being consumed, or a reproducible comparison that rules out automatic play.

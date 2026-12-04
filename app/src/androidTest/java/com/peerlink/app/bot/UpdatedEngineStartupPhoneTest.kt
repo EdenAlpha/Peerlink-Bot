@@ -761,7 +761,9 @@ class UpdatedEngineStartupPhoneTest {
                                                                                             if (inspectKickoff) verifyPlayingFrames(base)
                                                                                             if (inspectPass) {
                                                                                                 assertTrue("The lab room does not allow controllers", authenticatedRoom?.controllersAllowed == true)
-                                                                                                verifyOpeningPass(base)
+                                                                                                if (args.getString("passNegativeControl") == "true")
+                                                                                                    observeOpeningWithoutPass(base)
+                                                                                                else probeOpeningPass(base)
                                                                                             }
                                                                                         }
                                                                                     }
@@ -970,7 +972,62 @@ class UpdatedEngineStartupPhoneTest {
         error("Both engines did not advance match frames after their introductions")
     }
 
-    private fun verifyOpeningPass(base: Long) {
+    // Independent control for the pass probe: use the same room and kickoff
+    // setup but send no controller input. This can expose spontaneous ball
+    // motion that would otherwise be attributed to the test's button press.
+    private fun observeOpeningWithoutPass(base: Long) {
+        fun snapshotPair() = requireNotNull(labSnapshot(base)) to EngineHost.snapshot().values
+        val initial = snapshotPair()
+        for (side in listOf(initial.first, initial.second)) {
+            check(side[11] == 1L && kotlin.math.abs(side[12]) < 1000 &&
+                kotlin.math.abs(side[14]) < 1000 && side[15] < 100) {
+                "No-input control inconclusive: the ball was not stationary at the start"
+            }
+        }
+        val deadline = SystemClock.elapsedRealtime() + 45_000
+        var nextReport = 0L
+        var movedA = false
+        var movedB = false
+        var missingA = 0
+        var missingB = 0
+        var peakA = 0L
+        var peakB = 0L
+        while (SystemClock.elapsedRealtime() < deadline) {
+            val (a, b) = snapshotPair()
+            check((2..4).all { a[it] == 4L && b[it] == 4L }) {
+                "No-input control inconclusive: a match channel stopped"
+            }
+            fun moved(pitch: LongArray, baseline: LongArray) = pitch[11] == 1L &&
+                maxOf(kotlin.math.abs(pitch[12] - baseline[12]),
+                    kotlin.math.abs(pitch[14] - baseline[14])) >= 300
+            if (a[11] == 1L) {
+                if (!movedA && moved(a, initial.first)) {
+                    movedA = true
+                    Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_CONTROL_FIRST_MOTION side=A frame=${a[30]} x=${a[12]} z=${a[14]} speed=${a[15]}")
+                }
+            } else missingA++
+            if (b[11] == 1L) {
+                if (!movedB && moved(b, initial.second)) {
+                    movedB = true
+                    Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_CONTROL_FIRST_MOTION side=B frame=${b[30]} x=${b[12]} z=${b[14]} speed=${b[15]}")
+                }
+            } else missingB++
+            peakA = maxOf(peakA, a[15])
+            peakB = maxOf(peakB, b[15])
+            val now = SystemClock.elapsedRealtime()
+            if (now >= nextReport) {
+                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_CONTROL_SAMPLE " +
+                    "a=${a[8]},${a[11]},${a[12]},${a[13]},${a[14]},${a[15]},${a[30]} " +
+                    "b=${b[8]},${b[11]},${b[12]},${b[13]},${b[14]},${b[15]},${b[30]}")
+                nextReport = now + 5000
+            }
+            Thread.sleep(100)
+        }
+        Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_CONTROL_COMPLETE " +
+            "movedA=$movedA movedB=$movedB missingA=$missingA missingB=$missingB peakA=$peakA peakB=$peakB")
+    }
+
+    private fun probeOpeningPass(base: Long) {
         fun snapshotPair() = requireNotNull(labSnapshot(base)) to EngineHost.snapshot().values
         fun atCentre(pitch: LongArray) = kotlin.math.abs(pitch[12]) < 1000 &&
             kotlin.math.abs(pitch[14]) < 1000 && pitch[15] < 100
@@ -1073,17 +1130,17 @@ class UpdatedEngineStartupPhoneTest {
                     report("AFTER_${label.uppercase()}", a, b)
                     lastReport = now
                 }
-                // A pass is only verified when the two engines report the
-                // same ball location at the same simulation frame. Merely
-                // seeing unrelated motion on each side is not sufficient.
+                // Matching motion is useful evidence but cannot prove the
+                // button caused a pass: the no-input control also moved.
                 val sameFrame = a[30] == b[30] && a[30] > 0
                 val sameBall = maxOf(kotlin.math.abs(a[12] - b[12]),
                     kotlin.math.abs(a[14] - b[14])) <= 100
                 if (firstMoved && secondMoved && moved(a, before.first) && moved(b, before.second) &&
                     sameFrame && sameBall) {
-                    report("BALL_MOVED", a, b)
+                    report("INPUT_AND_BALL_MOVED", a, b)
                     Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_PASS_MOTION side=$label peakA=$peakA peakB=$peakB")
-                    return true
+                    Thread.sleep(750) // Let the opt-in, read-only observer flush its last samples.
+                    error("Pass result inconclusive: the ball also moved in the no-input control")
                 }
                 Thread.sleep(100)
             } while (SystemClock.elapsedRealtime() < deadline)
