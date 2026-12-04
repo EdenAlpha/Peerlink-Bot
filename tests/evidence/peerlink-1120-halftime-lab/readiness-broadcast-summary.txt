@@ -1,0 +1,5 @@
+Passive observation in an experimental two-engine run with the known 30-file set.
+pid 35610 event 0x1050001 embedded 0x0 site 0x6abb160 caller 0x6b9c544 stack ['0x6b9c544', '0x9b2c840', '0x9b2c840']
+pid 35610 event 0x1050003 embedded 0x0 site 0x6abb160 caller 0x6b9c55c stack ['0x6b9c55c', '0x9b2c840', '0x9b2c840']
+pid 35672 event 0x1050001 embedded 0x0 site 0x6abb160 caller 0x6b9c544 stack ['0x6b9c544', '0x9b2c840', '0x9b2c840']
+pid 35672 event 0x1050003 embedded 0x0 site 0x6abb160 caller 0x6b9c55c stack ['0x6b9c55c', '0x9b2c840', '0x9b2c840']

@@ -1189,3 +1189,13 @@ were missing or a justification for injecting them. That run used an
 experimental, explicitly sent halftime handoff and an additional Frida
 observer; neither a stock opponent nor a complete match was checked.
 Summary: `peerlink-1120-halftime-lab/tick-gate-full-summary.txt`.
+
+A subsequent passive trace found both successful readiness events sent from
+the same original match function, at call sites 0x6b9c540 and 0x6b9c558.
+Static disassembly shows that, on the path to those calls, the routine tests
+the byte at match+0x148 and requires the object's core state at +0x2f8/+8 to
+equal 54. Those are prerequisites on this observed branch, not yet a proven
+explanation for why the resource-free run did not send the events. Another
+read-only run is being prepared to observe those values while it stalls.
+The filtered sender observations are saved in
+`peerlink-1120-halftime-lab/readiness-broadcast-summary.txt`.
