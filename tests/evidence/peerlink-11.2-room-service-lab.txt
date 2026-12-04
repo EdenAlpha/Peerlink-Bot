@@ -995,3 +995,16 @@ The next attempt correctly rejected the entry points already modified by a
 separate Frida observer. The observer was detached, and a combined probe
 with its own bounded phase and state observations attached to both engines.
 Neither rejected attempt invoked the setter.
+
+In the controlled follow-up, both test engines reached phase 21 at frame
+6,672 and the gate again stayed zero. After each engine naturally observed
+0x1050038 following the halftime post scene, the lab probe waited five seconds
+and deliberately called the original gate setter on the game thread. Both
+engines changed to phase 23, returned to phase 17 and advanced at least 30
+command frames. The test's short continuation check passed. This establishes
+that opening this gate was sufficient for brief progress in this instrumented,
+two-bot run. It does NOT establish that the call was a natural game action,
+that this is a safe production fix, that the second half stays synchronized,
+or that an unmodified game would agree. The probe and summary are saved in
+`peerlink-1120-halftime-lab/halftime8-controlled-gate-*`. No application was
+built or released with the probe.
