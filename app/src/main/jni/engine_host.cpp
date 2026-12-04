@@ -2727,10 +2727,10 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeIntroLab(
     }
     if (diagnostics) {
         char details[1024]{};
+        char readiness[256]{};
         peerlink_preview_diagnostics(details, sizeof(details));
-        const uintptr_t match = *reinterpret_cast<uintptr_t *>(g_base + 0xa7eec10);
-        const int phase = match ? *reinterpret_cast<const unsigned char *>(match + 0x138) : -1;
-        __android_log_print(ANDROID_LOG_INFO, TAG, "LAB_INTRO result=%ld phase=%d %s", result, phase, details);
+        peerlink_visual_start_lab_diagnostics(g_base, readiness, sizeof(readiness));
+        __android_log_print(ANDROID_LOG_INFO, TAG, "LAB_INTRO result=%ld %s %s", result, readiness, details);
     }
     return result;
 }

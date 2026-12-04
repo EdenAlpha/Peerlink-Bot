@@ -673,10 +673,13 @@ class UpdatedEngineStartupPhoneTest {
                                                                                         var settingsA = labSettingsSync(base, false)
                                                                                         var settingsB = EngineHost.settingsSyncLab(false)
                                                                                         var previous = ""
-                                                                                        var polls = 0
+                                                                                        var nextPreviewDiagnostics = 0L
+                                                                                        val previewPollDelay = if (inspectIntro) 25L else 500L
                                                                                         while (SystemClock.elapsedRealtime() < previewDeadline &&
                                                                                             (previewA != 1L || previewB != 1L || settingsA != 4 || settingsB != 4)) {
-                                                                                            val diagnostics = ++polls % 10 == 0
+                                                                                            val now = SystemClock.elapsedRealtime()
+                                                                                            val diagnostics = now >= nextPreviewDiagnostics
+                                                                                            if (diagnostics) nextPreviewDiagnostics = now + 5_000
                                                                                             previewA = labPreview(base, diagnostics)
                                                                                             previewB = EngineHost.previewLab(diagnostics)
                                                                                             settingsA = labSettingsSync(base, false)
@@ -692,7 +695,13 @@ class UpdatedEngineStartupPhoneTest {
                                                                                             assertTrue("The second settings task failed", settingsB in 0..4)
                                                                                             assertTrue(labApplicationReady(base))
                                                                                             assertTrue(EngineHost.isReady)
-                                                                                            Thread.sleep(500)
+                                                                                            // A peer can enter the introduction before the other peer leaves preview.
+                                                                                            if (inspectIntro && previewA == 1L && settingsA == 4)
+                                                                                                assertTrue(labIntro(base, false, inspectKickoff) >= 0)
+                                                                                            if (inspectIntro && previewB == 1L && settingsB == 4)
+                                                                                                assertTrue(EngineHost.introLab(false, inspectKickoff) >= 0)
+                                                                                            if (previewA != 1L || previewB != 1L || settingsA != 4 || settingsB != 4)
+                                                                                                Thread.sleep(previewPollDelay)
                                                                                         }
                                                                                         assertEquals("The first preview did not complete", 1L, previewA)
                                                                                         assertEquals("The second preview did not complete", 1L, previewB)
@@ -724,12 +733,14 @@ class UpdatedEngineStartupPhoneTest {
                                                                                             var introA = 0L
                                                                                             var introB = 0L
                                                                                             var previousIntro = ""
-                                                                                            var introPolls = 0
+                                                                                            var nextIntroDiagnostics = 0L
                                                                                             while ((introA != 1L || introB != 1L) &&
                                                                                                 SystemClock.elapsedRealtime() < introDeadline) {
-                                                                                                val diagnostics = ++introPolls % 10 == 0
-                                                                                                introA = labIntro(base, diagnostics, false)
-                                                                                                introB = EngineHost.introLab(diagnostics)
+                                                                                                val now = SystemClock.elapsedRealtime()
+                                                                                                val diagnostics = now >= nextIntroDiagnostics
+                                                                                                if (diagnostics) nextIntroDiagnostics = now + 5_000
+                                                                                                introA = labIntro(base, diagnostics, inspectKickoff)
+                                                                                                introB = EngineHost.introLab(diagnostics, inspectKickoff)
                                                                                                 val sceneA = labPreMenu(base, false)
                                                                                                 val sceneB = EngineHost.preMenuLab(false)
                                                                                                 val state = "intro=$introA,$introB scene=$sceneA,$sceneB"
@@ -741,7 +752,7 @@ class UpdatedEngineStartupPhoneTest {
                                                                                                 assertTrue("The second introduction driver failed", introB >= 0)
                                                                                                 assertTrue("The first engine stopped during the introduction", labApplicationReady(base))
                                                                                                 assertTrue("The second engine stopped during the introduction", EngineHost.isReady)
-                                                                                                Thread.sleep(500)
+                                                                                                if (introA != 1L || introB != 1L) Thread.sleep(25)
                                                                                             }
                                                                                             assertEquals("The first introduction did not complete", 1L, introA)
                                                                                             assertEquals("The second introduction did not complete", 1L, introB)

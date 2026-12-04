@@ -437,3 +437,39 @@ and the pinned binary layout checks. It installed and began another lab
 attempt. The GitHub phone job reached its five-hour limit and ended at
 23:40:07 UTC before a pass result was collected. The last completed pass
 test remains the stationary-ball result above.
+
+Fresh ARM64 GitHub phone 47275353477, 2026-12-04. The signed 11.2.0 split
+installation, pinned engine and downloaded database were verified. The test
+used two disposable bot accounts and 30 cached 11.1.1 match resource files
+alongside the installed 11.2.0 assets. The first setup attempt found a lab
+file ownership error, which was corrected before the two match attempts.
+
+Both match attempts established the real room connection and completed the
+preview and its settings exchange. In the first match, both original flows
+entered Match/Enter/MatchEnterDemoOnline at state 8, then waited at state 0
+until the 90-second test deadline. Neither intro callback ran. On the warm
+repeat, the owner reached state 7 and the existing callback completed the
+introduction. The guest moved from state 8 to state 0 and still timed out.
+Both test processes opened the same set of match resource packs. The change
+in outcome between peers did not identify an individual missing file.
+
+The prior phone's confirmed kickoff trace had both flows reach state 7 and
+complete the original introduction callback before play. In that successful
+run the engines initially entered the pitch-start check in match phase 12.
+The fresh-phone introduction failures occurred before the pass probe and did
+not exercise the new input setters. The pass result remains unverified.
+
+The next probe recorded the engine's own intro-completion flag and the
+visual-start prerequisites. Both engines reported match phase 12, native
+match readiness and completed HUD setup, with the visual task still busy.
+The owner had `sceneComplete=1`. The guest stayed at `sceneComplete=0` until
+the timeout. The guest had not completed the introduction internally. A lab
+candidate that could recognize a natively completed intro did not apply and
+was discarded. The readiness reporting was retained.
+
+The two-engine test used a 500 ms delay even after seeing the completed
+preview and previously waited for both intro callbacks before advancing
+visual start on either engine. The corrected test checks each engine as
+soon as its own preview and settings have finished. Its 25 ms transition
+checks and readiness reporting are for instrumentation only. The engine's
+existing readiness conditions for the original actions are unchanged.
