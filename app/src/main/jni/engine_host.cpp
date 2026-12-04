@@ -89,11 +89,15 @@ bool g_saved_database_attempted = false;
 bool g_saved_database_ready = false;
 #ifdef PEERLINK_ENGINE_LAB
 bool g_lab_database_import_used = false;
+bool g_lab_drive_match = false;
 #endif
 std::string g_squad_path;
 std::string g_match_context_path;
 std::string g_room_rules_path;
 int g_match_stage = 0;
+#ifdef PEERLINK_ENGINE_LAB
+bool lab_match_blocked() { return g_match_stage && !g_lab_drive_match; }
+#endif
 uintptr_t g_user_sync_task = 0;
 bool g_user_sync_complete = false;
 uint64_t g_user_sync_started_ms = 0;
@@ -607,6 +611,7 @@ extern "C" {
 int peerlink_engine_version(void) { return g_engine_version.load(std::memory_order_relaxed); }
 
 #ifdef PEERLINK_ENGINE_LAB
+static jint advance_updated_match_lab(JNIEnv *, jobject, jlong, jboolean);
 bool peerlink_intro_lab_ready(uintptr_t base) {
     return base && base == g_base && peerlink_engine_version() == PEERLINK_ENGINE_1120 &&
         g_lab_pre_menu_queued.load(std::memory_order_acquire) &&
@@ -1165,6 +1170,9 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSetupMa
         }
         if (result > 0) {
             g_match_stage = 1;
+#ifdef PEERLINK_ENGINE_LAB
+            if (updated) g_lab_drive_match = true;
+#endif
             g_squad_path = squad_path;
             g_match_context_path = context_path;
             g_room_rules_path = rules_path;
@@ -1178,11 +1186,15 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSetupMa
 }
 
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeAdvanceMatch(
-        JNIEnv *env, jobject, jlong base, jboolean controller_allowed) {
+        JNIEnv *env, jobject self, jlong base, jboolean controller_allowed) {
     if (!valid(base) || !g_match_stage) return -1;
-    // Until the 11.2 match driver is ported, fail closed before reaching any
-    // of the 11.1-only pointers below. The 11.2 setup path is lab-only.
-    if (peerlink_engine_version() == PEERLINK_ENGINE_1120) return -220;
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1120) {
+#ifdef PEERLINK_ENGINE_LAB
+        return advance_updated_match_lab(env, self, base, controller_allowed);
+#else
+        return -220;
+#endif
+    }
     TaskLock lock;
     if (!lock.manager) return -2;
     uintptr_t model = *reinterpret_cast<uintptr_t *>(g_base + 0xa5bb188);
@@ -1322,7 +1334,7 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
     if (peerlink_engine_version() == PEERLINK_ENGINE_1120) {
         // The lab has a bounded read of the pinned match and input objects.
         // It does not invoke the older tactical or lifecycle readers.
-        if (!valid(base) || g_match_stage > 1) return nullptr;
+        if (!valid(base) || lab_match_blocked()) return nullptr;
         // The extra values are test-only observations of the original local
         // controller, reported ball owner, and all 22 player positions. The
         // owner field can retain a previous owner after the ball moves away.
@@ -1554,6 +1566,8 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
 
 JNIEXPORT jintArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativePlayState(
         JNIEnv *env, jobject, jlong base, jint after_frame) {
+    // The tactical reader below is still pinned to the older engine.
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1120) return nullptr;
     if (!valid(base) || !g_match_stage || !g_settings_sync_complete) return nullptr;
     constexpr unsigned kPlayers = 22;
     constexpr unsigned kHeaderSize = 12;
@@ -1682,6 +1696,7 @@ JNIEXPORT jintArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativePlaySt
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeInputMotion(
         JNIEnv *env, jobject, jlong base, jfloat x, jfloat y, jfloat dash) {
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1120) return JNI_FALSE;
     if (!valid(base) || !g_match_stage || !g_settings_sync_complete ||
         !std::isfinite(x) || std::abs(x) > 1 || !std::isfinite(y) || std::abs(y) > 1 ||
         !std::isfinite(dash) || dash < 0 || dash > 1) return JNI_FALSE;
@@ -1696,6 +1711,7 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeInputMo
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeHalftimeConfirm(
         JNIEnv *env, jobject, jlong base) {
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1120) return JNI_FALSE;
     if (!valid(base) || !g_settings_sync_complete) return JNI_FALSE;
     TaskLock lock;
     const uintptr_t match = *reinterpret_cast<const uintptr_t *>(g_base + 0xa533ec0);
@@ -1707,6 +1723,7 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeHalftim
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeInputKey(
         JNIEnv *env, jobject, jlong base, jint code, jint action) {
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1120) return JNI_FALSE;
     if (!valid(base) || !g_match_stage || !g_settings_sync_complete) return JNI_FALSE;
     peerlink::InputReadiness readiness;
     if (action == 0) {
@@ -2482,7 +2499,7 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeVerifyU
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeUserSyncLab(
         JNIEnv *, jobject, jlong base, jboolean start) {
     if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client ||
-        !g_channel_peer || (g_match_stage && (start || g_match_stage != 1))) return -1;
+        !g_channel_peer || (g_match_stage && (start || lab_match_blocked()))) return -1;
     TaskLock lock;
     if (!lock.manager) return -2;
     if (start) {
@@ -2510,12 +2527,17 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_l
     return Java_com_peerlink_app_bot_EngineRuntime_nativeUserSyncLab(env, self, base, start);
 }
 
-// Exercise the real setup entry point in the isolated test app, but not
-// the unported 11.2 advance path, which fails closed above.
+// Exercise the real setup entry point only in the isolated test app.
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labNormalSetup(
         JNIEnv *env, jobject self, jlong base, jlong peer, jstring squad, jstring context, jstring rules) {
     if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
     return Java_com_peerlink_app_bot_EngineRuntime_nativeSetupMatch(env, self, base, peer, squad, context, rules);
+}
+
+JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labNormalAdvance(
+        JNIEnv *env, jobject self, jlong base) {
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return -1;
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeAdvanceMatch(env, self, base, JNI_FALSE);
 }
 
 // Report only presence and identity-consistency bits, never account data.
@@ -2560,7 +2582,7 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_l
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeMatchResourcesLab(
         JNIEnv *env, jobject, jlong base) {
     if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client ||
-        !g_channel_peer || !g_user_sync_task || g_match_stage) return -1;
+        !g_channel_peer || !g_user_sync_task || lab_match_blocked()) return -1;
     TaskLock lock;
     if (!lock.manager) return -2;
     const uintptr_t task = attached_task(lock.manager, g_user_sync_task, g_base + 0x9ba9370);
@@ -2584,7 +2606,7 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_l
 JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeMatchContextLab(
         JNIEnv *env, jobject, jlong base, jstring path) {
     if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client ||
-        !g_channel_peer || !g_user_sync_task || !g_lab_match_resources_ready || g_match_stage || !path) return -100;
+        !g_channel_peer || !g_user_sync_task || !g_lab_match_resources_ready || lab_match_blocked() || !path) return -100;
     const char *file = env->GetStringUTFChars(path, nullptr);
     if (!file) return -101;
     long result = -102;
@@ -2609,7 +2631,7 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_
 JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeMatchRulesLab(
         JNIEnv *env, jobject, jlong base, jstring path) {
     if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client ||
-        !g_channel_peer || !g_lab_match_context_ready || g_match_stage || !path || g_squad_path.empty()) return -100;
+        !g_channel_peer || !g_lab_match_context_ready || lab_match_blocked() || !path || g_squad_path.empty()) return -100;
     const char *file = env->GetStringUTFChars(path, nullptr);
     if (!file) return -101;
     long result = -102;
@@ -2644,7 +2666,7 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSettingsSyncLab(
         JNIEnv *, jobject, jlong base, jboolean start) {
     if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client ||
-        !g_channel_peer || !g_lab_match_rules_ready || g_match_stage) return -1;
+        !g_channel_peer || !g_lab_match_rules_ready || lab_match_blocked()) return -1;
     TaskLock lock;
     if (!lock.manager) return -2;
     const uintptr_t table = g_base + 0x9ba8120;
@@ -2687,7 +2709,7 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_l
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeMatchReportingLab(
         JNIEnv *, jobject, jlong base, jboolean start) {
     if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client ||
-        !g_channel_peer || !g_lab_match_rules_ready || !g_lab_settings_sync_task || g_match_stage) return -1;
+        !g_channel_peer || !g_lab_match_rules_ready || !g_lab_settings_sync_task || lab_match_blocked()) return -1;
     TaskLock lock;
     if (!lock.manager) return -2;
     const uintptr_t commissioner = entry<uintptr_t (*)()>(0x7cec434)();
@@ -2748,7 +2770,7 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_l
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativePreMenuLab(
         JNIEnv *, jobject, jlong base, jboolean start) {
     if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client ||
-        !g_channel_peer || !g_lab_reporting_queued || g_match_stage) return -1;
+        !g_channel_peer || !g_lab_reporting_queued || lab_match_blocked()) return -1;
     TaskLock lock;
     if (!lock.manager) return -2;
     const uintptr_t flow = *reinterpret_cast<uintptr_t *>(g_base + 0xa7f6438);
@@ -2806,7 +2828,7 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativePreviewLab
         JNIEnv *, jobject, jlong base, jboolean diagnostics) {
     if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client ||
         !g_channel_peer || !g_lab_match_context_ready || !g_lab_match_rules_ready ||
-        !g_lab_pre_menu_queued || !g_lab_match_resources_ready || g_match_stage) return -1;
+        !g_lab_pre_menu_queued || !g_lab_match_resources_ready || lab_match_blocked()) return -1;
     TaskLock lock;
     if (!lock.manager) return -2;
     const long result = peerlink_preview_drive(g_base, true);
@@ -2828,7 +2850,7 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_
 JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeIntroLab(
         JNIEnv *, jobject, jlong base, jboolean diagnostics, jboolean startPitch) {
     if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client ||
-        !g_channel_peer || !g_lab_pre_menu_queued || !g_lab_match_rules_ready || g_match_stage ||
+        !g_channel_peer || !g_lab_pre_menu_queued || !g_lab_match_rules_ready || lab_match_blocked() ||
         g_lab_settings_sync_state.load(std::memory_order_acquire) != 4) return -1;
     TaskLock lock;
     if (!lock.manager || !peerlink_null_client_rhi_ready(g_base)) return -2;
@@ -2855,6 +2877,89 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeIntroLab(
 JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labIntro(
         JNIEnv *env, jobject self, jlong base, jboolean diagnostics, jboolean startPitch) {
     return Java_com_peerlink_app_bot_EngineRuntime_nativeIntroLab(env, self, base, diagnostics, startPitch);
+}
+
+// Drive the already exercised 11.2 steps through the same polling entry point
+// used by the app. This path exists only in the disposable lab build. Until
+// the separate 11.2 tactical/input readers are verified, they fail closed.
+static jint advance_updated_match_lab(JNIEnv *env, jobject self, jlong base, jboolean controller_allowed) {
+    if (!g_lab_drive_match || !valid(base)) return -220;
+    {
+        TaskLock lock;
+        if (!lock.manager) return -2;
+        const auto model = *reinterpret_cast<const uintptr_t *>(g_base + 0xa877750);
+        if (model && *reinterpret_cast<const uint8_t *>(model + 0x7f2)) return -201;
+    }
+    if (!g_user_sync_complete) {
+        const jint sync = Java_com_peerlink_app_bot_EngineRuntime_nativeUserSyncLab(env, self, base, JNI_FALSE);
+        if (sync < 0) return -205;
+        if (sync > 4) return -206;
+        if (sync != 4) return monotonic_ms() - g_user_sync_started_ms >= 90000 ? -207 : 1;
+        g_user_sync_complete = true;
+    }
+    if (!g_lab_match_resources_ready &&
+        Java_com_peerlink_app_bot_EngineRuntime_nativeMatchResourcesLab(env, self, base) != 1) return -202;
+    if (!g_lab_match_context_ready) {
+        jstring path = env->NewStringUTF(g_match_context_path.c_str());
+        if (!path) return -208;
+        const jlong result = Java_com_peerlink_app_bot_EngineRuntime_nativeMatchContextLab(env, self, base, path);
+        env->DeleteLocalRef(path);
+        if (result != 1) return -208;
+    }
+    if (!g_lab_match_rules_ready) {
+        jstring path = env->NewStringUTF(g_room_rules_path.c_str());
+        if (!path) return -215;
+        const jlong result = Java_com_peerlink_app_bot_EngineRuntime_nativeMatchRulesLab(env, self, base, path);
+        env->DeleteLocalRef(path);
+        if (result != 1) return -215;
+    }
+    if (!g_lab_settings_sync_task) {
+        if (Java_com_peerlink_app_bot_EngineRuntime_nativeSettingsSyncLab(env, self, base, JNI_TRUE) != 1) return -216;
+        g_settings_sync_started_ms = monotonic_ms();
+    }
+    if (!g_lab_reporting_queued) {
+        if (Java_com_peerlink_app_bot_EngineRuntime_nativeMatchReportingLab(env, self, base, JNI_TRUE) != 1) return -219;
+        g_match_reporting_started_ms = monotonic_ms();
+    }
+    const jint reporting = Java_com_peerlink_app_bot_EngineRuntime_nativeMatchReportingLab(env, self, base, JNI_FALSE);
+    if (reporting == 7 && monotonic_ms() - g_match_reporting_started_ms < 30000) return 1;
+    if (reporting != 8) return -219;
+    g_match_stage = 2;
+    if (!g_lab_pre_menu_queued &&
+        Java_com_peerlink_app_bot_EngineRuntime_nativePreMenuLab(env, self, base, JNI_TRUE) != 1) return -204;
+    const jint settings = Java_com_peerlink_app_bot_EngineRuntime_nativeSettingsSyncLab(env, self, base, JNI_FALSE);
+    if (settings < 0 || settings > 4) return -217;
+    if (settings != 4 && monotonic_ms() - g_settings_sync_started_ms >= 90000) return -218;
+    if (settings == 4) g_settings_sync_complete = true;
+    if (!g_preview_proceeded) {
+        const jlong preview = Java_com_peerlink_app_bot_EngineRuntime_nativePreviewLab(env, self, base, JNI_FALSE);
+        if (preview < 0) return -210;
+        if (preview == 1) g_preview_proceeded = true;
+    }
+    if (g_preview_proceeded && g_settings_sync_complete) {
+        const jlong intro = Java_com_peerlink_app_bot_EngineRuntime_nativeIntroLab(env, self, base, JNI_FALSE, JNI_TRUE);
+        if (intro < 0) return -211;
+    }
+    if (controller_allowed) {
+        TaskLock lock;
+        if (!lock.manager) return -2;
+        const auto match = *reinterpret_cast<const uintptr_t *>(g_base + peerlink::kMatchDiagnostic1120.match);
+        const unsigned phase = match ? *reinterpret_cast<const uint8_t *>(match + 0x138) : 0;
+        if (phase >= 7 && phase <= 17 && phase != 14 && phase != 15) {
+            const auto owner = entry<uintptr_t (*)()>(0x847fb58)();
+            const auto work = owner ? *reinterpret_cast<const uintptr_t *>(owner + 0x48) : 0;
+            const auto sim = entry<uintptr_t (*)()>(0x6ae26e8)();
+            const auto settings_root = sim ? entry<uintptr_t (*)(uintptr_t)>(0x6ae7bac)(sim) : 0;
+            if (work) {
+                const auto source = work + 0x6c4c0;
+                if (*reinterpret_cast<const uint8_t *>(source + 0x102) != 1)
+                    entry<void (*)(uintptr_t, uint32_t)>(0x84cd2d8)(source, 1);
+            }
+            if (settings_root && *reinterpret_cast<const uint8_t *>(settings_root + 0xf3) != 1)
+                entry<void (*)(uintptr_t, uint32_t)>(0x7443d90)(settings_root, 1);
+        }
+    }
+    return peerlink_match_check_failed() ? -214 : g_match_stage;
 }
 
 // One ordinary pass from either participant in the private lab. The real

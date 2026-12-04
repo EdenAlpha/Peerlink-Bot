@@ -65,6 +65,7 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labPrepareChannels(base: Long, peer: Long, home: Long, path: String): Boolean
     private external fun labUserSync(base: Long, start: Boolean): Int
     private external fun labNormalSetup(base: Long, peer: Long, squad: String, context: String, rules: String): Boolean
+    private external fun labNormalAdvance(base: Long): Int
     private external fun labContextProbe(base: Long): Int
     private external fun labBindLoginUid(base: Long): Int
     private external fun labMatchResources(base: Long): Int
@@ -529,6 +530,10 @@ class UpdatedEngineStartupPhoneTest {
                                                     EngineHost.setupMatch(firstUid, gameId, actualPair.guest.sid, squadB, serverRules))
                                                 assertFalse("Duplicate setup must be rejected",
                                                     labNormalSetup(base, secondUid, fixture.absolutePath, contextFile.absolutePath, rulesFile.absolutePath))
+                                                if (args.getString("normalFlowProbe") == "true") {
+                                                    probeNormalMatchFlow(base)
+                                                    return
+                                                }
                                                 val deadline = SystemClock.elapsedRealtime() + 60_000
                                                 var stateA = labUserSync(base, false)
                                                 var stateB = EngineHost.userSyncLab(false)
@@ -1106,6 +1111,40 @@ class UpdatedEngineStartupPhoneTest {
         }
         Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_CONTROL_COMPLETE " +
             "movedA=$movedA movedB=$movedB missingA=$missingA missingB=$missingB peakA=$peakA peakB=$peakB")
+    }
+
+    private fun probeNormalMatchFlow(base: Long) {
+        val deadline = SystemClock.elapsedRealtime() + 120_000
+        var nextReport = 0L
+        var firstFrames: Pair<Long, Long>? = null
+        while (SystemClock.elapsedRealtime() < deadline) {
+            val advance = labNormalAdvance(base)
+            assertTrue("The first normal match driver failed at $advance", advance >= 0)
+            val a = requireNotNull(labSnapshot(base))
+            val b = EngineHost.snapshot().values
+            fun value(state: LongArray, index: Int) = state.getOrElse(index) { -1 }
+            val now = SystemClock.elapsedRealtime()
+            if (now >= nextReport) {
+                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_NORMAL_FLOW stageA=$advance " +
+                    "a=${listOf(2,3,4,5,6,7,8,9,10,30).joinToString(",") { value(a,it).toString() }} " +
+                    "b=${listOf(2,3,4,5,6,7,8,9,10,30).joinToString(",") { value(b,it).toString() }}")
+                nextReport = now + 5_000
+            }
+            fun playable(state: LongArray) = state.size >= 31 && (2..4).all { state[it] == 4L } &&
+                state[8] == 17L && state[9] == 54L && state[10] == 22L && state[30] > 0
+            if (playable(a) && playable(b)) {
+                val initial = firstFrames
+                if (initial == null) firstFrames = a[30] to b[30]
+                else if (a[30] >= initial.first + 30 && b[30] >= initial.second + 30) {
+                    Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_NORMAL_FLOW_KICKOFF_FRAMES_ADVANCED")
+                    return
+                }
+            }
+            assertTrue("The first engine stopped", labApplicationReady(base))
+            assertTrue("The second engine stopped", EngineHost.isReady)
+            Thread.sleep(100)
+        }
+        error("Normal match flow did not reach advancing kickoff on both engines")
     }
 
     // Move past automatic kickoff. Use the old bot's geometry check to find

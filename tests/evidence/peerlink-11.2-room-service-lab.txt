@@ -664,3 +664,13 @@ but their field meanings have not been independently verified; player
 proximity does not by itself prove native possession. The outcome remains
 specific to two updated lab engines with partially staged assets, and the
 test deliberately does not report a stock-game or release-build success.
+
+The first part of the normal app match-setup entry point was mapped to the
+11.2 native task factory and scheduler, with an explicit lab-only version
+gate and model-readiness check. On the disposable Android phone, two
+authenticated test bots connected and invoked that normal setup path using
+server-issued context and match rules. Both original user-data sync tasks
+reached completion state 4; an invalid engine base and a repeated setup were
+rejected. Android reported OK (1 test). The remainder of the normal 11.2
+match driver was not enabled in this test, and the production app's 11.2
+guard remains in force. This is not yet an end-to-end real-game result.
