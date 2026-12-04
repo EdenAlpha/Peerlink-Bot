@@ -90,3 +90,12 @@ least eight distinct matching checksums after the break. The result marker is
 frame-only restart marker. The build passed 233 JVM tests and the startup and
 loopback instrumentation tests on a fresh Android 15 guest with 11.2.0.
 Those startup tests did not play a match.
+
+Fresh guest run 47376133676 installed the six verified 11.2.0 APK splits
+and the isolated PeerLink test APK. The stock game then displayed Download
+Failed at 0%. Play Asset Delivery returned `API_NOT_AVAILABLE` (-5) when
+the game queried its ten downloadable packs, including `pad_ff_03`.
+The saved 11.1.1 manifest places `pc1000_mobile_and` in `pad_ff_03`.
+This establishes the fresh guest's download blocker, not an equivalence
+between the saved and current version of that pack. Both local PeerLink
+checks passed on the guest, and no Google or game account was transferred.
