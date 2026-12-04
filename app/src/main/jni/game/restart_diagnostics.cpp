@@ -1,6 +1,7 @@
 #include "restart_diagnostics.h"
 #include "match_diagnostic_layout.h"
 #include "diagnostic_journal.h"
+#include "restart_layout.h"
 
 #include <array>
 #include <atomic>
@@ -16,9 +17,10 @@ constexpr uint32_t kUnknown = 255;
 
 struct Frame {
     uint32_t number = 0, missing = 0, ahead = 0, present = 0;
-    uint32_t outer = 0, simulationFrame = 0, phase = kUnknown, restartKind = kUnknown;
+    uint32_t outer = 0, simulationFrame = UINT32_MAX, phase = kUnknown, restartKind = kUnknown;
     uint32_t firstKicker = kUnknown, secondKicker = kUnknown;
-    uint32_t firstKickerFlag = 0, secondKickerFlag = 0;
+    uint32_t firstKickerFlag = kUnknown, secondKickerFlag = kUnknown;
+    bool worldAuxKnown = false;
     bool worldPresent = false, ballPresent = false;
     std::array<uint32_t, 6> ballBits{}; // Raw native position and velocity.
     std::array<uint32_t, kPlayerCount * 3> positionBits{};
@@ -89,17 +91,23 @@ void peerlink_record_restart_frame(uintptr_t base, uintptr_t controller, uintptr
     frame.outer = outer;
     // The controller-mode selector (6fa40f8) reads this world through
     // 72c3e80. Log the two native kicker gates separately from ball ownership.
+    const auto *restart = peerlink::restart_layout(peerlink_engine_version());
     const uintptr_t root = pointer(base + layout->simulation);
-    const uintptr_t world = root ? pointer(root + 0x4d0) : 0;
-    if (world) {
+    const uintptr_t world = root && restart ? pointer(root + restart->world) : 0;
+    if (world && restart) {
         frame.worldPresent = true;
-        frame.phase = word(world + 0x3314);
-        frame.simulationFrame = word(world + 0x3324);
-        frame.restartKind = word(world + 0x34ac);
-        frame.firstKicker = kicker(world + 0x41e4);
-        frame.secondKicker = kicker(world + 0x41e8);
-        frame.firstKickerFlag = byte(world + 0x3350);
-        frame.secondKickerFlag = byte(world + 0x3351);
+        frame.phase = word(world + restart->phase);
+        frame.restartKind = word(world + restart->kind);
+        // These extra fields are pinned only for 11.1.1. They moved in 11.2;
+        // recording the old offsets as if they were real would mislead a trace.
+        if (peerlink_engine_version() == PEERLINK_ENGINE_1111) {
+            frame.worldAuxKnown = true;
+            frame.simulationFrame = word(world + 0x3324);
+            frame.firstKicker = kicker(world + 0x41e4);
+            frame.secondKicker = kicker(world + 0x41e8);
+            frame.firstKickerFlag = byte(world + 0x3350);
+            frame.secondKickerFlag = byte(world + 0x3351);
+        }
     }
     const uintptr_t balls = pointer(core + 0x3c98);
     if (balls && pointer(balls) == base + layout->ball_vtable) {
@@ -166,10 +174,10 @@ void peerlink_flush_restart_trace() {
         details += " positionBits=";
         append_words(details, frame.positionBits);
         peerlink_restart_journal("RESTART_TRACE_FRAME commandFrame=%u outer=%u worldPresent=%u simFrame=%u "
-            "phase=%u restartKind=%u kickers=%u,%u kickerFlags=%u,%u missingMask=%u aheadMask=%u "
+            "phase=%u restartKind=%u kickers=%u,%u kickerFlags=%u,%u worldAuxKnown=%u missingMask=%u aheadMask=%u "
             "ballPresent=%u presentMask=%u %s", frame.number, frame.outer, unsigned(frame.worldPresent),
             frame.simulationFrame, frame.phase, frame.restartKind, frame.firstKicker, frame.secondKicker,
-            frame.firstKickerFlag, frame.secondKickerFlag, frame.missing, frame.ahead, unsigned(frame.ballPresent),
+            frame.firstKickerFlag, frame.secondKickerFlag, unsigned(frame.worldAuxKnown), frame.missing, frame.ahead, unsigned(frame.ballPresent),
             frame.present, details.c_str());
     }
     peerlink_restart_journal("RESTART_TRACE_COMPLETE frames=%zu", frameCount);

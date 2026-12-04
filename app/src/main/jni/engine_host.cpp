@@ -43,6 +43,7 @@
 #include "game/edit_work_merge.h"
 #include "game/match_pool_memory.h"
 #include "game/match_diagnostic_layout.h"
+#include "game/restart_layout.h"
 
 extern "C" {
 int peerlink_squad_import(uintptr_t, uint32_t, uint32_t, const char *);
@@ -419,6 +420,8 @@ void read_lab_pitch(jlong *state) {
     }
     state[11] = std::abs(p[0]) <= 60 && std::abs(p[2]) <= 42;
     state[15] = static_cast<jlong>(std::sqrt(v[0]*v[0] + v[1]*v[1] + v[2]*v[2]) * 1000);
+    state[87] = static_cast<jlong>(v[0] * 1000);
+    state[88] = static_cast<jlong>(v[2] * 1000);
     // Same original possession lookup used by the 11.1 tactical reader.
     auto possession = entry<uintptr_t (*)(uintptr_t)>(0x741d46c)(balls + 0x58);
     if (!possession) {
@@ -1361,7 +1364,7 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
         // The extra values are test-only observations of the original local
         // controller, reported ball owner, and all 22 player positions. The
         // owner field can retain a previous owner after the ball moves away.
-        jlong state[87]{};
+        jlong state[92]{};
         state[1] = -1;
         state[17] = -1;
         state[18] = -1;
@@ -1369,6 +1372,8 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
         state[36] = -1;
         state[38] = -2; // Possession unavailable is distinct from a loose ball.
         for (unsigned i = 39; i < 87; ++i) state[i] = INT64_MIN;
+        state[87] = state[88] = INT64_MIN;
+        state[89] = state[90] = state[91] = -1; // Unknown restart and goalkeeper data.
         {
             TaskLock lock;
             if (!lock.manager) return nullptr;
@@ -1441,6 +1446,36 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
                         const auto player = entry<unsigned (*)(uintptr_t)>(0x6ba08bc)(cursor);
                         if (player < 22) state[36] = player;
                     }
+                    if (state[36] < 0 && state[35] >= 0) {
+                        const auto player = entry<unsigned (*)()>(0x6cc86d0)();
+                        if (player < 22 && player / 11 == static_cast<unsigned>(state[35])) state[36] = player;
+                    }
+                }
+                if (sim && state[35] >= 0 && state[11] == 1) {
+                    const auto &restart = peerlink::kRestart1120;
+                    const auto world = *reinterpret_cast<const uintptr_t *>(sim + restart.world);
+                    if (world) {
+                        const auto phase = *reinterpret_cast<const uint32_t *>(world + restart.phase);
+                        const auto kind = *reinterpret_cast<const uint32_t *>(world + restart.kind);
+                        if (phase != 3 || kind != 5) state[89] = 0;
+                        else {
+                            const auto restart_side = *reinterpret_cast<const uint32_t *>(world + restart.side);
+                            if (restart_side < 2) state[89] = restart_side == 1 - state[35];
+                        }
+                    }
+                    const auto balls = *reinterpret_cast<const uintptr_t *>(g_base + peerlink::kMatchDiagnostic1120.player_bank + 0x168);
+                    if (balls && *reinterpret_cast<const uintptr_t *>(balls) == g_base + peerlink::kMatchDiagnostic1120.ball_vtable) {
+                        const auto keeper = entry<unsigned (*)(uintptr_t, unsigned)>(0x7496f0c);
+                        const auto find_keeper = [&](unsigned team) -> jlong {
+                            const unsigned live = keeper(balls + 0x58, team);
+                            if (live < 22 && live / 11 == team) return live;
+                            if (!entry<uintptr_t (*)(uintptr_t)>(0x7420b34)(sim)) return -1;
+                            const unsigned fallback = entry<unsigned (*)(uintptr_t, unsigned)>(0x7496e90)(sim, team);
+                            return fallback < 22 && fallback / 11 == team ? static_cast<jlong>(fallback) : -1;
+                        };
+                        state[90] = find_keeper(static_cast<unsigned>(state[35]));
+                        state[91] = find_keeper(1 - static_cast<unsigned>(state[35]));
+                    }
                 }
                 const auto read_player_position = [&](jlong player_index, unsigned field) {
                     if (player_index < 0 || player_index >= 22) return;
@@ -1460,8 +1495,8 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
             }
             state[33] = peerlink_game_thread_tid();
         }
-        jlongArray result = env->NewLongArray(87);
-        if (result) env->SetLongArrayRegion(result, 0, 87, state);
+        jlongArray result = env->NewLongArray(92);
+        if (result) env->SetLongArrayRegion(result, 0, 92, state);
         return result;
     }
 #endif
@@ -1588,9 +1623,44 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
 }
 
 JNIEXPORT jintArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativePlayState(
-        JNIEnv *env, jobject, jlong base, jint after_frame) {
-    // The tactical reader below is still pinned to the older engine.
-    if (peerlink_engine_version() == PEERLINK_ENGINE_1120) return nullptr;
+        JNIEnv *env, jobject self, jlong base, jint after_frame) {
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1120) {
+#ifdef PEERLINK_ENGINE_LAB
+        if (!valid(base) || !g_lab_drive_match || !g_match_stage || !g_settings_sync_complete) return nullptr;
+        // The lab snapshot reads all values under the original task lock. Do
+        // not substitute a guess when the updated restart state is missing.
+        jlongArray snapshot = Java_com_peerlink_app_bot_EngineRuntime_nativeSnapshot(env, self, base, JNI_TRUE);
+        if (!snapshot) return nullptr;
+        if (env->GetArrayLength(snapshot) != 92) { env->DeleteLocalRef(snapshot); return nullptr; }
+        jlong raw[92]{};
+        env->GetLongArrayRegion(snapshot, 0, 92, raw);
+        env->DeleteLocalRef(snapshot);
+        if (env->ExceptionCheck() || raw[8] != 17 || raw[9] != 54 || raw[10] != 22 || raw[11] != 1 ||
+            raw[29] != 1 || raw[30] <= 0 || raw[30] > INT32_MAX || raw[30] == after_frame ||
+            raw[35] < 0 || raw[35] > 1 || raw[87] == INT64_MIN || raw[88] == INT64_MIN ||
+            (raw[89] != 0 && raw[89] != 1)) return nullptr;
+        jint state[56]{};
+        state[0] = static_cast<jint>(raw[30]);
+        state[1] = static_cast<jint>(raw[35]);
+        state[2] = raw[36] >= 0 && raw[36] < 22 && raw[36] / 11 == raw[35] ? static_cast<jint>(raw[36]) : -1;
+        state[3] = static_cast<jint>(raw[38]);
+        state[4] = static_cast<jint>(raw[90]);
+        state[5] = static_cast<jint>(raw[91]);
+        state[6] = static_cast<jint>(raw[12]);
+        state[7] = static_cast<jint>(raw[14]);
+        state[8] = static_cast<jint>(raw[13]);
+        state[9] = static_cast<jint>(raw[87]);
+        state[10] = static_cast<jint>(raw[88]);
+        state[11] = static_cast<jint>(raw[89]);
+        for (unsigned i = 0; i < 44; ++i)
+            state[12 + i] = raw[43 + i] == INT64_MIN ? INT32_MIN : static_cast<jint>(raw[43 + i]);
+        jintArray result = env->NewIntArray(56);
+        if (result) env->SetIntArrayRegion(result, 0, 56, state);
+        return result;
+#else
+        return nullptr;
+#endif
+    }
     if (!valid(base) || !g_match_stage || !g_settings_sync_complete) return nullptr;
     constexpr unsigned kPlayers = 22;
     constexpr unsigned kHeaderSize = 12;
@@ -2571,6 +2641,12 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTe
         JNIEnv *env, jobject self, jlong base, jint key, jboolean down) {
     if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
     return Java_com_peerlink_app_bot_EngineRuntime_nativeInputKey(env, self, base, key, down ? 0 : 1);
+}
+
+JNIEXPORT jintArray JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labNormalPlayState(
+        JNIEnv *env, jobject self, jlong base, jint after_frame) {
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return nullptr;
+    return Java_com_peerlink_app_bot_EngineRuntime_nativePlayState(env, self, base, after_frame);
 }
 
 // Report only presence and identity-consistency bits, never account data.

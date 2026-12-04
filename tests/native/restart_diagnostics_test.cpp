@@ -53,6 +53,13 @@ int main(int argc, char **argv) {
     write_field(world + 0x41e4, 19U);
     write_field(world + 0x41e8, 255U);
     write_field(world + 0x3350, uint8_t(1));
+    if (current) {
+        // Decoys catch accidental reuse of the old offsets in the update.
+        write_field(world + 0x3314, 99U);
+        write_field(world + 0x34ac, 99U);
+        write_field(world + 0x36b4, 3U);
+        write_field(world + 0x384c, 5U);
+    }
     write_field(balls, base + (current ? 0x9b30f10 : 0x989a160));
     write_field(balls + 0x30, ball);
     write_field(balls + 0x38, ball);
@@ -84,7 +91,10 @@ int main(int argc, char **argv) {
     peerlink_flush_restart_trace();
     const std::string output = read_log(log.c_str());
     assert(output.find("frame=1080 lastAgreement=1053 localValue=26861 peerValue=27220 capturedFrames=384 firstCommandFrame=698 lastCommandFrame=1081") != std::string::npos);
-    assert(output.find("commandFrame=698 outer=17 worldPresent=1 simFrame=697 phase=3 restartKind=5 kickers=19,255 kickerFlags=1,0") != std::string::npos);
+    const std::string expected = current ?
+        "commandFrame=698 outer=17 worldPresent=1 simFrame=4294967295 phase=3 restartKind=5 kickers=255,255 kickerFlags=255,255 worldAuxKnown=0" :
+        "commandFrame=698 outer=17 worldPresent=1 simFrame=697 phase=3 restartKind=5 kickers=19,255 kickerFlags=1,0 worldAuxKnown=1";
+    assert(output.find(expected) != std::string::npos);
     assert(output.find("ballPresent=1 presentMask=1 commands=[0/8/79,12/3/2] ballBits=[123,0,0,0,0,0] positionBits=[456,0,0,") != std::string::npos);
     assert(output.find("commandFrame=1082") == std::string::npos);
     assert(output.find("RESTART_TRACE_COMPLETE frames=384") != std::string::npos);

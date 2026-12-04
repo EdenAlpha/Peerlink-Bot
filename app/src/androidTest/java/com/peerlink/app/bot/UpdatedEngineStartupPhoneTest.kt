@@ -67,6 +67,7 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labNormalSetup(base: Long, peer: Long, squad: String, context: String, rules: String): Boolean
     private external fun labNormalAdvance(base: Long): Int
     private external fun labNormalInput(base: Long, key: Int, down: Boolean): Boolean
+    private external fun labNormalPlayState(base: Long, afterFrame: Int): IntArray?
     private external fun labContextProbe(base: Long): Int
     private external fun labBindLoginUid(base: Long): Int
     private external fun labMatchResources(base: Long): Int
@@ -532,7 +533,8 @@ class UpdatedEngineStartupPhoneTest {
                                                 assertFalse("Duplicate setup must be rejected",
                                                     labNormalSetup(base, secondUid, fixture.absolutePath, contextFile.absolutePath, rulesFile.absolutePath))
                                                 if (args.getString("normalFlowProbe") == "true") {
-                                                    probeNormalMatchFlow(base, args.getString("normalInputProbe") == "true")
+                                                    probeNormalMatchFlow(base, args.getString("normalInputProbe") == "true",
+                                                        args.getString("tacticalProbe") == "true")
                                                     return
                                                 }
                                                 val deadline = SystemClock.elapsedRealtime() + 60_000
@@ -1114,7 +1116,7 @@ class UpdatedEngineStartupPhoneTest {
             "movedA=$movedA movedB=$movedB missingA=$missingA missingB=$missingB peakA=$peakA peakB=$peakB")
     }
 
-    private fun probeNormalMatchFlow(base: Long, checkInput: Boolean) {
+    private fun probeNormalMatchFlow(base: Long, checkInput: Boolean, checkTactical: Boolean) {
         val deadline = SystemClock.elapsedRealtime() + 120_000
         var nextReport = 0L
         var firstFrames: Pair<Long, Long>? = null
@@ -1138,6 +1140,7 @@ class UpdatedEngineStartupPhoneTest {
                 if (initial == null) firstFrames = a[30] to b[30]
                 else if (a[30] >= initial.first + 30 && b[30] >= initial.second + 30) {
                     Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_NORMAL_FLOW_KICKOFF_FRAMES_ADVANCED")
+                    if (checkTactical) probeUpdatedTacticalReader(base)
                     if (checkInput) probePassAfterKickoff(base, normalInput = true)
                     return
                 }
@@ -1147,6 +1150,42 @@ class UpdatedEngineStartupPhoneTest {
             Thread.sleep(100)
         }
         error("Normal match flow did not reach advancing kickoff on both engines")
+    }
+
+    private fun probeUpdatedTacticalReader(base: Long) {
+        val deadline = SystemClock.elapsedRealtime() + 45_000
+        var examined = 0
+        var matched = 0
+        while (SystemClock.elapsedRealtime() < deadline) {
+            assertTrue("Normal match driver stopped during the tactical probe", labNormalAdvance(base) >= 0)
+            val tactical = labNormalPlayState(base, -1)
+            val raw = requireNotNull(labSnapshot(base))
+            if (tactical != null && tactical.size == 56 && raw.size >= 92 && tactical[0].toLong() == raw[30]) {
+                examined++
+                val expectedSelected = if (raw[36] in 0L..21L && raw[36] / 11 == raw[35]) raw[36] else -1
+                val headersAgree = tactical[1].toLong() == raw[35] && tactical[2].toLong() == expectedSelected && tactical[3].toLong() == raw[38] &&
+                    tactical[4].toLong() == raw[90] && tactical[5].toLong() == raw[91] &&
+                    tactical[6].toLong() == raw[12] && tactical[7].toLong() == raw[14] &&
+                    tactical[8].toLong() == raw[13] && tactical[9].toLong() == raw[87] &&
+                    tactical[10].toLong() == raw[88] && tactical[11].toLong() == raw[89]
+                val playersAgree = (0 until 44).all { i ->
+                    tactical[12 + i] == if (raw[43 + i] == Long.MIN_VALUE) Int.MIN_VALUE else raw[43 + i].toInt()
+                }
+                if (headersAgree && playersAgree) {
+                    assertNotNull("The bot rejected the updated tactical state", BotPlayState.decode(tactical))
+                    matched++
+                    Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_NORMAL_TACTICAL_SAMPLE " +
+                        "frame=${tactical[0]} values=${tactical.joinToString(",")}")
+                    if (matched >= 8) {
+                        Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_NORMAL_TACTICAL_MATCH frame=${tactical[0]} " +
+                            "side=${tactical[1]} selected=${tactical[2]} restart=${tactical[11]} matched=$matched examined=$examined")
+                        return
+                    }
+                }
+            }
+            Thread.sleep(100)
+        }
+        error("Too few tactical states matched a second same-frame pitch snapshot ($matched matches, $examined candidates)")
     }
 
     // Move past automatic kickoff. Use the old bot's geometry check to find

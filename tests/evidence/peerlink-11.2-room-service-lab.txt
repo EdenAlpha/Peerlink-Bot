@@ -685,3 +685,24 @@ Android reported OK (1 test). Tactical-state reads and controls remain
 explicitly blocked in this normal 11.2 lab path until they are ported and
 tested. This test used a loopback ferry and partially staged assets, not a
 stock eFootball opponent, and the production version guard remains enabled.
+
+With the normal 11.2 lab driver, the app's normal input entry point was
+then used for one button-96 press after automatic kickoff. The original
+engine read the press at frame 918. Both test engines recorded the same
+additional command at frame 921; by frame 956 the ball was beside player 5
+on the pressing player 9's team. A ten-second follow-up kept observing
+matching ball positions and ended with the ball about 0.93 metres from that
+teammate. This is consistent with a pass through the normal input path, not
+an assertion of native possession or a successful stock-game match. The
+observational test deliberately remains inconclusive on semantic command
+identity and is not recorded as a passing JUnit result.
+
+Comparison of the original controller-mode selectors and their world
+getters found that 11.2 moves the world phase from +0x3314 to +0x36b4,
+restart kind from +0x34ac to +0x384c, and restart side from +0x34b0 to
++0x3850. A pinned-binary verifier checks the call chains and getter
+instructions for both versions. The previous restart diagnostic wrongly
+reused the 11.1 offsets for 11.2. The updated diagnostic uses the verified
+phase and kind offsets and marks the other, not-yet-mapped 11.2 fields as
+unknown instead of reporting misleading values. Native tests place decoys
+at the old offsets to catch regressions on the updated version.
