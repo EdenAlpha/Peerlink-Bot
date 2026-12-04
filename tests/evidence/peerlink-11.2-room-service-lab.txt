@@ -1008,3 +1008,19 @@ that this is a safe production fix, that the second half stays synchronized,
 or that an unmodified game would agree. The probe and summary are saved in
 `peerlink-1120-halftime-lab/halftime8-controlled-gate-*`. No application was
 built or released with the probe.
+
+Further static tracing identified an original task associated with one
+0x10500fa sender. The sender is a virtual method of an object constructed
+with the literal name `MatchResultTimeUpDemo`. A registered `Create` wrapper
+calls that object's factory. The exact 11.2 ELF, wrapper branches, vtable
+relocation and constructor name were checked. This does not establish that a
+normal halftime actually creates this task, or that omitting it is the
+underlying bug. A separate read-only observer records calls to the wrapper,
+factory and constructor in the ongoing disposable-pair experiment.
+
+The lab instrumentation test now accepts a bounded required frame count after
+halftime, retaining its prior default of 30. An expanded test is running with
+600 required frames. It deliberately invokes the game's original event sender
+in the disposable engines after the observed post-scene event; this is an
+experiment, not a production fix. The test checks match-driver and channel
+liveness while frames advance; it does not compare all simulation state.

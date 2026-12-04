@@ -15,6 +15,9 @@ subphase setter, including transitions too brief for a periodic snapshot.
 `observe-producer-11.2.js` observes one separately verified signal producer,
 its dispatcher and event helper; it records whether an event destination was
 present but does not include the destination, session, or packet data.
+`observe-signal-factory-11.2.js` passively watches the constructor and two
+factory wrappers associated with another potential sender. A missing call in
+this lab does not prove the task should exist in a normal match.
 
 `probe-gate-11.2.js` is a deliberately mutating experiment, separate from
 the observers and from the Android application. It accepts only the exact

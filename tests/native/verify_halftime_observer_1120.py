@@ -24,7 +24,8 @@ def read(address, length):
     image.file.seek(segment[2] + address - segment[3])
     return image.file.read(length)
 
-for name in ('observe-11.2.js', 'observe-subphase-11.2.js', 'observe-producer-11.2.js'):
+for name in ('observe-11.2.js', 'observe-subphase-11.2.js', 'observe-producer-11.2.js',
+             'observe-signal-factory-11.2.js', 'probe-gate-11.2.js', 'probe-signal-11.2.js'):
     observer = repo / 'tools/halftime-lab' / name
     manifest = json.loads(subprocess.check_output(
         ['node', '-e', 'const m=require(process.argv[1]); console.log(JSON.stringify({checks:m.checks,note:m.note}))', str(observer)],
@@ -64,6 +65,13 @@ assert adrp_add_address(0x753d1d4, *image.words(0x753d1d4, 2)) == 0xae520c
 assert read(0xae520c, len(b'MatchResultTimeUpDemo\0')) == b'MatchResultTimeUpDemo\0'
 assert adrp_add_address(0x753d1e4, *image.words(0x753d1e4, 2)) == 0x9b59ae0
 assert image.relative_relocation(0x9b59ae0) == 0x753d240
+# The object's constructor is reached from the registered Create wrapper.
+# This still does not prove that the task is supposed to run at halftime.
+assert branch_target(0x34c9070, image.words(0x34c9070, 1)[0]) == 0x753d1c0
+assert branch_target(0x419ac9c, image.words(0x419ac9c, 1)[0]) == 0x34c9020
+assert image.relative_relocation(0x950c030) == 0xb20615
+assert read(0xb20615, 7) == b'Create\0'
+assert image.relative_relocation(0x950c038) == 0x419ac7c
 # A different producer constructs the same signal with OR and routes it via
 # an event helper. Its parent dispatcher selects it for its own state 7;
 # those observations do not establish that this producer is the right path

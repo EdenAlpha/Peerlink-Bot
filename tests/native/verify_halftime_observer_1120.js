@@ -3,6 +3,7 @@ const assert = require('assert');
 const observers = [require('../../tools/halftime-lab/observe-11.2.js'),
   require('../../tools/halftime-lab/observe-subphase-11.2.js'),
   require('../../tools/halftime-lab/observe-producer-11.2.js'),
+  require('../../tools/halftime-lab/observe-signal-factory-11.2.js'),
   require('../../tools/halftime-lab/probe-gate-11.2.js'),
   require('../../tools/halftime-lab/probe-signal-11.2.js')];
 
@@ -23,7 +24,7 @@ for (const observer of observers) {
   assert.throws(() => observer.verify(image(observer, {badNote: true})), /build ID/);
   assert.throws(() => observer.verify(image(observer, {badInstruction: true})), /engine (code|instruction)/);
 }
-for (const {allowProcess, shouldProbe, processName} of observers.slice(3)) {
+for (const {allowProcess, shouldProbe, processName} of observers.slice(4)) {
 assert(allowProcess('com.peerlink.app.enginetest'));
 assert(allowProcess('com.peerlink.app.enginetest:botengine'));
 for (const name of ['com.peerlink.app', 'jp.konami.pesam', 'com.peerlink.app.enginetest.evil'])
