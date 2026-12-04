@@ -484,3 +484,22 @@ match readiness and HUD setup complete, scene completion unset, and the
 visual task busy. The test timed out before any pass was sent. Starting the
 per-engine transition earlier did not resolve this stall. The source of the
 missing scene completion is unverified, and the release guard remains active.
+
+A read-only Frida observer attached to both isolated bot processes before the
+match transition. It traced calls to the original 11.2 flow-state setter and
+recorded each call's input and output while the original engine continued.
+Both processes moved through the same state sequence inside a single flow
+update, 5 to 6 to 7 to 8 to 0, with the intro leaf unfinished. State 7 was
+entered at the original call returning to offset 0x6bf93f8. Earlier polling
+could miss this state even with the 25 ms interval. The old and updated flow
+update routines have the same instruction structure after relocation
+normalization. The precise reason the state normally stays visible in some
+runs is not yet established.
+
+A disposable-process-only probe invoked PeerLink's existing original-proceed
+helper while each engine was briefly in state 7. The original helper returned
+1 on both sides, indicating that the original action was queued. At this time
+the match was still in phase 2. The game then moved to states 8 and 0 on
+both engines. A separate attempt only allowed the callback in phases 12 or 13,
+so it correctly did nothing at phase 2. Neither probe established a working
+kickoff transition. No release behavior was changed by these experiments.
