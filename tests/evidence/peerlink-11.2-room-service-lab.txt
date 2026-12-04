@@ -912,3 +912,19 @@ actual calls to the setter without writing game state. Its build-ID and
 instruction guards reject other binaries; the reject tests and static
 phase-dispatch, gate and event-layout checks pass. The observer itself has
 not yet been verified in a live match, and this is not a gameplay fix.
+
+A fresh disposable cloud test initially failed twice before gameplay. First,
+no disposable owner had been created on the fresh guest. After creating and
+logging in a test-only identity, a staging script had created the app's
+`files` directory as root instead of the app UID, so the app could not make
+its data directory. On that isolated guest, ownership was corrected and an
+app-UID mkdir verified. The staging procedure now assigns the app owner to
+the parent directory before staging. These were test setup errors, not
+observations of a gameplay crash or of the halftime issue.
+
+The pinned observer also traces the original subphase setter and one original
+sender of event 0x10500fa. Build-ID rejection and each hook's ELF instruction
+fingerprints were checked offline. These hooks observe original calls only;
+they do not inject the event or alter match progress. Attaching instrumentation
+can affect timing, and an unobserved sender is not evidence that no other
+sender exists.

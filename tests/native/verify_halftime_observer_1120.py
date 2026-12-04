@@ -15,12 +15,8 @@ if not __debug__:
     raise RuntimeError('Run without Python -O')
 
 repo = Path(__file__).resolve().parents[2]
-observer = repo / 'tools/halftime-lab/observe-11.2.js'
 image = Binary(sys.argv[1])
 assert image.sha256 == '1549fbfb7d1db03ddf226751396e6e26524de737179c86d16e93e0cb46a498c4'
-manifest = json.loads(subprocess.check_output(
-    ['node', '-e', 'const m=require(process.argv[1]); console.log(JSON.stringify({checks:m.checks,note:m.note}))', str(observer)],
-    text=True))
 
 
 def read(address, length):
@@ -28,9 +24,14 @@ def read(address, length):
     image.file.seek(segment[2] + address - segment[3])
     return image.file.read(length)
 
-assert read(0x308, len(bytes.fromhex(manifest['note']))).hex() == manifest['note']
-for address, expected in manifest['checks']:
-    assert image.words(address, len(expected)) == tuple(expected), hex(address)
+for name in ('observe-11.2.js', 'observe-subphase-11.2.js'):
+    observer = repo / 'tools/halftime-lab' / name
+    manifest = json.loads(subprocess.check_output(
+        ['node', '-e', 'const m=require(process.argv[1]); console.log(JSON.stringify({checks:m.checks,note:m.note}))', str(observer)],
+        text=True))
+    assert read(0x308, len(bytes.fromhex(manifest['note']))).hex() == manifest['note']
+    for address, expected in manifest['checks']:
+        assert image.words(address, len(expected)) == tuple(expected), hex(address)
 
 # The game's main phase switch maps phase 21 to the call of the handler we
 # observe. Check the jump entry and call destination rather than just a prologue.

@@ -10,6 +10,8 @@ The observer also records calls to one verified gate-update function and
 both direct and nested event identifiers. The gate controls only one branch
 of the halftime routine: the earlier failure did not establish that the bot
 entered that branch or that a missing event caused the stall.
+`observe-subphase-11.2.js` independently records calls to the original
+subphase setter, including transitions too brief for a periodic snapshot.
 
 The read-only checks below validate the observer's reject behavior and pin its
 assumptions to a game ELF. They do not establish that the captured values
