@@ -1107,3 +1107,19 @@ being run with those 30 fixture files added back as links, using the same
 experimental APK. The file inventory and observed failure must not be treated
 as evidence of compatibility with a real eFootball opponent. Filtered output:
 `peerlink-1120-halftime-lab/halftime12-fresh-files-summary.txt`.
+
+The control added the 30 fixture files as hard links to the same fresh
+project and native directories and reran the same APK. Both lab engines
+resumed, advancing 600 command frames after the break. The bot recorded 23
+post-break checksum comparisons, all equal, over frames 5,292–5,886. This
+strengthens the resource-set lead, but randomized match behavior and other
+runtime differences were not controlled, so it does not prove which file is
+required or that a real game will agree. These 30 files' recorded SHA-256
+values match the corresponding entries in the older 63-file manifest.
+The stock game's files were staged using elevated access in the disposable
+cloud guest. In a separate check the Android shell's UID 2000 could not read
+the game's private asset-pack directory, and `run-as` was unavailable; the
+game's external files directory was readable. This is not proof about any
+other phone or about files in that external directory. The app does not yet
+automatically make this resource set available for the 11.2 lab build.
+Filtered output: `peerlink-1120-halftime-lab/halftime13-resource-control-summary.txt`.
