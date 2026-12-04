@@ -1,0 +1,11 @@
+12-04 05:16:05.676 16699 16743 I PeerlinkUpdatedEngineTest: UPDATED_PAIR_HALFTIME_RESUMED a=7391 b=7391
+12-04 05:16:05.790 16699 16743 I PeerlinkUpdatedEngineTest: UPDATED_PAIR_AUTOMATION_SUMMARY seconds=420 frames=7336,7336 states=75 actions=182 moved=true tacticsStopped=0 readRejectSamples=6
+First sampled halftime command frame: 6789
+Required frames after resumption: 600
+timeMs=1796386104462 elapsedMs=4774073 pid=16752 LAB_HALFTIME_HANDOFF installed=1
+timeMs=1796386107352 elapsedMs=4776964 pid=16752 MATCH_FRAME_OBSERVERS checksum=1 ballPark=1 checksumCallSitesVerified=1 ballCallSiteVerified=1 operation=none errno=0
+timeMs=1796386531603 elapsedMs=5201214 pid=16752 LAB_HALFTIME_POST observed=1 original_event=0x1050038
+timeMs=1796386536603 elapsedMs=5206214 pid=16752 LAB_HALFTIME_HANDOFF event=0x10500fa sender_result=1
+Bot checksum comparisons at/after sampled halftime frame: 22
+Bot unequal checksum comparisons at/after sampled halftime frame: 0
+Bot comparison frame range: 6804..7371

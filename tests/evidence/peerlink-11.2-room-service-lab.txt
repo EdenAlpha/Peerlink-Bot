@@ -1054,3 +1054,15 @@ The Android debug and instrumentation builds succeeded, and 231 Android unit
 tests and the standalone handoff-policy guard test passed. An app-only
 600-frame second-half test is being prepared with all external mutation
 probes detached. A stock game comparison is still required.
+
+The candidate was installed into the disposable test app and exercised with
+all external Frida watchers stopped. The original game reached phase 21 at
+sampled frame 6,789. The bot journal recorded the game's 0x1050038 post event
+and the candidate's single original 0x10500fa send five seconds later. Both
+engines resumed phase 17 and advanced to frame 7,391; the 600-frame test
+passed. The bot's verified checksum observer recorded 22 comparisons after
+the sampled halftime frame, all equal (frames 6,804 through 7,371). This is
+stronger than simple frame advancement in this two-headless-engine lab; it is
+not a complete second half or a test with an unmodified eFootball opponent.
+The candidate remains compiled out of production. The filtered summary is in
+`peerlink-1120-halftime-lab/halftime10-app-only-summary.txt`.
