@@ -32,3 +32,7 @@ see `halftime24-observer-crash.txt`.
 Experiment 25 reached 600 post-break frames using the saved resources and
 the experimental handoff, and identified the original sender of event
 0x1050024 on both engines. See `resume-event-sender-working-summary.txt`.
+Static comparison locates the sender in `UEMenuMatchDemo` in both binaries.
+The clean-file experiment 26 sampled its manager but its callback observer
+did not record a call; that observer still needs a positive control. See
+`resume-producer-clean-summary.txt` before interpreting the missing calls.

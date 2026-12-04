@@ -1,0 +1,16 @@
+Experiment 26: two 11.2 PeerLink test engines with the saved 30-file set
+absent and the experimental halftime handoff enabled. A read-only observer
+armed in both processes and saw each engine send 0x1050023 after halftime.
+Neither 0x3493998 nor 0x3493aa8 produced a recorded callback under the
+observer's post-halftime filter before the driver stopped at stage -201.
+
+A separate read-only observer attached after the break while both engines
+were stalled. In eight samples across both processes, the singleton at
+0xa8591c0 existed, its field +0x59c was zero, and its +0x70 actor pointer
+was null. That is enough to show the singleton was present and the specific
+readiness check could see zero; it does not prove why the component's callback
+was unobserved or why the actor pointer was null.
+
+The callback observer has not yet been positively controlled against a run
+known to send 0x1050024. No production fix or stock-game compatibility is
+established by this experiment.

@@ -1,0 +1,12 @@
+{"kind": "resume-event-observer-armed", "pid": 46647}
+{"kind": "resume-event-observer-armed", "pid": 46588}
+{"caller": "0x6b9b0f4", "event": 17104931, "kind": "resume-event-sender", "phase": 17, "pid": 46588, "site": "0x6acdd60"}
+{"caller": "0x6b9b0f4", "event": 17104931, "kind": "resume-event-sender", "phase": 17, "pid": 46647, "site": "0x6acdd60"}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 17, "pid": 46588, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 17, "pid": 46647, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 17, "pid": 46588, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 17, "pid": 46647, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 17, "pid": 46588, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 17, "pid": 46647, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 17, "pid": 46588, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 17, "pid": 46647, "present": true}
