@@ -899,3 +899,16 @@ does not validate called helpers or prove which subphase ran in either
 recorded failure. An apparent gate in one branch is a trace target only:
 the runtime subphase and gate values were not captured. No new gameplay fix
 or APK was produced from this comparison.
+
+Further static tracing found a candidate—not yet an observed cause—for one
+phase-21 subphase: when the subphase-6 branch runs, the original game tests
+match+0x169a4 and can wait if it is zero. The original helper at 0x6be1098
+sets that byte; both the direct event 0x10500fa and its nested form can reach
+that helper under the game's own dispatch conditions. The earlier summary
+reported direct event IDs but did not observe nested payload IDs or the gate
+setter, so it cannot establish whether the signal was absent. A lab-only
+observer now records subphase transitions, this gate, both event forms and
+actual calls to the setter without writing game state. Its build-ID and
+instruction guards reject other binaries; the reject tests and static
+phase-dispatch, gate and event-layout checks pass. The observer itself has
+not yet been verified in a live match, and this is not a gameplay fix.

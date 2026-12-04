@@ -7,8 +7,11 @@ const checks = [
   [0x6ac760c, [0x3944e400, 0xd65f03c0]],
   [0x6bcbb28, [0x91405a68, 0xf9400300, 0x91269114, 0xb40000c0]],
   [0x6bcbb4c, [0x39400288, 0x340021c8]],
+  [0x6be1098, [0xa9bf7bfd, 0x910003fd, 0x528d3488, 0x39452c09,
+    0x72a00028, 0x5280002a, 0x3828680a]],
   [0x6ac768c, [0xd101c3ff, 0xa9047bfd, 0xf9002bf5, 0xa9064ff4]],
   [0x6bd5370, [0xa9ba7bfd, 0xa9016ffc, 0xa90267fa, 0xa9035ff8]],
+  [0x6bd0650, [0x91002000, 0xd65f03c0]],
 ];
 const note = '040000001000000003000000474e5500fc7a6e42483eda80872b784c69f7b5e4';
 let started = false;
@@ -39,7 +42,8 @@ function install() {
     function inspect(m) {
       return {
         phase: m.add(0x138).readU8(), subphase: m.add(0x139).readU8(),
-        mode: m.add(0x13c).readU8(), flag159: m.add(0x159).readU8(),
+        mode: m.add(0x13c).readU8(), flag14e: m.add(0x14e).readU8(),
+        flag159: m.add(0x159).readU8(),
         flag15a: m.add(0x15a).readU8(), flag2d2: m.add(0x2d2).readU8(),
         flag2d9: m.add(0x2d9).readU8(), gate: m.add(0x169a4).readU8(),
         counter: m.add(0x2d4).readU32(), actorPresent: !m.add(0x189f0).readPointer().isNull()
@@ -48,7 +52,7 @@ function install() {
     function report(m, source) {
       const state = inspect(m);
       if (state.phase !== 21) return;
-      const key = JSON.stringify([state.subphase, state.mode, state.flag159, state.flag15a,
+      const key = JSON.stringify([state.subphase, state.mode, state.flag14e, state.flag159, state.flag15a,
         state.flag2d2, state.flag2d9, state.gate, state.actorPresent]);
       const now = Date.now();
       if (key !== previous || now - heartbeat >= 15000) {
@@ -89,6 +93,23 @@ function install() {
         } catch (_) {}
       }
     });
+    Interceptor.attach(base.add(0x6be1098), {
+      onEnter(args) {
+        try {
+          const m = match();
+          if (m.isNull() || !args[0].equals(m) || m.add(0x138).readU8() !== 21) return;
+          this.match = m;
+          this.before = m.add(0x169a4).readU8();
+        } catch (_) {}
+      },
+      onLeave(_) {
+        try {
+          if (!this.match) return;
+          send({kind: 'half-gate-update', timeMs: Date.now(), before: this.before,
+            after: this.match.add(0x169a4).readU8(), subphase: this.match.add(0x139).readU8()});
+        } catch (_) {}
+      }
+    });
     Interceptor.attach(base.add(0x6bd5370), {
       onEnter(args) {
         try {
@@ -96,11 +117,14 @@ function install() {
           if (m.isNull() || !args[0].equals(m) || args[2].isNull() ||
               m.add(0x138).readU8() !== 21) return;
           const event = args[2].readU32();
-          if (event < 0x1050000 || event > 0x10501ff) return;
-          const n = (counts.get(event) || 0) + 1;
-          counts.set(event, n);
+          const nested = event === 0x1060001 ? args[2].add(8).readU32() : null;
+          if ((event < 0x1050000 || event > 0x10501ff) &&
+              !(event === 0x1060001 && nested >= 0x1050000 && nested <= 0x10501ff)) return;
+          const key = event + ':' + nested;
+          const n = (counts.get(key) || 0) + 1;
+          counts.set(key, n);
           if (n <= 4 || n % 300 === 0)
-            send({kind: 'half-event', timeMs: Date.now(), event,
+            send({kind: 'half-event', timeMs: Date.now(), event, nested,
               occurrence: n, subphase: m.add(0x139).readU8()});
         } catch (_) {}
       }

@@ -46,5 +46,17 @@ assert 0x6bcb840 + 4 * jump[6] == 0x6bcbb28
 # The phase-21 subphase-6 branch reads match +0x169a4 and can wait on zero.
 assert image.words(0x6bcbb28, 3) == (0x91405a68, 0xf9400300, 0x91269114)
 assert image.words(0x6bcbb4c, 2) == (0x39400288, 0x340021c8)
-print('Observer signatures, phase dispatch, subphase and gate verified against the pinned ELF.')
+# Both the direct and nested forms of event 0x10500fa can call the
+# original routine that sets the gate; observing neither does not by itself
+# establish why the event was absent or whether this branch was reached.
+nested = read(0xc6c0a2 + (0xfa - 0xa2), 1)[0]
+assert 0x6bd569c + 4 * nested == 0x6bd5a6c
+direct = struct.unpack('<H', read(0xc6c0fc + 2 * (0xfa - 1), 2))[0]
+assert 0x6bd5710 + 4 * direct == 0x6bd6af0
+for call in (0x6bd5a78, 0x6bd6afc):
+    assert branch_target(call, image.words(call, 1)[0]) == 0x6be1098
+assert image.words(0x6bd0650, 2) == (0x91002000, 0xd65f03c0)  # nested event at +8
+assert image.words(0x6be10a0, 5) == (0x528d3488, 0x39452c09, 0x72a00028,
+                                    0x5280002a, 0x3828680a)
+print('Observer signatures, phase dispatch, subphase, gate and signal verified against the pinned ELF.')
 print('This does not establish which branch ran during a match or prove a fix.')
