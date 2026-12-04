@@ -1,0 +1,12 @@
+Experimental two-engine test; no stock opponent or full second half.
+12-04 06:13:17.738 28912 28958 I PeerlinkUpdatedEngineTest: UPDATED_PAIR_HALFTIME_RESUMED a=5916 b=5915
+12-04 06:13:17.825 28912 28958 I PeerlinkUpdatedEngineTest: UPDATED_PAIR_AUTOMATION_SUMMARY seconds=420 frames=5866,5865 states=71 actions=186 moved=true tacticsStopped=0 readRejectSamples=4
+First sampled halftime command frame: 5312
+Required frames after resumption: 600
+timeMs=1796389612045 elapsedMs=8281656 pid=28968 LAB_HALFTIME_HANDOFF installed=1
+timeMs=1796389614897 elapsedMs=8284508 pid=28968 MATCH_FRAME_OBSERVERS checksum=1 ballPark=1 checksumCallSitesVerified=1 ballCallSiteVerified=1 operation=none errno=0
+timeMs=1796389963486 elapsedMs=8633097 pid=28968 LAB_HALFTIME_POST observed=1 original_event=0x1050038
+timeMs=1796389968486 elapsedMs=8638097 pid=28968 LAB_HALFTIME_HANDOFF event=0x10500fa sender_result=1
+Bot checksum comparisons at/after sampled halftime frame: 23
+Bot unequal checksum comparisons at/after sampled halftime frame: 0
+Bot comparison frame range: 5319..5913

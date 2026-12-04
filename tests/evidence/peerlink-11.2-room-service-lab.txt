@@ -1150,3 +1150,10 @@ actual Create Room button showed a room number and the bot reached waiting.
 Its audit reported known=30/30, and the project and native directories had 38
 pack files each, with sample inode checks confirming shared file links.
 A two-engine match using these automatically linked files is running.
+
+That new-build match passed the 600-frame post-halftime check. Both engines
+resumed after sampled frame 5,312 and advanced to frames 5,916 and 5,915.
+The bot recorded 23 post-break checksum comparisons, all equal, from frames
+5,319 to 5,913. The peer was another headless test engine; this does not
+establish a complete second half or compatibility with stock eFootball.
+Filtered output: `peerlink-1120-halftime-lab/halftime16-auto-reuse-summary.txt`.
