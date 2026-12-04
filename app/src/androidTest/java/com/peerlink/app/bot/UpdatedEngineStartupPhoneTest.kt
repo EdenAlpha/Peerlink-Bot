@@ -1322,7 +1322,8 @@ class UpdatedEngineStartupPhoneTest {
                 Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_AUTOMATION_SAMPLE frame=${b[30]} phase=${b[8]} " +
                     "ready=${b[29]} waiting=${b[92]} tick=${b[93]} stop=${b[94]},${b[95]} " +
                     "cursor=${b[37]} selected=${b[36]} restart=${b[89]} " +
-                    "restartSource=${b[96]} selectedSource=${b[97]} ball=${b[12]},${b[14]} relay=${relay?.diagnostic()}")
+                    "restartSource=${b[96]} selectedSource=${b[97]} ball=${b[12]},${b[14]} " +
+                    "halfA=${a[8]},${a[32]} halfB=${b[8]},${b[32]} relay=${relay?.diagnostic()}")
                 nextReport = now + 3000
             }
             Thread.sleep(250)

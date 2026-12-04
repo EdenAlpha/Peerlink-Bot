@@ -826,3 +826,16 @@ the 231 Android unit tests pass; the new snapshot flush is not yet proven by
 an induced 11.2 mismatch on the phone. For the already-running lab match, a
 separate temporary observer requests the existing flush outside the game
 task lock; it does not alter the match inputs or packet payloads.
+
+The next lab run drove both sides. Both reached halftime at approximately
+command frame 7,507, and the bot recorded 162 actions during the 420-second
+observation. Neither engine resumed the second half before the test deadline,
+so the test failed. During halftime the local ferry continued receiving and
+forwarding packets in both directions; its own bounded queue reported zero
+drops and no failed worker. This is not an end-to-end guarantee that the
+engines received every packet. The bot's halftime log moved from the time-up
+presentation to the post scene after approximately 61 seconds, then to the
+match-idle view while the match remained at halftime. The run used two
+headless lab engines, so the reason and the behavior against a stock game
+remain unverified. A 11.2 diagnostic flush fix has been built separately;
+this run used temporary observers to flush a pending mismatch trace.
