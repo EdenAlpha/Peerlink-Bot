@@ -1123,6 +1123,11 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSetupMa
         JNIEnv *env, jobject, jlong base, jlong peer, jstring squad, jstring context, jstring room_rules) {
     if (!valid(base) || !g_client || peer <= 0 || peer > 0xffffffffLL || peer == g_uid ||
         !squad || !context || !room_rules || g_match_stage) return JNI_FALSE;
+    const bool updated = peerlink_engine_version() == PEERLINK_ENGINE_1120;
+#ifndef PEERLINK_ENGINE_LAB
+    // The updated match driver is not released or enabled in production.
+    if (updated) return JNI_FALSE;
+#endif
     const char *squad_path = env->GetStringUTFChars(squad, nullptr);
     if (!squad_path) return JNI_FALSE;
     const char *context_path = env->GetStringUTFChars(context, nullptr);
@@ -1136,15 +1141,23 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSetupMa
     int result = -100;
     {
         TaskLock lock;
-        uintptr_t root = entry<uintptr_t (*)()>(0x7a87db8)();
+        uintptr_t root = entry<uintptr_t (*)()>(build_offset(0x7a87db8, 0x7c46718))();
         if (lock.manager && root && *reinterpret_cast<uintptr_t *>(root + 0x20)) {
             result = prepare_channel_inputs(static_cast<uint32_t>(peer), squad_path, g_channel_home ? g_channel_home : g_uid);
+            if (updated && result > 0) {
+                const auto model = *reinterpret_cast<const uintptr_t *>(g_base + 0xa877750);
+                // Same readiness gate as the independently exercised 11.2
+                // user-sync probe. Never start a second sync task.
+                if (g_user_sync_task || !model || *reinterpret_cast<const uint32_t *>(model + 0x7b8) != 5 ||
+                    !*reinterpret_cast<const uint8_t *>(model + 0x7f1) ||
+                    *reinterpret_cast<const uint8_t *>(model + 0x7f2)) result = -108;
+            }
             if (result > 0) {
-                uintptr_t task = entry<uintptr_t (*)(const char *)>(0x7b488c8)("TaskSyncUserData");
+                uintptr_t task = entry<uintptr_t (*)(const char *)>(build_offset(0x7b488c8, 0x7d0a9a8))("TaskSyncUserData");
                 uintptr_t task_root = *reinterpret_cast<uintptr_t *>(lock.manager + 0x118);
                 if (!task || !task_root) result = -103;
                 else {
-                    entry<void (*)(uintptr_t, uintptr_t)>(0x822b6d0)(task_root, task);
+                    entry<void (*)(uintptr_t, uintptr_t)>(build_offset(0x822b6d0, 0x84639d0))(task_root, task);
                     g_user_sync_task = task;
                     g_user_sync_started_ms = monotonic_ms();
                 }
@@ -1167,6 +1180,9 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSetupMa
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeAdvanceMatch(
         JNIEnv *env, jobject, jlong base, jboolean controller_allowed) {
     if (!valid(base) || !g_match_stage) return -1;
+    // Until the 11.2 match driver is ported, fail closed before reaching any
+    // of the 11.1-only pointers below. The 11.2 setup path is lab-only.
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1120) return -220;
     TaskLock lock;
     if (!lock.manager) return -2;
     uintptr_t model = *reinterpret_cast<uintptr_t *>(g_base + 0xa5bb188);
@@ -1306,7 +1322,7 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
     if (peerlink_engine_version() == PEERLINK_ENGINE_1120) {
         // The lab has a bounded read of the pinned match and input objects.
         // It does not invoke the older tactical or lifecycle readers.
-        if (!valid(base) || g_match_stage) return nullptr;
+        if (!valid(base) || g_match_stage > 1) return nullptr;
         // The extra values are test-only observations of the original local
         // controller, reported ball owner, and all 22 player positions. The
         // owner field can retain a previous owner after the ball moves away.
@@ -2466,7 +2482,7 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeVerifyU
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeUserSyncLab(
         JNIEnv *, jobject, jlong base, jboolean start) {
     if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client ||
-        !g_channel_peer || g_match_stage) return -1;
+        !g_channel_peer || (g_match_stage && (start || g_match_stage != 1))) return -1;
     TaskLock lock;
     if (!lock.manager) return -2;
     if (start) {
@@ -2492,6 +2508,14 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeUserSyncLab
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labUserSync(
         JNIEnv *env, jobject self, jlong base, jboolean start) {
     return Java_com_peerlink_app_bot_EngineRuntime_nativeUserSyncLab(env, self, base, start);
+}
+
+// Exercise the real setup entry point in the isolated test app, but not
+// the unported 11.2 advance path, which fails closed above.
+JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labNormalSetup(
+        JNIEnv *env, jobject self, jlong base, jlong peer, jstring squad, jstring context, jstring rules) {
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeSetupMatch(env, self, base, peer, squad, context, rules);
 }
 
 // Report only presence and identity-consistency bits, never account data.

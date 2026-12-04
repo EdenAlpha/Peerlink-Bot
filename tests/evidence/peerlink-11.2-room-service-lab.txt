@@ -651,3 +651,16 @@ action than the initial kickoff-only test. It does not independently prove
 the semantic meaning of kind 58 or that a teammate received a pass, and it
 is not a normal stock-game match. The instrumentation intentionally reports
 an inconclusive result until that additional evidence is available.
+
+In a further run the probe followed the ball for ten seconds. The selected
+home player was 9, about 1.16 metres from the stationary ball. The engine
+read one button press at frame 846, and both engines recorded the same new
+kind-58 command at frame 849. The ball moved from approximately
+[-3535,9312] mm to [2242,13803] mm, where it stopped about 0.70 metres from
+home player 5. At the sampled matching frames, both engines agreed on ball
+position. This is consistent with a pass to a teammate and supports the
+button mapping. The recorded command happened to contain the values 5 and 9,
+but their field meanings have not been independently verified; player
+proximity does not by itself prove native possession. The outcome remains
+specific to two updated lab engines with partially staged assets, and the
+test deliberately does not report a stock-game or release-build success.

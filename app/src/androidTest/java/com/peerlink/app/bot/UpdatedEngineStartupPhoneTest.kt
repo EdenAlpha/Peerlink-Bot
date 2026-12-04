@@ -64,6 +64,7 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labOpenSession(base: Long, peer: Long, connectingStart: Long): Boolean
     private external fun labPrepareChannels(base: Long, peer: Long, home: Long, path: String): Boolean
     private external fun labUserSync(base: Long, start: Boolean): Int
+    private external fun labNormalSetup(base: Long, peer: Long, squad: String, context: String, rules: String): Boolean
     private external fun labContextProbe(base: Long): Int
     private external fun labBindLoginUid(base: Long): Int
     private external fun labMatchResources(base: Long): Int
@@ -511,6 +512,44 @@ class UpdatedEngineStartupPhoneTest {
                                         assertTrue("The updated engines did not complete initial metadata synchronization",
                                             metadata(firstState) && metadata(secondState))
                                         Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_INITIAL_METADATA_SYNCHRONIZED")
+                                        if (args.getString("normalSetupProbe") == "true") {
+                                            val actualPair = requireNotNull(pair) { "Normal setup probe requires disposable accounts" }
+                                            val gameId = requireNotNull(liveGameId) { "Normal setup probe requires the server game ID" }
+                                            val serverRules = requireNotNull(authenticatedRoom).rules
+                                            val contextFile = File.createTempFile("setup-context-", ".dto", context.cacheDir)
+                                            val rulesFile = File.createTempFile("setup-rules-", ".dto", context.cacheDir)
+                                            try {
+                                                contextFile.writeBytes(matchContext(firstUid, gameId,
+                                                    ByteBuffer.wrap(squadA).order(ByteOrder.LITTLE_ENDIAN).getInt(12), actualPair.owner.sid))
+                                                rulesFile.writeBytes(serverRules)
+                                                assertFalse(labNormalSetup(base + 4, secondUid, fixture.absolutePath, contextFile.absolutePath, rulesFile.absolutePath))
+                                                assertTrue("The first normal setup path was rejected",
+                                                    labNormalSetup(base, secondUid, fixture.absolutePath, contextFile.absolutePath, rulesFile.absolutePath))
+                                                assertTrue("The second normal setup path was rejected",
+                                                    EngineHost.setupMatch(firstUid, gameId, actualPair.guest.sid, squadB, serverRules))
+                                                assertFalse("Duplicate setup must be rejected",
+                                                    labNormalSetup(base, secondUid, fixture.absolutePath, contextFile.absolutePath, rulesFile.absolutePath))
+                                                val deadline = SystemClock.elapsedRealtime() + 60_000
+                                                var stateA = labUserSync(base, false)
+                                                var stateB = EngineHost.userSyncLab(false)
+                                                while ((stateA != 4 || stateB != 4) && stateA in 0..4 && stateB in 0..4 &&
+                                                    SystemClock.elapsedRealtime() < deadline) {
+                                                    Thread.sleep(200)
+                                                    stateA = labUserSync(base, false)
+                                                    stateB = EngineHost.userSyncLab(false)
+                                                }
+                                                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_NORMAL_SETUP_SYNC a=$stateA b=$stateB")
+                                                assertEquals("The first normal setup's user sync did not finish", 4, stateA)
+                                                assertEquals("The second normal setup's user sync did not finish", 4, stateB)
+                                                assertTrue(labApplicationReady(base))
+                                                assertTrue(EngineHost.isReady)
+                                                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_NORMAL_SETUP_SYNC_COMPLETE")
+                                            } finally {
+                                                contextFile.delete()
+                                                rulesFile.delete()
+                                            }
+                                            return
+                                        }
                                         if (verifyUserSync) {
                                             assertEquals(-1, labUserSync(base + 4, true))
                                             assertEquals("The first user-sync task did not start", 1, labUserSync(base, true))
