@@ -6,6 +6,7 @@ import android.os.Looper
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.peerlink.app.BuildConfig
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -1231,20 +1232,23 @@ class UpdatedEngineStartupPhoneTest {
             ?: error("The test bot's event journal is unavailable")
         val firstA = requireNotNull(labSnapshot(base))[30]
         val firstB = EngineHost.snapshot().values[30]
-        val durationSeconds = InstrumentationRegistry.getArguments().getString("automationDurationSec")
-            ?.toLongOrNull()?.coerceIn(10, 420) ?: 30
-        val checkHalftime = InstrumentationRegistry.getArguments().getString("halftimeProbe") == "true"
-        // A brief 30-frame restart is useful for diagnosis but does not test
-        // sustained second-half synchronization. Lab callers can demand a
-        // longer continuous run while preserving the existing default.
-        val resumedFrames = InstrumentationRegistry.getArguments().getString("halftimeResumeFrames")
-            ?.toLongOrNull()?.coerceIn(30, 900) ?: 30
+        val args = InstrumentationRegistry.getArguments()
+        val checkHalftime = args.getString("halftimeProbe") == "true"
+        val naturalHalftime = checkHalftime && BuildConfig.NATURAL_HALFTIME_TEST
+        val durationSeconds = args.getString("automationDurationSec")
+            ?.toLongOrNull()?.coerceIn(10, 420) ?: if (naturalHalftime) 420L else 30L
+        val minimumFrames = if (naturalHalftime) 600L else 30L
+        val resumedFrames = args.getString("halftimeResumeFrames")
+            ?.toLongOrNull()?.coerceIn(minimumFrames, 900) ?: minimumFrames
         val deadline = SystemClock.elapsedRealtime() + durationSeconds * 1000
         var lastA = firstA
         var lastB = firstB
         var nextReport = 0L
         var sawBreakA = false
         var sawBreakB = false
+        var lastBreakFrame = 0L
+        var enteredBreakAt = 0L
+        var playableAgainAt = 0L
         var resumedAt: Pair<Long, Long>? = null
         var resumed = false
         var nextConfirm = 0L
@@ -1303,8 +1307,11 @@ class UpdatedEngineStartupPhoneTest {
                 }
                 if (a[8] == 21L) {
                     sawBreakA = true
+                    lastBreakFrame = maxOf(lastBreakFrame, a[30])
+                    if (enteredBreakAt == 0L) enteredBreakAt = now
                     if (a[32] != confirmMenu) { confirmMenu = a[32]; confirms = 0; nextConfirm = 0 }
-                    if ((a[32] == 3L || a[32] == 5L) && confirms < 2 && now >= nextConfirm && labHalftimeConfirm(base)) {
+                    if (!naturalHalftime && (a[32] == 3L || a[32] == 5L) && confirms < 2 &&
+                        now >= nextConfirm && labHalftimeConfirm(base)) {
                         Thread.sleep(120)
                         assertTrue("The first engine could not release its halftime button", labNormalInput(base, 96, false))
                         confirms++
@@ -1312,11 +1319,19 @@ class UpdatedEngineStartupPhoneTest {
                         Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_HALFTIME_CONFIRM menu=${a[32]} attempt=$confirms")
                     }
                 }
-                if (b[8] == 21L) sawBreakB = true
-                if (sawBreakA && sawBreakB && a[8] == 17L && b[8] == 17L) {
+                if (b[8] == 21L) {
+                    sawBreakB = true
+                    lastBreakFrame = maxOf(lastBreakFrame, b[30])
+                    if (enteredBreakAt == 0L) enteredBreakAt = now
+                }
+                val playable = !naturalHalftime ||
+                    (EngineSnapshot(a).canTestPass && EngineSnapshot(b).canTestPass)
+                if (sawBreakA && sawBreakB && a[8] == 17L && b[8] == 17L && playable) {
                     val first = resumedAt
-                    if (first == null) resumedAt = a[30] to b[30]
-                    else if (a[30] >= first.first + resumedFrames && b[30] >= first.second + resumedFrames) {
+                    if (first == null) {
+                        resumedAt = a[30] to b[30]
+                        playableAgainAt = now
+                    } else if (a[30] >= first.first + resumedFrames && b[30] >= first.second + resumedFrames) {
                         resumed = true
                         Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_HALFTIME_RESUMED a=${a[30]} b=${b[30]}")
                         break
@@ -1351,6 +1366,33 @@ class UpdatedEngineStartupPhoneTest {
         // the periodic state log can be skipped when input is briefly unavailable.
         assertTrue("The bot did not report any readable tactical state", states > 0 || actions > 0)
         assertTrue("No movement or action from the bot was recorded", moved || actions > 0)
+        if (naturalHalftime) {
+            val lastCommonFrame = minOf(lastA, lastB)
+            val verified = verifyNaturalHalftimeChecksums(journal, lastBreakFrame, lastCommonFrame)
+            Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_NATURAL_HALFTIME_VERIFIED " +
+                "breakMs=${playableAgainAt - enteredBreakAt} frames=$resumedFrames checks=$verified " +
+                "frameRange=${lastBreakFrame + 1}..$lastCommonFrame")
+        }
+    }
+
+    private fun verifyNaturalHalftimeChecksums(journal: File, breakFrame: Long, lastCommonFrame: Long): Int {
+        check(breakFrame > 0 && lastCommonFrame > breakFrame) { "Invalid halftime verification frame range" }
+        val comparison = Regex("""\bMATCH_CHECK_COMPARE frame=(\d+) localValue=(\d+) peerValue=(\d+) equal=([01])\b""")
+        val checkedFrames = mutableSetOf<Long>()
+        journal.forEachLine { line ->
+            check("BOT_HALFTIME_CONFIRM " !in line && "LAB_HALFTIME_HANDOFF event=" !in line) {
+                "A halftime intervention was recorded in the automatic restart test"
+            }
+            val match = comparison.find(line) ?: return@forEachLine
+            val (frameText, local, peer, equal) = match.destructured
+            val frame = frameText.toLong()
+            if (frame > breakFrame && frame <= lastCommonFrame) {
+                assertTrue("Different engine checksums at second-half frame $frame", local == peer && equal == "1")
+                checkedFrames += frame
+            }
+        }
+        assertTrue("Only ${checkedFrames.size} distinct second-half frames had checksum comparisons", checkedFrames.size >= 8)
+        return checkedFrames.size
     }
 
     // Move past automatic kickoff. Use the old bot's geometry check to find

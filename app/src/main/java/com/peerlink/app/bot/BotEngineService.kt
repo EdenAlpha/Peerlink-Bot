@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.*
+import com.peerlink.app.BuildConfig
 import com.peerlink.app.R
 import java.io.File
 import java.util.concurrent.Executors
@@ -623,7 +624,8 @@ class BotEngineService : Service() {
                     EngineRuntime.journal("BOT_HALFTIME_MENU view=${state.halftimeView} frame=${state.commandFrame} " +
                         "breakElapsedMs=${now - halftimeStartedAt} postSeen=$halftimePostSeen")
                 }
-                if (automaticPlay && state.halftimeCanConfirm && heldButton == null && halftimePresses < 2 &&
+                if (!BuildConfig.NATURAL_HALFTIME_TEST && automaticPlay && state.halftimeCanConfirm &&
+                    heldButton == null && halftimePresses < 2 &&
                     now >= nextHalftimePress && EngineRuntime.halftimeConfirm()) {
                     heldButton = BotAction.PASS // Same A button. The regular release also works between halves.
                     keyRelease = worker.schedule(::releaseButton, BotAction.PASS.holdMs, TimeUnit.MILLISECONDS)

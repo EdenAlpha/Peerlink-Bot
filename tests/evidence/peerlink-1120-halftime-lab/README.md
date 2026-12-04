@@ -58,3 +58,35 @@ disposable lab and must not be run against a normal device.
 
 Four verified 11.1.1 match indexes were recovered before the cloud phone ended;
 the other archive parts were not transferred. See `preserved-old-game-indexes.txt`.
+
+The November 24 stock-game capture and its PeerLink journal agree on all 239
+checksums through command frame 6453. PeerLink entered halftime at frame 6480
+and stayed there through its disconnection 174 seconds later. The stock game
+was recorded showing a black screen after the break. In a separate November 25
+capture, both recorders reached frame 8008 and 296 shared checksums agreed
+through frame 7992. The stock-side test driver logged two Next button presses,
+and PeerLink returned to its match-idle view at frame 8008 without advancing.
+These are observed 11.1.1 stalls. The traces do not show the exact pending
+asset or establish that every later slowdown has the same cause.
+
+The 11.2 engine references `DT_PreloadingInMatch`, `DT_PreloadingInMatchCommon`
+and `DT_ResidentMatchUserWidget`. The corresponding package IDs are in the
+verified 11.1.1 `pc1000_mobile_and.utoc` and absent from the three 11.2
+install-time indexes checked. The previously observed EnvironmentPreview
+package gave the expected positive control for the index lookup. Static
+analysis of the 11.2 calls at 0x3b2501c and 0x3b2532c shows the two preload
+tables passed to the same loader, which registers the loaded object only on
+success. The indexes do not identify the complete 11.2 download set or
+establish which request first fails during a real halftime.
+
+Build the isolated APK and instrumentation with
+`-PengineHostTestBuild=true -PnaturalHalftimeTest=true` to test the
+automatic transition. This disables the experimental halftime handoff and
+automatic Continue on both sides. Run the two-engine automation with
+`halftimeProbe=true`. The natural check requires both engines to be playable
+again, advance at least 600 command frames after resumption, and record at
+least eight distinct matching checksums after the break. The result marker is
+`UPDATED_PAIR_NATURAL_HALFTIME_VERIFIED`. It is separate from the earlier
+frame-only restart marker. The build passed 233 JVM tests and the startup and
+loopback instrumentation tests on a fresh Android 15 guest with 11.2.0.
+Those startup tests did not play a match.

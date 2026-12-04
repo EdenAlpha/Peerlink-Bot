@@ -68,6 +68,9 @@ target_link_libraries(peerlinkbackend c++_shared log android dl)
 
 if (PEERLINK_ENGINE_LAB)
     target_compile_definitions(peerlinkbackend PRIVATE "$<$<CONFIG:Debug>:PEERLINK_ENGINE_LAB=1>")
+    if (PEERLINK_NATURAL_HALFTIME_TEST)
+        target_compile_definitions(peerlinkbackend PRIVATE "$<$<CONFIG:Debug>:PEERLINK_NATURAL_HALFTIME_TEST=1>")
+    endif()
 endif()
 
 # The diagnostic APK needs run-as and symbols. Optimize PeerLink's native

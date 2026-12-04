@@ -10,6 +10,12 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val engineHostTestBuild = providers.gradleProperty("engineHostTestBuild").orNull == "true"
+val naturalHalftimeTest = providers.gradleProperty("naturalHalftimeTest").orNull == "true"
+require(!naturalHalftimeTest || engineHostTestBuild) {
+    "naturalHalftimeTest requires the isolated engineHostTestBuild"
+}
+
 android {
     namespace = "com.peerlink.app"
     compileSdk = 36
@@ -22,6 +28,7 @@ android {
         versionCode = 104
         versionName = "5.0.100"
         buildConfigField("boolean", "UPDATED_ENGINE_ROOM_LAB", "false")
+        buildConfigField("boolean", "NATURAL_HALFTIME_TEST", "false")
         buildConfigField("String", "SOURCE_COMMIT", "\"${providers.environmentVariable("GITHUB_SHA").orElse("local").get()}\"")
         // User-facing name, kept separate from applicationId so existing installs keep their data.
         resValue("string", "app_displayed_name", "PeerLink")
@@ -33,9 +40,10 @@ android {
         externalNativeBuild {
             cmake {
                 arguments += "-DANDROID_STL=c++_shared"
-                if (providers.gradleProperty("engineHostTestBuild").orNull == "true") {
+                if (engineHostTestBuild) {
                     arguments += "-DPEERLINK_ENGINE_LAB=ON"
                 }
+                arguments += "-DPEERLINK_NATURAL_HALFTIME_TEST=${if (naturalHalftimeTest) "ON" else "OFF"}"
             }
         }
         ndk {
@@ -59,8 +67,9 @@ android {
         }
         debug {
             isDebuggable = true
-            if (providers.gradleProperty("engineHostTestBuild").orNull == "true") {
+            if (engineHostTestBuild) {
                 buildConfigField("boolean", "UPDATED_ENGINE_ROOM_LAB", "true")
+                buildConfigField("boolean", "NATURAL_HALFTIME_TEST", naturalHalftimeTest.toString())
                 applicationIdSuffix = ".enginetest"
                 versionNameSuffix = "-engine-test"
                 resValue("string", "app_displayed_name", "PeerLink Test")
@@ -68,7 +77,7 @@ android {
         }
     }
 
-    if (providers.gradleProperty("engineHostTestBuild").orNull == "true") {
+    if (engineHostTestBuild) {
         signingConfigs.getByName("debug").storeFile =
             file("${System.getProperty("user.home")}/.android/peerlink-engine-test.keystore")
     }

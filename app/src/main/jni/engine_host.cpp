@@ -2172,8 +2172,10 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeEnableH
 #ifdef PEERLINK_ENGINE_LAB
     if (peerlink_engine_version() == PEERLINK_ENGINE_1120 && !peerlink_install_intro_handoff_lab(g_base))
         return JNI_FALSE;
+#ifndef PEERLINK_NATURAL_HALFTIME_TEST
     if (peerlink_engine_version() == PEERLINK_ENGINE_1120 && !peerlink_install_halftime_handoff_lab(g_base))
         return JNI_FALSE;
+#endif
 #endif
     return peerlink_install_null_client_rhi(g_base, missing_match_resources == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
 }
@@ -3073,7 +3075,9 @@ static jint advance_updated_match_lab(JNIEnv *env, jobject self, jlong base, jbo
     {
         TaskLock lock;
         if (!lock.manager) return -2;
+#ifndef PEERLINK_NATURAL_HALFTIME_TEST
         peerlink_halftime_handoff_poll_lab(g_base);
+#endif
         const auto model = *reinterpret_cast<const uintptr_t *>(g_base + 0xa877750);
         if (model && *reinterpret_cast<const uint8_t *>(model + 0x7f2)) return -201;
     }
