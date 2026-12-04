@@ -1200,7 +1200,10 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSetupMa
         if (result > 0) {
             g_match_stage = 1;
 #ifdef PEERLINK_ENGINE_LAB
-            if (updated) g_lab_drive_match = true;
+            if (updated) {
+                peerlink_clear_current_restart();
+                g_lab_drive_match = true;
+            }
 #endif
             g_squad_path = squad_path;
             g_match_context_path = context_path;
@@ -1415,6 +1418,7 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
                 state[26] = 1;
             }
             if (g_lab_pre_menu_queued) read_lab_pitch(state);
+            if (g_lab_pre_menu_queued && state[8] != 17) peerlink_clear_current_restart();
             if (g_lab_pre_menu_queued && state[8] == 21)
                 state[32] = peerlink_halftime_menu_state(g_base);
             if (g_lab_pre_menu_queued && state[8] == 17) {

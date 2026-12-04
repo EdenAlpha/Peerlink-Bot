@@ -765,3 +765,29 @@ direct world is absent; the eight-sample cache assertion still failed. The
 previous-frame value must not be silently relabelled as the current frame.
 A read-only observation after the original frame increment is the next
 experiment; no performance or gameplay improvement is claimed yet.
+
+A further independent observation sampled the original no-argument helper
+called immediately after the command-frame increment. Across 495 matching
+before/after observations from the two disposable engines, the world
+fields and cursor slots were present and unchanged, with no observer errors.
+This supports trying a separate, current-frame capture at that call site; it
+does not prove the complete match or set-piece behavior. The existing
+pre-dispatch history remains separate for mismatch diagnostics. The new
+current-frame path is guarded to the 11.2 lab, verifies the original call and
+increment instructions at runtime, preserves the original helper result,
+and refuses absent or mismatched frame observations. Device testing of this
+implementation is still required.
+
+The lab was then changed to capture a compact separate current-frame record
+after the verified increment. The original pre-dispatch trace is unchanged
+and still freezes on a mismatch. The snapshot accepts only an exact current
+controller/frame match and clears the record when leaving live play. Native
+unit tests check the old/new layouts, wrong controller/frame, absent world,
+clearing, and a frozen mismatch trace. The Android lab build and 231 unit
+tests passed. On the disposable phone, both engines reached kickoff and the
+bot's snapshot used the current-frame record when its direct restart read
+was unavailable in eight distinct frames. A separate Frida observer inside
+the original helper captured three corresponding frames: restart decision
+and selected player agreed in all three, with zero mismatches. This was an
+opening-kickoff observation, not a proof for every free kick or full match.
+A longer automatic-play observation is pending.

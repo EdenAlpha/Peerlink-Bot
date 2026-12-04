@@ -89,12 +89,17 @@ int main(int argc, char **argv) {
     for (unsigned frame = 681; frame <= 1081; ++frame) {
         write_field(controller + 0x30, frame);
         write_field(world + 0x3324, frame - 1);
-        peerlink_record_restart_frame(base, controller, decoded, 0);
+        peerlink_record_restart_frame(base, controller, decoded);
         if (frame == 681) {
             PeerlinkRestartFrame sample{};
-            assert(peerlink_restart_state_for_frame(controller, frame, &sample));
-            assert(sample.phase == 3 && sample.kind == 5 && sample.side == 1);
-            assert(sample.selectedPlayer == (current ? 9U : 255U));
+            // A pre-dispatch diagnostic frame is not a current-frame sample.
+            assert(!peerlink_restart_state_for_frame(controller, frame, &sample));
+            peerlink_record_current_restart(base, controller, 0);
+            assert(peerlink_restart_state_for_frame(controller, frame, &sample) == current);
+            if (current) {
+                assert(sample.phase == 3 && sample.kind == 5 && sample.side == 1);
+                assert(sample.selectedPlayer == 9U);
+            }
             assert(!peerlink_restart_state_for_frame(controller + 8, frame, &sample));
             assert(!peerlink_restart_state_for_frame(controller, frame + 1, &sample));
         }
@@ -105,6 +110,19 @@ int main(int argc, char **argv) {
     peerlink_record_restart_comparison(1080, 26861, 27220);
     PeerlinkRestartFrame frozenSample{};
     assert(!peerlink_restart_state_for_frame(controller, 1081, &frozenSample));
+    // A frozen mismatch trace must not recycle an older frame as current.
+    peerlink_record_current_restart(base, controller, 0);
+    assert(peerlink_restart_state_for_frame(controller, 1081, &frozenSample) == current);
+    if (current) {
+        write_field(root + 0x4d0, uintptr_t(0));
+        peerlink_record_current_restart(base, controller, 0);
+        assert(!peerlink_restart_state_for_frame(controller, 1081, &frozenSample));
+        write_field(root + 0x4d0, world);
+        peerlink_record_current_restart(base, controller, 0);
+        assert(peerlink_restart_state_for_frame(controller, 1081, &frozenSample));
+        peerlink_clear_current_restart();
+        assert(!peerlink_restart_state_for_frame(controller, 1081, &frozenSample));
+    }
     write_field(controller + 0x30, 1082U);
     peerlink_record_restart_frame(base, controller, decoded);
     peerlink_record_restart_comparison(1107, 23603, 23284);

@@ -64,14 +64,29 @@ void observe_restart_dispatch(uintptr_t controller, uintptr_t slots, uintptr_t p
     // The previous call has assembled this frame's decoded slots. The original
     // dispatch still chooses which commands to act on and runs exactly once.
     const int saved_errno = errno;
-    // The updated game's cursor table can be temporarily unavailable to the
-    // app thread. Capture the engine's own local-pad choice on this frame.
-    const uint32_t localPad = peerlink_engine_version() == PEERLINK_ENGINE_1120 ?
-        native<uint32_t (*)()>(0x845bb84)() : UINT32_MAX;
-    peerlink_record_restart_frame(image_base, controller, slots, localPad);
+    peerlink_record_restart_frame(image_base, controller, slots);
     errno = saved_errno;
     native<void (*)(uintptr_t, uintptr_t, uintptr_t)>(frame_hooks->restart)(controller, slots, participants);
 }
+
+#ifdef PEERLINK_ENGINE_LAB
+// The pinned 11.2 caller keeps its controller in x19. It has incremented the
+// frame immediately before calling 0x716f3bc, a no-argument native getter.
+// Preserve that getter's result and errno; collect only read-only state.
+extern "C" __attribute__((used, noinline))
+uint32_t peerlink_observe_current_frame_impl(uintptr_t controller) {
+    const uint32_t result = native<uint32_t (*)()>(0x716f3bc)();
+    const int saved_errno = errno;
+    const uint32_t pad = native<uint32_t (*)()>(0x845bb84)();
+    peerlink_record_current_restart(image_base, controller, pad);
+    errno = saved_errno;
+    return result;
+}
+
+__attribute__((naked)) void observe_current_frame() {
+    __asm__ volatile("mov x0, x19\nb peerlink_observe_current_frame_impl");
+}
+#endif
 
 extern "C" __attribute__((used, noinline))
 void peerlink_observe_ball_placement_impl(uintptr_t ball, uintptr_t position, uintptr_t orientation,
@@ -445,12 +460,31 @@ void peerlink_observe_match_frames(uintptr_t base) {
     bool checks_installed = false, ball_installed = false, restart_installed = false;
     peerlink::CodePatchFailure failure{"instruction_check", 0, 0};
     peerlink::CodePatchFailure restart_failure = failure;
+#ifdef PEERLINK_ENGINE_LAB
+    constexpr std::array<uint32_t, 4> frame_increment{
+        0xb9403268, 0xb9002a7f, 0x11000508, 0xb9003268,
+    };
+    const bool current_verified = version == PEERLINK_ENGINE_1120 && restart_verified &&
+        !std::memcmp(reinterpret_cast<const void *>(base + 0x716ea6c), frame_increment.data(), sizeof(frame_increment)) &&
+        original_call(0x716ea7c, 0x716f3bc) &&
+        *reinterpret_cast<const uint32_t *>(base + 0x716ea80) == 0xb9003660;
+    bool current_installed = false;
+    peerlink::CodePatchFailure current_failure = failure;
+    const std::array<Thunk, 5> thunks{{
+        {0x58000050, 0xd61f0200, reinterpret_cast<uintptr_t>(&observe_comparison)},
+        {0x58000050, 0xd61f0200, reinterpret_cast<uintptr_t>(&observe_checksum)},
+        {0x58000050, 0xd61f0200, reinterpret_cast<uintptr_t>(&observe_ball_placement)},
+        {0x58000050, 0xd61f0200, reinterpret_cast<uintptr_t>(&observe_restart_dispatch)},
+        {0x58000050, 0xd61f0200, reinterpret_cast<uintptr_t>(&observe_current_frame)},
+    }};
+#else
     const std::array<Thunk, 4> thunks{{
         {0x58000050, 0xd61f0200, reinterpret_cast<uintptr_t>(&observe_comparison)},
         {0x58000050, 0xd61f0200, reinterpret_cast<uintptr_t>(&observe_checksum)},
         {0x58000050, 0xd61f0200, reinterpret_cast<uintptr_t>(&observe_ball_placement)},
         {0x58000050, 0xd61f0200, reinterpret_cast<uintptr_t>(&observe_restart_dispatch)},
     }};
+#endif
     if ((check_verified || ball_verified || restart_verified) && page_size >= 4096 && page_size <= 65536) {
         constexpr uintptr_t range = 1 << 27;
         const uintptr_t first = base + hooks.ball_call;
@@ -466,6 +500,9 @@ void peerlink_observe_match_frames(uintptr_t base) {
             const uint32_t checksum = branch_link(base + hooks.checksum_call, entry + sizeof(Thunk));
             const uint32_t ball = branch_link(base + hooks.ball_call, entry + 2 * sizeof(Thunk));
             const uint32_t restart = branch_link(base + hooks.restart_call, entry + 3 * sizeof(Thunk));
+#ifdef PEERLINK_ENGINE_LAB
+            const uint32_t current = current_verified ? branch_link(base + 0x716ea7c, entry + 4 * sizeof(Thunk)) : 0;
+#endif
             const bool checks_in_range = check_verified && compare && checksum;
             const bool ball_in_range = ball_verified && ball;
             if (checks_in_range == check_verified && ball_in_range == ball_verified) {
@@ -491,6 +528,12 @@ void peerlink_observe_match_frames(uintptr_t base) {
                         restart_installed = peerlink::replace_executable_bytes(base + hooks.restart_call,
                             &restart, sizeof(restart), &restart_failure);
                     }
+#ifdef PEERLINK_ENGINE_LAB
+                    if (restart_installed && current_verified && current) {
+                        current_installed = peerlink::replace_executable_bytes(base + 0x716ea7c,
+                            &current, sizeof(current), &current_failure);
+                    }
+#endif
                 } else {
                     failure = {"observer_execute", errno, static_cast<size_t>(page_size)};
                     restart_failure = failure;
@@ -509,6 +552,13 @@ void peerlink_observe_match_frames(uintptr_t base) {
     peerlink_restart_journal("RESTART_TRACE_OBSERVER schema=1 installed=%u comparator=%u operation=%s errno=%d",
         unsigned(restart_installed), unsigned(checks_installed),
         restart_installed ? "none" : restart_failure.operation, restart_failure.error);
+#ifdef PEERLINK_ENGINE_LAB
+    if (version == PEERLINK_ENGINE_1120) {
+        peerlink_restart_journal("RESTART_CURRENT_OBSERVER installed=%u verified=%u operation=%s errno=%d",
+            unsigned(current_installed), unsigned(current_verified),
+            current_installed ? "none" : current_failure.operation, current_failure.error);
+    }
+#endif
     if (version == PEERLINK_ENGINE_1111) install_scene_observers(base, page_size);
     else peerlink_journal("MATCH_SCENE_OBSERVERS operation=scene_layout_unverified version=%d", version);
     errno = saved_errno;

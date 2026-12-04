@@ -1171,7 +1171,7 @@ class UpdatedEngineStartupPhoneTest {
                     "cache=${s[98]} latest=${s[101]} world=${s[102]} sameController=${s[103]} count=${s[104]}")
                 nextReport = SystemClock.elapsedRealtime() + 3000
             }
-            if (s.size >= 105 && s[8] == 17L && s[98] == 1L && s[99] >= 0 && seen.add(s[30])) {
+            if (s.size >= 105 && s[8] == 17L && s[96] == 2L && s[98] == 1L && s[99] >= 0 && seen.add(s[30])) {
                 Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_CACHE_SAMPLE frame=${s[30]} " +
                     "side=${s[35]} restart=${s[99]} selected=${s[100]} selectedSource=2 source=${s[96]}")
                 if (seen.size >= 8) {

@@ -132,6 +132,24 @@ assert branch_target(0x845bb8c, new.words(0x845bb8c, 1)[0]) == 0x68c3c40
 assert new.words(0x845bb90, 2) == (0x71000c1f, 0x1a8083e0)
 print("Updated frame observer uses the original 24-slot local-pad selection.")
 
+# Both original command drivers advance the controller's +0x30 frame only
+# after dispatch. The following call is therefore the earliest pinned point
+# in this routine where an observer could see the next frame number. Runtime
+# observation is still needed to prove which world data exists at that point.
+for image, start, helper in ((old, 0x70180d8, 0x7018a28), (new, 0x716ea6c, 0x716f3bc)):
+    assert image.words(start, 4) == (0xb9403268, 0xb9002a7f, 0x11000508, 0xb9003268)
+    assert branch_target(start + 0x10, image.words(start + 0x10, 1)[0]) == helper
+    assert image.words(start + 0x14, 1) == (0xb9003660,)
+# The 11.2 helper is a no-argument lookup: it fetches the simulation global
+# itself before using the returned pointer. Its w0 result is stored by the
+# caller. This pins the wrapper's calling convention as well as its call site.
+assert new.words(0x716f3bc, 2) == (0xa9bf7bfd, 0x910003fd)
+assert branch_target(0x716f3c4, new.words(0x716f3c4, 1)[0]) == 0x716e088
+assert branch_target(0x716e090, new.words(0x716e090, 1)[0]) == 0x6ae26e8
+assert new.words(0x716e098, 1) == (0x17e92035,)  # tail branch to 0x6bb616c
+assert new.words(0x6ae26f0, 2) == (0xf9400100, 0xd65f03c0)
+print("Old and updated dispatchers both advance the command frame after dispatch.")
+
 # The old and updated possession readers follow the same ball-context pointer
 # and expose the same player-index field at +0x28780.
 assert old.words(0x699245c, 2) == new.words(0x6ae5368, 2) == (0xf9400800, 0xd65f03c0)
