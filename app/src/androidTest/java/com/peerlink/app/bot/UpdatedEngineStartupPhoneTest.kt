@@ -1078,12 +1078,24 @@ class UpdatedEngineStartupPhoneTest {
         fun connected(a: LongArray, b: LongArray) = (2..4).all { a[it] == 4L && b[it] == 4L }
         fun displacement(a: LongArray, b: LongArray) = maxOf(kotlin.math.abs(a[12] - b[12]), kotlin.math.abs(a[14] - b[14]))
         fun fields(s: LongArray) = "phase=${s[8]} ball=${s[11]},${s[12]},${s[13]},${s[14]},${s[15]} " +
-            "frame=${s[30]} channels=${s[2]},${s[3]},${s[4]} modelError=${s[7]} reason=${s[23]} " +
-            "ready=${s[29]} cursor=${s.getOrElse(37) { 0 }} side=${s.getOrElse(35) { -1 }} selected=${s.getOrElse(36) { -1 }} reportedOwner=${s.getOrElse(38) { -2 }} " +
+            "frame=${s.getOrElse(30) { -1 }} channels=${s[2]},${s[3]},${s[4]} modelError=${s[7]} reason=${s.getOrElse(23) { -1 }} " +
+            "ready=${s.getOrElse(29) { 0 }} cursor=${s.getOrElse(37) { 0 }} side=${s.getOrElse(35) { -1 }} selected=${s.getOrElse(36) { -1 }} reportedOwner=${s.getOrElse(38) { -2 }} " +
             "selectedPos=${s.getOrElse(39) { Long.MIN_VALUE }},${s.getOrElse(40) { Long.MIN_VALUE }} " +
             "ownerPos=${s.getOrElse(41) { Long.MIN_VALUE }},${s.getOrElse(42) { Long.MIN_VALUE }}"
         fun report(label: String, a: LongArray, b: LongArray) =
             Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_IN_PLAY_$label A[${fields(a)}] B[${fields(b)}]")
+        fun nearestPlayer(s: LongArray): String {
+            if (s.size < 87 || s[11] != 1L) return "unavailable"
+            var nearest = -1
+            var distance = Double.POSITIVE_INFINITY
+            for (player in 0 until 22) {
+                val x = s[43 + 2 * player]; val z = s[44 + 2 * player]
+                if (x == Long.MIN_VALUE || z == Long.MIN_VALUE) continue
+                val d = kotlin.math.hypot((x - s[12]).toDouble(), (z - s[14]).toDouble())
+                if (d < distance) { nearest = player; distance = d }
+            }
+            return if (nearest < 0) "unavailable" else "$nearest,${distance.toLong()}"
+        }
 
         val deadline = SystemClock.elapsedRealtime() + 120_000
         var sawKickoff = false
@@ -1139,7 +1151,27 @@ class UpdatedEngineStartupPhoneTest {
                                     displacement(afterB, before.second) >= 300 && afterA[30] == afterB[30] &&
                                     displacement(afterA, afterB) <= 100) {
                                     report("INPUT_AND_BALL_MOVED", afterA, afterB)
-                                    Thread.sleep(750)
+                                    // Follow the ball rather than treating motion alone as a pass.
+                                    // A nearby player is only a positional observation, not
+                                    // proof that the game assigned possession to that player.
+                                    val followUntil = SystemClock.elapsedRealtime() + 10_000
+                                    var nextFollow = 0L
+                                    while (SystemClock.elapsedRealtime() < followUntil) {
+                                        val (followA, followB) = snapshotPair()
+                                        if (!connected(followA, followB)) {
+                                            report("FOLLOW_CHANNEL_STOP", followA, followB)
+                                            error("In-play result inconclusive: a match channel stopped during the follow-up")
+                                        }
+                                        val time = SystemClock.elapsedRealtime()
+                                        if (time >= nextFollow && playable(followA) && playable(followB) &&
+                                            followA[30] == followB[30] && displacement(followA, followB) <= 100) {
+                                            Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_IN_PLAY_FOLLOW " +
+                                                "frame=${followA[30]} ball=${followA[12]},${followA[13]},${followA[14]} " +
+                                                "speed=${followA[15]} nearestPlayer=${nearestPlayer(followA)}")
+                                            nextFollow = time + 500
+                                        }
+                                        Thread.sleep(100)
+                                    }
                                     error("In-play result needs command verification; motion alone does not prove a pass")
                                 }
                                 Thread.sleep(100)

@@ -635,3 +635,19 @@ The post-kickoff input observation is still explicitly inconclusive if it
 sees only a press and matching ball motion. A successful pass requires further
 action semantics or a controlled comparison. This is a lab test only; it
 does not enable the production 11.2 guard or establish normal gameplay.
+
+The revised post-kickoff probe ran on the disposable ARM64 phone. Both
+engines recorded the same automatic kickoff command at frame 643, with the
+same bytes as the preceding no-input control. After the ball stopped, the
+home engine reported selected player 9 about 0.49 metres from the ball; the
+candidate check also required all 22 players and no close competitor. At
+frame 899 the probe sent one button-96 press. The original game input code
+read the pressed button at frame 900. Both engines then decoded an identical
+second kind-58 command at frame 903 and observed the same ball position at
+frame 908, moving at approximately 12.1 metres per second. The previous
+no-input run did not record a second kind-58 command and its ball remained
+stationary through frame 2281. This is stronger evidence of an input-driven
+action than the initial kickoff-only test. It does not independently prove
+the semantic meaning of kind 58 or that a teammate received a pass, and it
+is not a normal stock-game match. The instrumentation intentionally reports
+an inconclusive result until that additional evidence is available.
