@@ -1072,3 +1072,11 @@ check, the disposable phone reran the actual Create Room button test. The UI
 showed a nonempty server room number and the bot reached the waiting-for-a-
 game state. The test reported OK. No stock eFootball opponent joined in this
 check, and the test app continues to use some staged 11.1.1 resources.
+
+A second app-only run, again with external observers stopped, also passed the
+600-frame post-halftime check. The sampled break was at frame 6,056 and both
+engines advanced to frame 6,656. The game's verified bot-side checksum observer
+recorded 22 comparisons after the break, all equal (frames 6,075 through
+6,642). This repeat used the same previously staged resources and two lab
+engines; it is not a stock-game interoperability or full-match result. The
+filtered output is `peerlink-1120-halftime-lab/halftime11-app-only-summary.txt`.
