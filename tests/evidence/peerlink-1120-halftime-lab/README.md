@@ -24,3 +24,7 @@ absence in that run is not known. A later clean-file experiment 23 captured
 the transition request and the completion check stuck at zero in both engines;
 no completion-handler call was observed before the driver stopped. See
 `resume-path-clean-summary.txt` for the recorded limits.
+
+Experiment 24 crashed in the external Frida observer rather than providing a
+valid halftime outcome. The observer was simplified before any further use;
+see `halftime24-observer-crash.txt`.

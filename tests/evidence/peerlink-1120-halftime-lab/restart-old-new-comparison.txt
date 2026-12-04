@@ -1,0 +1,14 @@
+Pinned 11.1.1 and 11.2 binaries: comparison of the game function that ticks
+the transition substates after the original engine begins resuming.
+
+11.1.1 function entry 0x6a49330; 11.2 entry 0x6b9b074. Across the 65
+ARM64 instructions up to and including the return, 58 machine words are
+identical. The seven differences are five direct-call relative addresses
+and the ADRP/ADD pair for a relocated jump table. Manual disassembly of the
+corresponding code shows the same four-stage dispatch, request event
+0x1050023, wait for the completion predicate, and final call clearing the
+byte at match+0x148. The corresponding completion check reads match+0x141
+in each binary. This establishes a structural similarity in this function,
+not equality of all called functions, jump-table contents, assets, or the
+surrounding PeerLink integrations. It does not identify the missing producer
+of the 0x1050024 completion event.

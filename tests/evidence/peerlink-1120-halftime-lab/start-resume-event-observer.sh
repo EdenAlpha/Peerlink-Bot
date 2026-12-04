@@ -16,27 +16,20 @@ function arm() {
    try {
     const m=match(); if (m.isNull() || !args[0].equals(m) || args[2].isNull()) return;
     this.event=args[2].readU32(); events.set(this.threadId,this.event);
+    if(this.event===0x1050023 || this.event===0x1050024)
+     send({kind:'resume-event-received',event:this.event,phase:ph(m),caller:this.returnAddress.sub(base).toString()});
    } catch (_) {}
   },
   onLeave() { if(this.event!==undefined) events.delete(this.threadId); }
  });
- for (const [offset,index] of [[0x8461a38,1],[0x6abb160,1],[0x6abb1c8,1],[0x6acb6f8,2],[0x6acdd60,2]]) {
+ for (const [offset,index] of [[0x8461a38,1],[0x6acdd60,2]]) {
   Interceptor.attach(base.add(offset), {
    onEnter(args) {
     try {
      const event=args[index].toUInt32();
-     let embedded=0;
-     if(event===0x1060001) {
-      const payloadIndex=(offset===0x6abb160 || offset===0x6abb1c8) ? 2 : ((offset===0x6acb6f8) ? 3 : -1);
-      if(payloadIndex>=0 && !args[payloadIndex].isNull() && args[payloadIndex+1].toUInt32()>=4) embedded=args[payloadIndex].readU32();
-     }
-     if(![0x1050023,0x1050024].includes(event) && ![0x1050023,0x1050024].includes(embedded)) return;
+     if(![0x1050023,0x1050024].includes(event)) return;
      const m=match(), phase=m.isNull() ? -1 : ph(m);
-     const stack=Thread.backtrace(this.context,Backtracer.ACCURATE).slice(0,10).map(a => {
-      const owner=Process.findModuleByAddress(a);
-      return owner && owner.name===mod.name ? a.sub(base).toString() : null;
-     });
-     send({kind:'resume-event-sender',event,embedded,phase,site:'0x'+offset.toString(16),caller:this.returnAddress.sub(base).toString(),stack});
+     send({kind:'resume-event-sender',event,phase,site:'0x'+offset.toString(16),caller:this.returnAddress.sub(base).toString()});
     } catch (_) {}
    }
   });

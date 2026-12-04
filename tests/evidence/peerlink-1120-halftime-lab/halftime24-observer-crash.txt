@@ -1,0 +1,12 @@
+Experiment 24, 11.2 two-engine lab, saved 30-file set, experimental halftime
+handoff enabled: both test processes terminated with SIGSEGV at the halftime
+transition. Both tombstone backtraces start inside memfd:frida-agent-64.so
+and remain in the tracing agent for the top 13 frames. This is therefore an
+observer crash, and the run cannot establish whether the same match would
+have resumed without the observer. It is not a report of the user's phone.
+
+This run added overlapping event hooks, dynamic event payload dereferencing,
+and unwinding in the dispatcher while restarting one observer mid-match. The
+specific offending operation is not established. The next observer removes
+payload dereferencing and backtraces, avoids the overlapping hooks, and starts
+before the match. Treat the next run as experimental as well.
