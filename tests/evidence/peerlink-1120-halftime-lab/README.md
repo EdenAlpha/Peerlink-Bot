@@ -46,3 +46,6 @@ recorded these calls through the driver failure. See
 
 Experiment 29 repeated the resource-backed control and captured the actual
 StartDemo argument on both sides. See `resume-demo-working-repeat-summary.txt`.
+
+Experiment 30 failed before kickoff while the external tool was attaching.
+See `halftime30-attach-failure.txt`; it is not a gameplay or fix result.

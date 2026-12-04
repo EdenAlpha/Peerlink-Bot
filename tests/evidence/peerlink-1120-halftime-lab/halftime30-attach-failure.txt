@@ -1,0 +1,9 @@
+Experiment 30 attempted a disposable, mutating test of the game's own
+restart-task APIs on a clean-file setup. The external Frida attachment timed
+out during app startup, and Android reported an ANR for the test package.
+The instrumentation runner reported 'shortMsg=Process crashed' before
+kickoff; the task experiment did not report arming or invoking game APIs.
+The exact cause of the ANR is not established. This run supplies no result
+about halftime, the intervention, the user's phone or production behavior.
+A later attempt should attach only after the match has begun and must still
+confirm that both observers arm before interpreting a result.
