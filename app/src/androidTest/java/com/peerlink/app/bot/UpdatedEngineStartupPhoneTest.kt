@@ -361,7 +361,7 @@ class UpdatedEngineStartupPhoneTest {
                     assertNull("Snapshot accepted a different engine base", labSnapshot(base + 4))
                     repeat(3) {
                         val state = requireNotNull(labSnapshot(base)) { "Updated connection snapshot was unavailable" }
-                        assertEquals(35, state.size)
+                        assertTrue("Updated snapshot is missing the lab control fields", state.size >= 38)
                         assertTrue("Updated engine was not running", state[0] >= 1)
                         assertEquals("Unsupported SDK verdict must stay unavailable", -1L, state[1])
                         assertTrue("Invalid session state", state[2] >= 0)
@@ -389,7 +389,7 @@ class UpdatedEngineStartupPhoneTest {
                         assertEquals("Second engine did not prepare network I/O", 1, otherIo)
                         assertTrue("Second engine rejected synthetic session input", EngineHost.openSession(firstUid, timestamp))
                         val otherState = EngineHost.snapshot().values
-                        assertEquals(35, otherState.size)
+                        assertTrue("Second updated snapshot is missing the lab control fields", otherState.size >= 38)
                         assertTrue("The second engine stopped", EngineHost.isReady)
                         assertTrue("The first engine stopped", labApplicationReady(base))
                         Log.i("PeerlinkUpdatedEngineTest", "UPDATED_TWO_ENGINES_SESSION_INPUT_READY")
