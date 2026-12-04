@@ -392,6 +392,17 @@ void read_lab_pitch(jlong *state) {
     }
     state[11] = std::abs(p[0]) <= 60 && std::abs(p[2]) <= 42;
     state[15] = static_cast<jlong>(std::sqrt(v[0]*v[0] + v[1]*v[1] + v[2]*v[2]) * 1000);
+    // Same original possession lookup used by the 11.1 tactical reader.
+    auto possession = entry<uintptr_t (*)(uintptr_t)>(0x741d46c)(balls + 0x58);
+    if (!possession) {
+        const auto sim = entry<uintptr_t (*)()>(0x6ae26e8)();
+        if (sim) possession = entry<uintptr_t (*)(uintptr_t)>(0x7420af4)(sim);
+    }
+    if (possession) {
+        const auto index = *entry<const uint32_t *(*)(uintptr_t)>(0x6cb417c)(possession);
+        if (index < 22) state[38] = index;
+        else if (index == 255) state[38] = -1; // Confirmed loose ball, not unknown.
+    }
 }
 
 uintptr_t g_lab_observed_roster = 0;
@@ -1296,14 +1307,15 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
         // The lab has a bounded read of the pinned match and input objects.
         // It does not invoke the older tactical or lifecycle readers.
         if (!valid(base) || g_match_stage) return nullptr;
-        // The extra three values are test-only observations of the original
-        // local controller's side and player-selection chain.
-        jlong state[38]{};
+        // The extra values are test-only observations of the original local
+        // controller's side, player-selection chain and ball possession.
+        jlong state[39]{};
         state[1] = -1;
         state[17] = -1;
         state[18] = -1;
         state[35] = -1;
         state[36] = -1;
+        state[38] = -2; // Possession unavailable is distinct from a loose ball.
         {
             TaskLock lock;
             if (!lock.manager) return nullptr;
@@ -1380,8 +1392,8 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
             }
             state[33] = peerlink_game_thread_tid();
         }
-        jlongArray result = env->NewLongArray(38);
-        if (result) env->SetLongArrayRegion(result, 0, 38, state);
+        jlongArray result = env->NewLongArray(39);
+        if (result) env->SetLongArrayRegion(result, 0, 39, state);
         return result;
     }
 #endif

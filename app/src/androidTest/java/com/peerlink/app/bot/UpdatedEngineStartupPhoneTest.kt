@@ -763,6 +763,8 @@ class UpdatedEngineStartupPhoneTest {
                                                                                                 assertTrue("The lab room does not allow controllers", authenticatedRoom?.controllersAllowed == true)
                                                                                                 if (args.getString("passNegativeControl") == "true")
                                                                                                     observeOpeningWithoutPass(base)
+                                                                                                else if (args.getString("passInPlay") == "true")
+                                                                                                    probePassAfterKickoff(base)
                                                                                                 else probeOpeningPass(base)
                                                                                             }
                                                                                         }
@@ -1025,6 +1027,93 @@ class UpdatedEngineStartupPhoneTest {
         }
         Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_CONTROL_COMPLETE " +
             "movedA=$movedA movedB=$movedB missingA=$missingA missingB=$missingB peakA=$peakA peakB=$peakB")
+    }
+
+    // Move the experiment past the automatic kickoff. Only send a press when
+    // the original game reports that a selected local player owns the ball.
+    private fun probePassAfterKickoff(base: Long) {
+        fun snapshotPair() = requireNotNull(labSnapshot(base)) to EngineHost.snapshot().values
+        fun playable(s: LongArray) = s.size >= 39 && s[8] == 17L && s[9] == 54L && s[10] == 22L && s[11] == 1L
+        fun connected(a: LongArray, b: LongArray) = (2..4).all { a[it] == 4L && b[it] == 4L }
+        fun displacement(a: LongArray, b: LongArray) = maxOf(kotlin.math.abs(a[12] - b[12]), kotlin.math.abs(a[14] - b[14]))
+        fun localOwner(s: LongArray) = s.size >= 39 && s[29] == 1L && s[37] == 1L &&
+            s[35] in 0L..1L && s[36] in 0L..21L && s[36] / 11 == s[35] && s[38] == s[36]
+        fun fields(s: LongArray) = "phase=${s[8]} ball=${s[11]},${s[12]},${s[13]},${s[14]},${s[15]} " +
+            "frame=${s[30]} side=${s.getOrElse(35) { -1 }} selected=${s.getOrElse(36) { -1 }} owner=${s.getOrElse(38) { -2 }}"
+        fun report(label: String, a: LongArray, b: LongArray) =
+            Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_IN_PLAY_$label A[${fields(a)}] B[${fields(b)}]")
+
+        val deadline = SystemClock.elapsedRealtime() + 120_000
+        var sawKickoff = false
+        var stableSince = 0L
+        var anchor: Pair<LongArray, LongArray>? = null
+        var nextReport = 0L
+        var nextProbe = 0L
+        while (SystemClock.elapsedRealtime() < deadline) {
+            val pair = snapshotPair()
+            val (a, b) = pair
+            val now = SystemClock.elapsedRealtime()
+            check(connected(a, b)) { "In-play test inconclusive: a match channel stopped" }
+            if (now >= nextReport) { report("WAIT", a, b); nextReport = now + 5000 }
+            if (playable(a) && playable(b)) {
+                if (maxOf(kotlin.math.abs(a[12]), kotlin.math.abs(a[14])) >= 2000 &&
+                    maxOf(kotlin.math.abs(b[12]), kotlin.math.abs(b[14])) >= 2000) sawKickoff = true
+                val atRest = a[15] < 150 && b[15] < 150
+                val old = anchor
+                if (sawKickoff && atRest && (old == null || displacement(a, old.first) <= 100 && displacement(b, old.second) <= 100)) {
+                    if (stableSince == 0L) { stableSince = now; anchor = pair }
+                } else {
+                    stableSince = 0L
+                    anchor = null
+                }
+                val side = when {
+                    localOwner(a) -> "home"
+                    localOwner(b) -> "away"
+                    else -> null
+                }
+                if (side != null && stableSince != 0L && now - stableSince >= 8000 && now >= nextProbe) {
+                    nextProbe = now + 1000
+                    val enumerated = if (side == "home") labProbeController(base) else EngineHost.probeController()
+                    if (enumerated) {
+                        val before = snapshotPair()
+                        val local = if (side == "home") before.first else before.second
+                        if (connected(before.first, before.second) && playable(before.first) && playable(before.second) &&
+                            before.first[15] < 150 && before.second[15] < 150 && localOwner(local)) {
+                            report("READY_$side", before.first, before.second)
+                            val send: (Boolean) -> Boolean = if (side == "home")
+                                { down -> labPass(base, down) } else { down -> EngineHost.passLab(down) }
+                            check(send(true)) { "In-play test inconclusive: the input gate closed" }
+                            Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_IN_PLAY_INPUT_SENT side=$side")
+                            try { Thread.sleep(BotAction.PASS.holdMs) }
+                            finally { check(send(false)) { "In-play test did not release the button" } }
+                            val observeUntil = SystemClock.elapsedRealtime() + 15_000
+                            while (SystemClock.elapsedRealtime() < observeUntil) {
+                                val (afterA, afterB) = snapshotPair()
+                                check(connected(afterA, afterB)) { "In-play test inconclusive: a match channel stopped after input" }
+                                if (playable(afterA) && playable(afterB) && displacement(afterA, before.first) >= 300 &&
+                                    displacement(afterB, before.second) >= 300 && afterA[30] == afterB[30] &&
+                                    displacement(afterA, afterB) <= 100) {
+                                    report("INPUT_AND_BALL_MOVED", afterA, afterB)
+                                    Thread.sleep(750)
+                                    error("In-play result needs command verification; motion alone does not prove a pass")
+                                }
+                                Thread.sleep(100)
+                            }
+                            val last = snapshotPair()
+                            report("NO_RESPONSE", last.first, last.second)
+                            error("No in-play ball response observed after the input")
+                        }
+                    }
+                }
+            } else {
+                stableSince = 0L
+                anchor = null
+            }
+            Thread.sleep(200)
+        }
+        val last = snapshotPair()
+        report("INCONCLUSIVE", last.first, last.second)
+        error("In-play test inconclusive: a selected ball owner was not available")
     }
 
     private fun probeOpeningPass(base: Long) {

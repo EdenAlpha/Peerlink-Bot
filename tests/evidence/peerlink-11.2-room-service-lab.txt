@@ -594,3 +594,16 @@ without a press. The earlier positive motion occurred much sooner (frame 373),
 but it was a different match and timing alone does not prove causation. A
 passing verdict for the 11.2 control requires evidence of the actual input
 being consumed, or a reproducible comparison that rules out automatic play.
+
+A passive follow-up traced the native input path and the decoded match
+commands on both disposable engines. In the press run, the engine's controller
+poll and button-query routines reported the pressed button at frames 326–328.
+Both engines then decoded the same command kind 58 at frame 330, and the
+ball first moved past 300 mm at frame 347. In a second no-press control, no
+pass-button events were observed, yet both engines decoded kind 58 at frame
+643 and the ball moved past 300 mm at frame 660. The command payloads were
+different. Kind 58 is therefore not, by itself, proof of a user-triggered
+pass. The meaning of the payload and whether the earlier press changed a
+football action, instead of an automatic opening transition, are unverified.
+The lab test now explicitly returns an inconclusive result when it sees only
+input followed by ball movement, rather than reporting a passing verdict.

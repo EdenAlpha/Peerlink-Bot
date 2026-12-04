@@ -114,6 +114,13 @@ for old_pc, new_pc, expected in (
     assert old.words(old_pc, len(expected)) == new.words(new_pc, len(expected)) == expected
 print("Old and updated local-controller cursor and selected-player getters match.")
 
+# The old and updated possession readers follow the same ball-context pointer
+# and expose the same player-index field at +0x28780.
+assert old.words(0x699245c, 2) == new.words(0x6ae5368, 2) == (0xf9400800, 0xd65f03c0)
+assert old.words(0x6b60a00, 3) == new.words(0x6cb417c, 3) == (0x9140a008, 0x911e0100, 0xd65f03c0)
+assert old.words(0x72c745c, 2) == new.words(0x7420af4, 2) == (0x52862208, 0x8b080000)
+print("Old and updated possession-reader fields match.")
+
 assert old.words(0x72ea4dc, 2) == (0x39034c01, 0xd65f03c0)
 assert new.words(0x7443d90, 2) == (0x3903cc01, 0xd65f03c0)
 assert new.words(0x84cd2d8, 2) == (0x39040801, 0xd65f03c0)
