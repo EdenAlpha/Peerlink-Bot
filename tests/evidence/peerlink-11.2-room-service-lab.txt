@@ -841,7 +841,7 @@ remain unverified. A 11.2 diagnostic flush fix has been built separately;
 this run used temporary observers to flush a pending mismatch trace.
 
 Comparison against old phone exports (the attached archive may also include
-journals from earlier sessions): three distinct 11.1-era engine journals show
+journals from earlier sessions): three distinct pre-11.2 engine journals show
 similar break behavior. In engine_events/1795246741311-28777.log the first
 halftime frame was 6,925; 119.7 s later its last simulation observation was
 still phase 21 at frame 6,925. In 1795416022315-31611.log the interval was
