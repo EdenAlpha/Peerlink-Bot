@@ -1539,6 +1539,10 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
             }
             state[33] = peerlink_game_thread_tid();
         }
+        // As in the 11.1 snapshot, persist a frozen first-mismatch trace only
+        // after releasing the game task lock. The 11.2 early return must not
+        // bypass this flush.
+        peerlink_flush_restart_trace();
         jlongArray result = env->NewLongArray(105);
         if (result) env->SetLongArrayRegion(result, 0, 105, state);
         return result;

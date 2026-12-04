@@ -816,3 +816,13 @@ controller on that side and reports the loopback relay's packet counters,
 packet ages, drops, and worker status, without logging packet contents. The
 JUnit timeout was also increased so it does not truncate a longer probe.
 This failure means halftime and full-match compatibility remain unverified.
+
+A review of the 11.2 snapshot found that its early return bypassed the
+restart-trace flush used by 11.1. As a result, the absence of a saved
+restart trace in the earlier extended run cannot prove there was no first
+mismatch. The 11.2 lab snapshot now flushes a pending trace after releasing
+the task lock. The native restart trace tests for both engine versions and
+the 231 Android unit tests pass; the new snapshot flush is not yet proven by
+an induced 11.2 mismatch on the phone. For the already-running lab match, a
+separate temporary observer requests the existing flush outside the game
+task lock; it does not alter the match inputs or packet payloads.
