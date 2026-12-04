@@ -1,0 +1,9 @@
+12-04 08:48:58.407 54267 54311 I PeerlinkUpdatedEngineTest: UPDATED_PAIR_AUTOMATION_FAILURE stage=-201 a=5,6,6,5,0,1 b=5,6,6,5,0,1 relay=received=11022,11025 forwarded=11025,11022 dropped=0,0 receiveAgeMs=3,35 forwardAgeMs=35,3 workerFailed=false
+First sampled halftime command frame: 5472
+Required frames after resumption: 600
+timeMs=1796398873855 elapsedMs=17543466 pid=54321 LAB_HALFTIME_HANDOFF installed=1
+timeMs=1796398877112 elapsedMs=17546723 pid=54321 MATCH_FRAME_OBSERVERS checksum=1 ballPark=1 checksumCallSitesVerified=1 ballCallSiteVerified=1 operation=none errno=0
+timeMs=1796399251630 elapsedMs=17921241 pid=54321 LAB_HALFTIME_POST observed=1 original_event=0x1050038
+timeMs=1796399256630 elapsedMs=17926241 pid=54321 LAB_HALFTIME_HANDOFF event=0x10500fa sender_result=1
+Bot checksum comparisons at/after sampled halftime frame: 0
+Bot unequal checksum comparisons at/after sampled halftime frame: 0

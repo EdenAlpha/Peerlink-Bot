@@ -1,0 +1,11 @@
+Disposable test mutation observer ready.
+{"pid": 54267, "timestampMs": 1796398993939, "kind": "lab-original-task-armed"}
+{"pid": 54321, "timestampMs": 1796398994169, "kind": "lab-original-task-armed"}
+{"pid": 54321, "timestampMs": 1796399188647, "kind": "lab-half-seen"}
+{"pid": 54267, "timestampMs": 1796399188659, "kind": "lab-half-seen"}
+{"pid": 54267, "timestampMs": 1796399256885, "kind": "lab-restart-request", "threadId": 54553}
+{"pid": 54267, "timestampMs": 1796399256885, "kind": "lab-original-create", "present": true, "threadId": 54553}
+{"pid": 54267, "timestampMs": 1796399256885, "kind": "lab-original-start", "value": "EVENT_001_HALF", "mode": 2}
+{"pid": 54321, "timestampMs": 1796399256927, "kind": "lab-restart-request", "threadId": 54431}
+{"pid": 54321, "timestampMs": 1796399256927, "kind": "lab-original-create", "present": true, "threadId": 54431}
+{"pid": 54321, "timestampMs": 1796399256927, "kind": "lab-original-start", "value": "EVENT_001_HALF", "mode": 2}

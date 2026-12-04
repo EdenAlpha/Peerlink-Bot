@@ -49,3 +49,7 @@ StartDemo argument on both sides. See `resume-demo-working-repeat-summary.txt`.
 
 Experiment 30 failed before kickoff while the external tool was attaching.
 See `halftime30-attach-failure.txt`; it is not a gameplay or fix result.
+
+Experiment 31 called the original restart-task APIs in a disposable clean
+setup; the match still stalled. See `halftime31-original-task-findings.txt`
+for the experimental intervention and its limitations.

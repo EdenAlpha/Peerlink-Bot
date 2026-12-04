@@ -1,0 +1,20 @@
+Experiment 31: disposable two-engine 11.2 test without the saved 30-file
+resource set. The experimental 0x10500fa handoff was still enabled. A Frida
+probe attached after gameplay had started, checked the game build and process
+name, and in each engine deliberately called the game's original
+UEMenuMatchDemo Create and StartDemo functions with the same EVENT_001_HALF
+label and mode 2 observed in experiment 29. This is a mutating experiment,
+not the game's autonomous path and not a production change.
+
+Both probes armed before halftime. Each saw the original 0x1050023 restart
+request, Create returned non-null and StartDemo returned. Neither engine
+advanced past sampled frame 5472; the runner later reported stage -201 and
+there were zero post-break checksum comparisons. Relay counters continued
+to advance locally during the wait. An attempted separate manager observer
+did not report samples, so it cannot establish what manager state blocked.
+
+This particular direct Create/StartDemo intervention was insufficient in
+this run. It does not prove that a resource is the sole cause: the object
+may also need registration, activation, a different timing, or other work
+normally performed by the original game. The result is not a test against
+stock eFootball and is not evidence that every disconnect has this cause.
