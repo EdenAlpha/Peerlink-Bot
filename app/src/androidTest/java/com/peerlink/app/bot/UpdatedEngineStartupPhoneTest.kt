@@ -1198,9 +1198,12 @@ class UpdatedEngineStartupPhoneTest {
             ?: error("The test bot's event journal is unavailable")
         val firstA = requireNotNull(labSnapshot(base))[30]
         val firstB = EngineHost.snapshot().values[30]
-        val deadline = SystemClock.elapsedRealtime() + 30_000
+        val durationSeconds = InstrumentationRegistry.getArguments().getString("automationDurationSec")
+            ?.toLongOrNull()?.coerceIn(10, 120) ?: 30
+        val deadline = SystemClock.elapsedRealtime() + durationSeconds * 1000
         var lastA = firstA
         var lastB = firstB
+        var nextReport = 0L
         while (SystemClock.elapsedRealtime() < deadline) {
             val stage = labNormalAdvance(base)
             assertTrue("The first match driver stopped during automatic play ($stage)", stage >= 0)
@@ -1208,20 +1211,30 @@ class UpdatedEngineStartupPhoneTest {
             val b = EngineHost.snapshot().values
             assertTrue("A data channel stopped during automatic play", (2..4).all { a[it] == 4L && b[it] == 4L })
             lastA = a[30]; lastB = b[30]
+            val now = SystemClock.elapsedRealtime()
+            if (now >= nextReport && b.size >= 96) {
+                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_AUTOMATION_SAMPLE frame=${b[30]} phase=${b[8]} " +
+                    "ready=${b[29]} waiting=${b[92]} tick=${b[93]} stop=${b[94]},${b[95]} " +
+                    "cursor=${b[37]} selected=${b[36]} restart=${b[89]} ball=${b[12]},${b[14]}")
+                nextReport = now + 3000
+            }
             Thread.sleep(250)
         }
         val lines = journal.readLines().filter { it.contains("BOT_PLAY_STATE ") || it.contains("BOT_PLAY_ACTION ") ||
-            it.contains("BOT_PLAY_TACTICS_STOPPED ") }
+            it.contains("BOT_PLAY_TACTICS_STOPPED ") || it.contains("BOT_PLAY_READ_REJECT_1120 ") }
         val states = lines.count { it.contains("BOT_PLAY_STATE ") }
         val actions = lines.count { it.contains("BOT_PLAY_ACTION ") }
         val stopped = lines.count { it.contains("BOT_PLAY_TACTICS_STOPPED ") }
+        val rejects = lines.count { it.contains("BOT_PLAY_READ_REJECT_1120 ") }
         val movement = Regex("stick[XY]=(-?[0-9.]+)")
         val moved = lines.any { line -> movement.findAll(line).any { it.groupValues[1].toDoubleOrNull()?.let { n -> kotlin.math.abs(n) > 0.01 } == true } }
-        Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_AUTOMATION_SUMMARY frames=${lastA-firstA},${lastB-firstB} " +
-            "states=$states actions=$actions moved=$moved tacticsStopped=$stopped")
+        Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_AUTOMATION_SUMMARY seconds=$durationSeconds frames=${lastA-firstA},${lastB-firstB} " +
+            "states=$states actions=$actions moved=$moved tacticsStopped=$stopped readRejectSamples=$rejects")
         assertTrue("The matches did not continue advancing", lastA - firstA > 300 && lastB - firstB > 300)
         assertEquals("The bot's tactical worker stopped", 0, stopped)
-        assertTrue("The bot did not report any readable tactical state", states > 0)
+        // Action records are emitted only after a tactical state was decoded;
+        // the periodic state log can be skipped when input is briefly unavailable.
+        assertTrue("The bot did not report any readable tactical state", states > 0 || actions > 0)
         assertTrue("No movement or action from the bot was recorded", moved || actions > 0)
     }
 

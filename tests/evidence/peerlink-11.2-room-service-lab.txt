@@ -719,3 +719,16 @@ of the six did not meet the comparison tolerance, and two test samples had
 no matching observer frame. These samples were taken during the kickoff
 opening; they do not establish correctness across the whole match, at every
 restart, or against a stock game.
+
+In an initial 30-second automatic-play observation, both lab engines kept
+their data channels connected and advanced approximately 805 frames. The
+bot journal recorded six actions: one press, three passes and two switches.
+An independent observer recorded 21 nonzero direction changes and six button
+downs on the bot. The test nevertheless failed because its assertion
+required a periodic BOT_PLAY_STATE line, while it had recorded actions
+instead. Action lines are written only after a tactical state is decoded, so
+the assertion was corrected to accept either form of evidence. Several
+BOT_PLAY_WAIT records also appeared; their causes and effect on real-game
+responsiveness are not established. The lab reader now records a throttled
+reason when it cannot return state, and the next run samples the native input
+gates to help distinguish match transitions from missing data or a stall.

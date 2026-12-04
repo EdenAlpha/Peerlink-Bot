@@ -1364,7 +1364,7 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
         // The extra values are test-only observations of the original local
         // controller, reported ball owner, and all 22 player positions. The
         // owner field can retain a previous owner after the ball moves away.
-        jlong state[92]{};
+        jlong state[96]{};
         state[1] = -1;
         state[17] = -1;
         state[18] = -1;
@@ -1374,6 +1374,7 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
         for (unsigned i = 39; i < 87; ++i) state[i] = INT64_MIN;
         state[87] = state[88] = INT64_MIN;
         state[89] = state[90] = state[91] = -1; // Unknown restart and goalkeeper data.
+        for (unsigned i = 92; i < 96; ++i) state[i] = -1; // Controller details unavailable.
         {
             TaskLock lock;
             if (!lock.manager) return nullptr;
@@ -1427,6 +1428,8 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
                     const auto pending_stop = *reinterpret_cast<const uint8_t *>(controller + 0x45);
                     const auto stopped = *reinterpret_cast<const uint8_t *>(controller + 0x49);
                     state[29] = frame && !waiting && tick_gate == 1 && !pending_stop && !stopped;
+                    state[92] = waiting; state[93] = tick_gate;
+                    state[94] = pending_stop; state[95] = stopped;
                 }
                 state[31] = g_channel_home && g_channel_home == g_uid;
                 const auto game = entry<uintptr_t (*)(uint32_t)>(0x7c46718)(1);
@@ -1495,8 +1498,8 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
             }
             state[33] = peerlink_game_thread_tid();
         }
-        jlongArray result = env->NewLongArray(92);
-        if (result) env->SetLongArrayRegion(result, 0, 92, state);
+        jlongArray result = env->NewLongArray(96);
+        if (result) env->SetLongArrayRegion(result, 0, 96, state);
         return result;
     }
 #endif
@@ -1631,14 +1634,31 @@ JNIEXPORT jintArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativePlaySt
         // not substitute a guess when the updated restart state is missing.
         jlongArray snapshot = Java_com_peerlink_app_bot_EngineRuntime_nativeSnapshot(env, self, base, JNI_TRUE);
         if (!snapshot) return nullptr;
-        if (env->GetArrayLength(snapshot) != 92) { env->DeleteLocalRef(snapshot); return nullptr; }
-        jlong raw[92]{};
-        env->GetLongArrayRegion(snapshot, 0, 92, raw);
+        if (env->GetArrayLength(snapshot) != 96) { env->DeleteLocalRef(snapshot); return nullptr; }
+        jlong raw[96]{};
+        env->GetLongArrayRegion(snapshot, 0, 96, raw);
         env->DeleteLocalRef(snapshot);
-        if (env->ExceptionCheck() || raw[8] != 17 || raw[9] != 54 || raw[10] != 22 || raw[11] != 1 ||
-            raw[29] != 1 || raw[30] <= 0 || raw[30] > INT32_MAX || raw[30] == after_frame ||
-            raw[35] < 0 || raw[35] > 1 || raw[87] == INT64_MIN || raw[88] == INT64_MIN ||
-            (raw[89] != 0 && raw[89] != 1)) return nullptr;
+        if (env->ExceptionCheck()) return nullptr;
+        auto reject = [&](const char *reason) -> jintArray {
+            static uint64_t next_report = 0;
+            const auto now = monotonic_ms();
+            if (now >= next_report) {
+                next_report = now + 3000;
+                peerlink_journal("BOT_PLAY_READ_REJECT_1120 reason=%s frame=%lld phase=%lld core=%lld players=%lld ball=%lld "
+                    "ready=%lld waiting=%lld tickGate=%lld pendingStop=%lld stopped=%lld cursor=%lld restart=%lld",
+                    reason, static_cast<long long>(raw[30]), static_cast<long long>(raw[8]),
+                    static_cast<long long>(raw[9]), static_cast<long long>(raw[10]), static_cast<long long>(raw[11]),
+                    static_cast<long long>(raw[29]), static_cast<long long>(raw[92]), static_cast<long long>(raw[93]),
+                    static_cast<long long>(raw[94]), static_cast<long long>(raw[95]), static_cast<long long>(raw[37]),
+                    static_cast<long long>(raw[89]));
+            }
+            return nullptr;
+        };
+        if (raw[8] != 17 || raw[9] != 54 || raw[10] != 22 || raw[11] != 1) return reject("pitch_unavailable");
+        if (raw[29] != 1 || raw[30] <= 0 || raw[30] > INT32_MAX) return reject("input_not_ready");
+        if (raw[30] == after_frame) return reject("same_frame");
+        if (raw[35] < 0 || raw[35] > 1 || raw[87] == INT64_MIN || raw[88] == INT64_MIN) return reject("state_incomplete");
+        if (raw[89] != 0 && raw[89] != 1) return reject("restart_unavailable");
         jint state[56]{};
         state[0] = static_cast<jint>(raw[30]);
         state[1] = static_cast<jint>(raw[35]);
