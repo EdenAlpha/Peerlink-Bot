@@ -1,0 +1,16 @@
+RECORDS 248
+ARMED [(30533, 'PeerLink'), (30593, 'com.peerlink.app.enginetest:botengine')]
+PROVIDER_HOOKS [(30593, '0x7169184'), (30533, '0x7169184')]
+AFTER BREAK GATE STATES
+(30533, 17, 0, 0, None) count 28
+(30533, 21, 0, 0, None) count 23
+(30533, 23, 0, 0, None) count 1
+(30533, 28, 0, 0, None) count 1
+(30593, 17, 0, 0, None) count 28
+(30593, 21, 0, 0, None) count 23
+(30593, 23, 0, 0, None) count 1
+(30593, 28, 0, 0, None) count 1
+AFTER BREAK FLAG TRANSITIONS
+(30533, 21, 1, 0) count 68
+(30593, 21, 1, 0) count 68
+ERRORS
