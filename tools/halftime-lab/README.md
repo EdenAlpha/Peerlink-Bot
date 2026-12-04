@@ -20,10 +20,13 @@ present but does not include the destination, session, or packet data.
 the observers and from the Android application. It accepts only the exact
 disposable `com.peerlink.app.enginetest` processes and the pinned engine. It
 calls the original gate setter at most once per process, after the recorded
-halftime post event, to test whether that blocked check alone is sufficient
+0x1050038 event observed after the halftime post scene, to test whether that blocked check alone is sufficient
 for progress. This is not the game's natural sequence, a gameplay fix, or a
 reason to enable the behavior in a release. Running with instrumentation can
 alter timing; any apparent improvement still needs an unmodified-game test.
+The probe verifies the original instructions before attaching and therefore
+must run without a second observer hooking those same entry points; otherwise
+it correctly rejects the modified instructions.
 
 The read-only checks below validate the observer's reject behavior and pin its
 assumptions to a game ELF. They do not establish that the captured values

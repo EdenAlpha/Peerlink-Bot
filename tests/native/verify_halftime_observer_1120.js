@@ -22,11 +22,23 @@ for (const observer of observers) {
   assert.throws(() => observer.verify(image(observer, {badNote: true})), /build ID/);
   assert.throws(() => observer.verify(image(observer, {badInstruction: true})), /engine (code|instruction)/);
 }
-const {allowProcess, shouldProbe} = observers[3];
+const {allowProcess, shouldProbe, processName} = observers[3];
 assert(allowProcess('com.peerlink.app.enginetest'));
 assert(allowProcess('com.peerlink.app.enginetest:botengine'));
 for (const name of ['com.peerlink.app', 'jp.konami.pesam', 'com.peerlink.app.enginetest.evil'])
   assert(!allowProcess(name));
+const priorFile = global.File;
+let closed = false;
+global.File = class {
+  constructor(path, mode) { assert.strictEqual(path, '/proc/self/cmdline'); assert.strictEqual(mode, 'r'); }
+  readBytes(length) {
+    assert.strictEqual(length, 256);
+    return Uint8Array.from(Buffer.from('com.peerlink.app.enginetest\0ignored', 'ascii')).buffer;
+  }
+  close() { closed = true; }
+};
+try { assert.strictEqual(processName(), 'com.peerlink.app.enginetest'); assert(closed); }
+finally { global.File = priorFile; }
 const ready = {done:false, postSeen:true, sincePostMs:5000, phase:21, subphase:6, gate:0, sameMatch:true};
 assert(shouldProbe(ready));
 for (const change of [{done:true}, {postSeen:false}, {sincePostMs:4999}, {phase:17},

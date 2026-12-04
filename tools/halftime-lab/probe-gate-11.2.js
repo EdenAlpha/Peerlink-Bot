@@ -11,6 +11,7 @@ const checks = [
   [0x6be1098, [0xa9bf7bfd, 0x910003fd, 0x528d3488, 0x39452c09,
     0x72a00028, 0x5280002a, 0x3828680a]],
   [0x6bd5370, [0xa9ba7bfd, 0xa9016ffc, 0xa90267fa, 0xa9035ff8]],
+  [0x6ac768c, [0xd101c3ff, 0xa9047bfd, 0xf9002bf5, 0xa9064ff4]],
 ];
 
 function allowProcess(name) {
@@ -54,8 +55,25 @@ function install() {
     verify(mod);
     const base = mod.base;
     const gateSetter = new NativeFunction(base.add(0x6be1098), 'int', ['pointer']);
-    let postAt = 0, done = false;
+    let postAt = 0, done = false, lastState = '', lastReport = 0;
     function match() { return base.add(0xa7eec10).readPointer(); }
+    Interceptor.attach(base.add(0x6ac768c), {
+      onEnter(args) {
+        try {
+          const m = match();
+          if (m.isNull() || !args[0].equals(m)) return;
+          this.m = m; this.before = m.add(0x138).readU8();
+          this.requested = args[1].toInt32() & 255;
+        } catch (_) {}
+      },
+      onLeave(_) {
+        try {
+          if (this.m && (this.before === 21 || this.requested === 21))
+            send({kind:'gate-probe-phase', timeMs:Date.now(), before:this.before,
+              requested:this.requested, after:this.m.add(0x138).readU8()});
+        } catch (_) {}
+      }
+    });
     Interceptor.attach(base.add(0x6bd5370), {
       onEnter(args) {
         try {
@@ -79,6 +97,14 @@ function install() {
           const state = {done, postSeen:postAt !== 0, sincePostMs:now-postAt,
             phase:m.add(0x138).readU8(), subphase:m.add(0x139).readU8(),
             gate:m.add(0x169a4).readU8(), sameMatch:args[0].equals(m)};
+          if (state.phase === 21 && state.sameMatch) {
+            const key = [state.phase,state.subphase,state.gate,state.postSeen,state.done].join(':');
+            if (key !== lastState || now-lastReport >= 15000) {
+              send({kind:'gate-probe-state', timeMs:now, phase:state.phase,
+                subphase:state.subphase, gate:state.gate, postSeen:state.postSeen, done:state.done});
+              lastState=key; lastReport=now;
+            }
+          }
           if (!shouldProbe(state)) return;
           done = true;
           const result = gateSetter(m);
@@ -90,5 +116,5 @@ function install() {
     send({kind:'gate-probe-ready', timeMs:Date.now(), controlledMutation:true});
   } catch (e) { send({kind:'gate-probe-rejected', error:String(e)}); }
 }
-if (typeof module !== 'undefined') module.exports = {note, checks, verify, allowProcess, shouldProbe};
+if (typeof module !== 'undefined') module.exports = {note, checks, verify, allowProcess, shouldProbe, processName};
 if (typeof Process !== 'undefined') { setInterval(install,250); install(); }

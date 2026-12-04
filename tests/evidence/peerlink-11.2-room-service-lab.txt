@@ -991,3 +991,7 @@ outcome cannot establish that the intervention is a correct gameplay fix.
 The first attempt to attach was safely rejected: the process-name reader
 returned an empty name for procfs. The reader was changed to request bytes
 explicitly and the probe was restarted during the same disposable match.
+The next attempt correctly rejected the entry points already modified by a
+separate Frida observer. The observer was detached, and a combined probe
+with its own bounded phase and state observations attached to both engines.
+Neither rejected attempt invoked the setter.
