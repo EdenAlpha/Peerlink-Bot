@@ -1,7 +1,8 @@
 'use strict';
 const assert = require('assert');
 const observers = [require('../../tools/halftime-lab/observe-11.2.js'),
-  require('../../tools/halftime-lab/observe-subphase-11.2.js')];
+  require('../../tools/halftime-lab/observe-subphase-11.2.js'),
+  require('../../tools/halftime-lab/observe-producer-11.2.js')];
 
 function image({checks, note}, {badNote = false, badInstruction = false} = {}) {
   const words = new Map();
@@ -20,4 +21,4 @@ for (const observer of observers) {
   assert.throws(() => observer.verify(image(observer, {badNote: true})), /build ID/);
   assert.throws(() => observer.verify(image(observer, {badInstruction: true})), /engine code/);
 }
-console.log('Both observers reject incorrect build IDs and instruction signatures.');
+console.log('Observers reject incorrect build IDs and instruction signatures.');

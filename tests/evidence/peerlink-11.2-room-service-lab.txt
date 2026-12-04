@@ -950,3 +950,17 @@ so it does not reveal whether this second producer ran, which branch it took,
 or whether it had a valid destination. It is a target for a further focused
 observation, not a verified fix. Filtered runtime logs are saved in
 `peerlink-1120-halftime-lab/halftime6-*.jsonl` and `halftime6-summary.txt`.
+
+The test's saved app journal recorded zero `BOT_HALFTIME_CONFIRM` actions,
+and the first-side test log recorded zero `UPDATED_PAIR_HALFTIME_CONFIRM`
+actions. Thus the observed transition from time-up to post at approximately
+61 seconds and then match-idle occurred without either test driver pressing
+Continue. The recording does not measure the visible stock-game timer.
+
+A new passive observer targets the other identified 0x10500fa producer and
+its dispatcher and helper. The static check verifies that the dispatcher's
+state 7 calls 0x6c6158c and that the producer constructs 0x10500fa at
+0x6c61818 and passes it to the helper. It records the producer's internal
+stage, return and destination-presence flag without recording an address or
+payload. It has not yet been exercised in a match and does not prove this
+producer is required for the stalled transition.

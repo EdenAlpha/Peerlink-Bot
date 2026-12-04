@@ -12,6 +12,9 @@ of the halftime routine: the earlier failure did not establish that the bot
 entered that branch or that a missing event caused the stall.
 `observe-subphase-11.2.js` independently records calls to the original
 subphase setter, including transitions too brief for a periodic snapshot.
+`observe-producer-11.2.js` observes one separately verified signal producer,
+its dispatcher and event helper; it records whether an event destination was
+present but does not include the destination, session, or packet data.
 
 The read-only checks below validate the observer's reject behavior and pin its
 assumptions to a game ELF. They do not establish that the captured values

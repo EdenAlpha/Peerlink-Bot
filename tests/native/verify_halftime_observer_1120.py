@@ -24,7 +24,7 @@ def read(address, length):
     image.file.seek(segment[2] + address - segment[3])
     return image.file.read(length)
 
-for name in ('observe-11.2.js', 'observe-subphase-11.2.js'):
+for name in ('observe-11.2.js', 'observe-subphase-11.2.js', 'observe-producer-11.2.js'):
     observer = repo / 'tools/halftime-lab' / name
     manifest = json.loads(subprocess.check_output(
         ['node', '-e', 'const m=require(process.argv[1]); console.log(JSON.stringify({checks:m.checks,note:m.note}))', str(observer)],
@@ -58,6 +58,21 @@ for call in (0x6bd5a78, 0x6bd6afc):
     assert branch_target(call, image.words(call, 1)[0]) == 0x6be1098
 assert image.words(0x753d250, 3) == (0x52801f41, 0xaa1f03e2, 0x72a020a1)
 assert branch_target(0x753d25c, image.words(0x753d25c, 1)[0]) == 0x8461a38
+# One verified sender is a virtual method of an object constructed with this
+# name. Its existence does not establish that this object runs at halftime.
+assert adrp_add_address(0x753d1d4, *image.words(0x753d1d4, 2)) == 0xae520c
+assert read(0xae520c, len(b'MatchResultTimeUpDemo\0')) == b'MatchResultTimeUpDemo\0'
+assert adrp_add_address(0x753d1e4, *image.words(0x753d1e4, 2)) == 0x9b59ae0
+assert image.relative_relocation(0x9b59ae0) == 0x753d240
+# A different producer constructs the same signal with OR and routes it via
+# an event helper. Its parent dispatcher selects it for its own state 7;
+# those observations do not establish that this producer is the right path
+# for every halftime or that its destination is present in a failing run.
+assert 0x6c6072c + 4 * read(0xc6cfb2 + (7 - 3), 1)[0] == 0x6c6077c
+assert branch_target(0x6c60788, image.words(0x6c60788, 1)[0]) == 0x6c6158c
+assert image.words(0x6c61818, 5) == (0x52801c09, 0x52800348, 0x72a020a9,
+                                     0xaa1303e0, 0x2a080122)  # 0x10500e0 | 0x1a
+assert branch_target(0x6c61838, image.words(0x6c61838, 1)[0]) == 0x6c5ef90
 assert image.words(0x6bd0650, 2) == (0x91002000, 0xd65f03c0)  # nested event at +8
 assert image.words(0x6be10a0, 5) == (0x528d3488, 0x39452c09, 0x72a00028,
                                     0x5280002a, 0x3828680a)
