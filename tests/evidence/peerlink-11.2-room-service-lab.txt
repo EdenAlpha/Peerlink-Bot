@@ -802,3 +802,17 @@ of every missed decision, and the match situations differed. They indicate
 that the specific reading gap occurred less often in this lab run; they do
 not quantify a real-phone CPU improvement or prove match sync against the
 stock game. A further lab test through halftime is being prepared.
+
+The first extended halftime attempt did not reach halftime. Both lab engines
+advanced through frame 6,749, with one brief phase-20 pause that later
+resumed. After approximately five minutes of play, the command frame stopped
+advancing with the second engine waiting for input. The first test driver's
+normal polling then returned -201 because the original online-model error
+flag became set. No Android crash appeared in the captured log, and the
+second engine's available mismatch diagnostic reported present=0; this does
+not establish the underlying cause or rule out an issue on the first engine.
+One test side had no active controller. The next lab attempt adds a bounded
+controller on that side and reports the loopback relay's packet counters,
+packet ages, drops, and worker status, without logging packet contents. The
+JUnit timeout was also increased so it does not truncate a longer probe.
+This failure means halftime and full-match compatibility remain unverified.

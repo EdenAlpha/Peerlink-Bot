@@ -2706,6 +2706,12 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTe
     return Java_com_peerlink_app_bot_EngineRuntime_nativeInputKey(env, self, base, key, down ? 0 : 1);
 }
 
+JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labNormalMotion(
+        JNIEnv *env, jobject self, jlong base, jfloat x, jfloat y, jfloat dash) {
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeInputMotion(env, self, base, x, y, dash);
+}
+
 JNIEXPORT jintArray JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labNormalPlayState(
         JNIEnv *env, jobject self, jlong base, jint after_frame) {
     if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return nullptr;

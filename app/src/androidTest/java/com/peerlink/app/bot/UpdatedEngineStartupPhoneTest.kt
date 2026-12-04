@@ -68,6 +68,7 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labNormalSetup(base: Long, peer: Long, squad: String, context: String, rules: String): Boolean
     private external fun labNormalAdvance(base: Long): Int
     private external fun labNormalInput(base: Long, key: Int, down: Boolean): Boolean
+    private external fun labNormalMotion(base: Long, x: Float, y: Float, dash: Float): Boolean
     private external fun labHalftimeConfirm(base: Long): Boolean
     private external fun labNormalPlayState(base: Long, afterFrame: Int): IntArray?
     private external fun labContextProbe(base: Long): Int
@@ -110,7 +111,7 @@ class UpdatedEngineStartupPhoneTest {
         assertFalse(nearbySelectedPlayerCandidate(fixture().copyOf(43)))
     }
 
-    @Test(timeout = 420_000)
+    @Test(timeout = 900_000)
     fun initializesUpdatedEngineAndDatabase() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         assumeTrue(context.packageName.endsWith(".enginetest"))
@@ -336,7 +337,7 @@ class UpdatedEngineStartupPhoneTest {
                 val uid = session?.first?.userId ?: firstUid
                 check(uid in 1..0xffffffffL) { "The disposable bot ID is not supported by the engine" }
                 val otherUid = if (uid == 0xffffffffL) uid - 1 else uid + 1
-                if (args.getString("cacheProbe") == "true") {
+                if (args.getString("cacheProbe") == "true" || args.getString("halftimeProbe") == "true") {
                     assertTrue("Could not open the match-frame observation journal",
                         labOpenRestart(File(context.cacheDir, "restart-frame-probe-${SystemClock.elapsedRealtimeNanos()}.log").absolutePath))
                 }
@@ -540,7 +541,7 @@ class UpdatedEngineStartupPhoneTest {
                                                     labNormalSetup(base, secondUid, fixture.absolutePath, contextFile.absolutePath, rulesFile.absolutePath))
                                                 if (args.getString("normalFlowProbe") == "true") {
                                                     probeNormalMatchFlow(base, args.getString("normalInputProbe") == "true",
-                                                        args.getString("tacticalProbe") == "true", args.getString("automationProbe") == "true")
+                                                        args.getString("tacticalProbe") == "true", args.getString("automationProbe") == "true", relay)
                                                     return
                                                 }
                                                 val deadline = SystemClock.elapsedRealtime() + 60_000
@@ -1122,7 +1123,7 @@ class UpdatedEngineStartupPhoneTest {
             "movedA=$movedA movedB=$movedB missingA=$missingA missingB=$missingB peakA=$peakA peakB=$peakB")
     }
 
-    private fun probeNormalMatchFlow(base: Long, checkInput: Boolean, checkTactical: Boolean, checkAutomation: Boolean) {
+    private fun probeNormalMatchFlow(base: Long, checkInput: Boolean, checkTactical: Boolean, checkAutomation: Boolean, relay: TwoEngineRelay?) {
         val deadline = SystemClock.elapsedRealtime() + 120_000
         var nextReport = 0L
         var firstFrames: Pair<Long, Long>? = null
@@ -1148,7 +1149,7 @@ class UpdatedEngineStartupPhoneTest {
                     Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_NORMAL_FLOW_KICKOFF_FRAMES_ADVANCED")
                     if (checkTactical) probeUpdatedTacticalReader(base)
                     if (InstrumentationRegistry.getArguments().getString("cacheProbe") == "true") probeRestartFrameCache(base)
-                    if (checkAutomation) probeAutonomousBot(base)
+                    if (checkAutomation) probeAutonomousBot(base, relay)
                     if (checkInput) probePassAfterKickoff(base, normalInput = true)
                     return
                 }
@@ -1221,7 +1222,7 @@ class UpdatedEngineStartupPhoneTest {
         error("Too few tactical states matched a second same-frame pitch snapshot ($matched matches, $examined candidates)")
     }
 
-    private fun probeAutonomousBot(base: Long) {
+    private fun probeAutonomousBot(base: Long, relay: TwoEngineRelay?) {
         assertTrue("The updated bot did not accept automatic control", EngineHost.startInputTest(true, automatic = true))
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val pid = EngineHost.enginePid
@@ -1244,8 +1245,22 @@ class UpdatedEngineStartupPhoneTest {
         var nextConfirm = 0L
         var confirmMenu = -1L
         var confirms = 0
+        val firstBrain = BotBrain()
+        val firstTracker = BotControlTracker()
+        val firstActionWindow = BotActionWindow()
+        val firstCelebration = GoalCelebration()
+        var firstLastFrame = 0
+        var firstHeld: BotAction? = null
+        var firstRelease = 0L
         while (SystemClock.elapsedRealtime() < deadline) {
             val stage = labNormalAdvance(base)
+            if (stage < 0) {
+                val stoppedA = labSnapshot(base)
+                val stoppedB = EngineHost.snapshot().values
+                fun flags(s: LongArray?) = if (s != null && s.size > 7) (2..7).joinToString(",") { s[it].toString() } else "unavailable"
+                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_AUTOMATION_FAILURE stage=$stage " +
+                    "a=${flags(stoppedA)} b=${flags(stoppedB)} relay=${relay?.diagnostic()}")
+            }
             assertTrue("The first match driver stopped during automatic play ($stage)", stage >= 0)
             val a = requireNotNull(labSnapshot(base))
             val b = EngineHost.snapshot().values
@@ -1253,6 +1268,34 @@ class UpdatedEngineStartupPhoneTest {
             lastA = a[30]; lastB = b[30]
             val now = SystemClock.elapsedRealtime()
             if (checkHalftime) {
+                firstHeld?.let { held ->
+                    if (now >= firstRelease || a[8] != 17L) {
+                        labNormalInput(base, held.key, false)
+                        firstHeld = null
+                    }
+                }
+                if (a[8] == 17L && firstHeld == null) {
+                    val state = BotPlayState.decode(labNormalPlayState(base, firstLastFrame))
+                    if (state != null) {
+                        firstLastFrame = state.frame
+                        if (!state.defendingFreeKick && !firstCelebration.observingGoal(state)) {
+                            val control = firstTracker.resolve(state)
+                            val plan = firstBrain.decide(control)
+                            val action = plan.action
+                            val canPress = action != null && firstActionWindow.available(now, action, control)
+                            val stick = if (action != null && !action.defensive && !canPress)
+                                firstBrain.carryBetweenKicks(control) else plan.stick
+                            if (labNormalMotion(base, stick.x, stick.y, if (stick.sprint) 1f else 0f) &&
+                                canPress && action != null && labNormalInput(base, action.key, true)) {
+                                firstHeld = action
+                                firstRelease = now + action.holdMs
+                                firstActionWindow.sent(now, action, control.selected, control.centreRestart)
+                            }
+                        } else {
+                            labNormalMotion(base, 0f, 0f, 0f)
+                        }
+                    }
+                }
                 if (a[8] == 21L) {
                     sawBreakA = true
                     if (a[32] != confirmMenu) { confirmMenu = a[32]; confirms = 0; nextConfirm = 0 }
@@ -1279,11 +1322,12 @@ class UpdatedEngineStartupPhoneTest {
                 Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_AUTOMATION_SAMPLE frame=${b[30]} phase=${b[8]} " +
                     "ready=${b[29]} waiting=${b[92]} tick=${b[93]} stop=${b[94]},${b[95]} " +
                     "cursor=${b[37]} selected=${b[36]} restart=${b[89]} " +
-                    "restartSource=${b[96]} selectedSource=${b[97]} ball=${b[12]},${b[14]}")
+                    "restartSource=${b[96]} selectedSource=${b[97]} ball=${b[12]},${b[14]} relay=${relay?.diagnostic()}")
                 nextReport = now + 3000
             }
             Thread.sleep(250)
         }
+        firstHeld?.let { labNormalInput(base, it.key, false) }
         val lines = journal.readLines().filter { it.contains("BOT_PLAY_STATE ") || it.contains("BOT_PLAY_ACTION ") ||
             it.contains("BOT_PLAY_TACTICS_STOPPED ") || it.contains("BOT_PLAY_READ_REJECT_1120 ") }
         val states = lines.count { it.contains("BOT_PLAY_STATE ") }

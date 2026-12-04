@@ -184,6 +184,17 @@ def verify(binary, version):
     assert discovery_getter + 0x60 + 4 * immediate == constructor
     assert binary.words(constructor, 4) == (0xa9bb7bfd, 0xa90167fa, 0xa9025ff8, 0xa90357f6)
     assert binary.words(destructor, 4) == (0xb4000040, 0x140000b0, 0xd65f03c0, 0x14000109)
+    # The game publishes the online model's error byte from its own helper;
+    # the lab's -201 means that byte became nonzero, not that a crash was seen.
+    error_update, ready_helper, error_helper = (
+        (0x7a1ee00, 0x7cfb7e8, 0x7cfb814) if version == "11.1.1" else
+        (0x7bce31c, 0x7eba1c8, 0x7eba1f4)
+    )
+    assert binary.words(error_update, 4) == (0xf9442400, 0xf100001f, 0x9a9403e8, 0xb4000308)
+    assert branch_target(error_update + 0x10, binary.words(error_update + 0x10, 1)[0]) == ready_helper
+    assert binary.words(error_update + 0x14, 3) == (0x12000008, 0xf9442660, 0x391fc668)
+    assert branch_target(error_update + 0x20, binary.words(error_update + 0x20, 1)[0]) == error_helper
+    assert binary.words(error_update + 0x24, 3) == (0x12000008, 0x391fca68, 0x37000260)
     verify_server_callback(binary, version, service, protocol, online, slowdown, constructor)
     print(f"{version}: hash, startup globals, five-argument start, UID vtable/field and settings fingerprints pass")
 

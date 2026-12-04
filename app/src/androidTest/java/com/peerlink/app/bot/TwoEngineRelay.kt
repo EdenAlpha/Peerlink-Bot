@@ -6,6 +6,7 @@ import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.SocketTimeoutException
 import java.io.IOException
+import android.os.SystemClock
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
@@ -23,6 +24,9 @@ internal class TwoEngineRelay : AutoCloseable {
     private val pending = Array(2) { ArrayDeque<Pending>() }
     private val received = LongArray(2)
     private val forwarded = LongArray(2)
+    private val dropped = LongArray(2)
+    private val lastReceived = LongArray(2)
+    private val lastForwarded = LongArray(2)
     private val workers = (0..1).flatMap { side -> (0..1).map { channel ->
         thread(name = "lab-relay-$side-$channel", isDaemon = true) { receive(side, channel) }
     } }
@@ -31,6 +35,14 @@ internal class TwoEngineRelay : AutoCloseable {
     fun counts(): LongArray = synchronized(lock) {
         check(failure.get() == null) { "Test relay failed: ${failure.get()}" }
         longArrayOf(received[0], received[1], forwarded[0], forwarded[1])
+    }
+
+    fun diagnostic(): String = synchronized(lock) {
+        val now = SystemClock.elapsedRealtime()
+        fun ages(values: LongArray) = values.joinToString(",") { if (it == 0L) "unknown" else (now - it).toString() }
+        "received=${received.joinToString(",")} forwarded=${forwarded.joinToString(",")} " +
+            "dropped=${dropped.joinToString(",")} receiveAgeMs=${ages(lastReceived)} " +
+            "forwardAgeMs=${ages(lastForwarded)} workerFailed=${failure.get() != null}"
     }
 
     private fun socket(ip: String) = DatagramSocket(null).apply {
@@ -51,10 +63,11 @@ internal class TwoEngineRelay : AutoCloseable {
                 synchronized(lock) {
                     sources[side][channel] = source
                     received[side]++
+                    lastReceived[side] = SystemClock.elapsedRealtime()
                     flush(side)
                     val target = 1 - side
                     if (!send(target, channel, bytes)) {
-                        if (pending[target].size >= 64) pending[target].removeFirst()
+                        if (pending[target].size >= 64) { pending[target].removeFirst(); dropped[target]++ }
                         pending[target].addLast(Pending(channel, bytes))
                     }
                 }
@@ -80,6 +93,7 @@ internal class TwoEngineRelay : AutoCloseable {
         val destination = sources[side][channel] ?: sources[side].firstOrNull { it != null } ?: return false
         sockets[side][channel].send(DatagramPacket(bytes, bytes.size, destination))
         forwarded[side]++
+        lastForwarded[side] = SystemClock.elapsedRealtime()
         return true
     }
 

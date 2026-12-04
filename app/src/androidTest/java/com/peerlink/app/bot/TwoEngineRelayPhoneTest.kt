@@ -7,6 +7,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -37,6 +38,10 @@ class TwoEngineRelayPhoneTest {
                 }
                 val counts = relay.counts()
                 assertEquals(listOf(1L, 1L, 1L, 1L), counts.toList())
+                val status = relay.diagnostic()
+                assertTrue(status, status.contains("received=1,1 forwarded=1,1 dropped=0,0"))
+                assertTrue(status, status.contains("workerFailed=false"))
+                assertTrue(status, !status.contains("AgeMs=unknown"))
             }
         }
     }
