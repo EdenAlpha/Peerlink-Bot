@@ -1,0 +1,20 @@
+Experiment 23: read-only comparison on two PeerLink 11.2 test engines without
+the saved 30-file set. The experimental halftime handoff was enabled.
+
+Both engines reached halftime and later attempted the original restart flow.
+Each emitted the 0x1050023 transition event at 0x6acdd60, then entered the
+engine's substate 3. The completion check at 0x6b9e26c returned 0 in all 28
+recorded phase-17 samples per engine. Neither engine called the handler
+0x6b9e238 (which marks completion for event 0x1050024 in the working run),
+nor did it clear the observed match+0x148 block in the recorded period.
+Both engines stayed at frame 6654, and the lab driver ultimately reported
+stage -201. The sampled relay counters continued advancing; this does not
+exclude network issues in other runs.
+
+In experiment 22 with the saved set, both engines did call 0x6b9e238 in
+response to 0x1050024, the completion check turned 1, the block cleared,
+and both advanced at least 600 frames. The observations are consistent with
+the saved resources affecting this path, but do not identify a particular
+missing file, the event producer, or how stock eFootball behaves. The logs
+are observations from instrumented headless lab engines, not a verified
+fix or a production compatibility result.

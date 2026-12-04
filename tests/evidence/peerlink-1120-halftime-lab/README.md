@@ -20,4 +20,7 @@ original engine received event 0x1050024, cleared the block, and advanced 600
 frames. See `restart-prerequisites-empty.txt` and
 `resume-path-working-summary.txt` for exact observations and limitations.
 The experiment 21 observer did not record event 0x1050024, so its presence or
-absence in that run is not known.
+absence in that run is not known. A later clean-file experiment 23 captured
+the transition request and the completion check stuck at zero in both engines;
+no completion-handler call was observed before the driver stopped. See
+`resume-path-clean-summary.txt` for the recorded limits.

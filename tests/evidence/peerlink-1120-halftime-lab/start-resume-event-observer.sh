@@ -25,13 +25,18 @@ function arm() {
    onEnter(args) {
     try {
      const event=args[index].toUInt32();
-     if(event!==0x1050023 && event!==0x1050024) return;
+     let embedded=0;
+     if(event===0x1060001) {
+      const payloadIndex=(offset===0x6abb160 || offset===0x6abb1c8) ? 2 : ((offset===0x6acb6f8) ? 3 : -1);
+      if(payloadIndex>=0 && !args[payloadIndex].isNull() && args[payloadIndex+1].toUInt32()>=4) embedded=args[payloadIndex].readU32();
+     }
+     if(![0x1050023,0x1050024].includes(event) && ![0x1050023,0x1050024].includes(embedded)) return;
      const m=match(), phase=m.isNull() ? -1 : ph(m);
      const stack=Thread.backtrace(this.context,Backtracer.ACCURATE).slice(0,10).map(a => {
       const owner=Process.findModuleByAddress(a);
       return owner && owner.name===mod.name ? a.sub(base).toString() : null;
      });
-     send({kind:'resume-event-sender',event,phase,site:'0x'+offset.toString(16),caller:this.returnAddress.sub(base).toString(),stack});
+     send({kind:'resume-event-sender',event,embedded,phase,site:'0x'+offset.toString(16),caller:this.returnAddress.sub(base).toString(),stack});
     } catch (_) {}
    }
   });
