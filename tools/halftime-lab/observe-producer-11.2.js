@@ -26,7 +26,7 @@ function install() {
   started = true;
   try {
     verify(mod);
-    const base = mod.base, last = new Map(), identities = new Map();
+    const base = mod.base, last = new Map(), identities = new Map(), dispatchCounts = new Map();
     function currentMatch() { return base.add(0xa7eec10).readPointer(); }
     function phase() { const m = currentMatch(); return m.isNull() ? -1 : m.add(0x138).readU8(); }
     function objectId(p) {
@@ -46,9 +46,13 @@ function install() {
       onEnter(args) {
         try {
           const p=phase(), selector=args[1].toInt32();
-          if (p<17 || p>24 || selector!==7 || args[0].isNull()) return;
-          report('half-producer-dispatch', {phase:p, object:objectId(args[0]), selector,
-            mode:args[2].toInt32() & 1, destinationPresent:!args[3].isNull()});
+          if (p<17 || p>24 || selector<0 || selector>108 || args[0].isNull() ||
+              (p!==21 && selector!==7)) return;
+          const object=objectId(args[0]), key=object+':'+p+':'+selector;
+          const n=(dispatchCounts.get(key)||0)+1; dispatchCounts.set(key,n);
+          if (n<=3 || n%300===0)
+            send({kind:'half-producer-dispatch', timeMs:Date.now(), phase:p, object, selector,
+              mode:args[2].toInt32() & 1, destinationPresent:!args[3].isNull(), occurrence:n});
         } catch (_) {}
       }
     });
