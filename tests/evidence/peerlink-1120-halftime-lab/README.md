@@ -34,5 +34,7 @@ the experimental handoff, and identified the original sender of event
 0x1050024 on both engines. See `resume-event-sender-working-summary.txt`.
 Static comparison locates the sender in `UEMenuMatchDemo` in both binaries.
 The clean-file experiment 26 sampled its manager but its callback observer
-did not record a call; that observer still needs a positive control. See
-`resume-producer-clean-summary.txt` before interpreting the missing calls.
+did not record a call. A subsequent working-resource experiment 27 positively
+controlled the same observer and recorded Create and StartDemo on both engines.
+See `resume-producer-clean-summary.txt` and
+`resume-producer-working-control-summary.txt` for the limitations.

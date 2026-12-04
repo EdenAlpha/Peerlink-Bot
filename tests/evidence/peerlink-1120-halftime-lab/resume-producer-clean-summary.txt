@@ -11,6 +11,8 @@ was null. That is enough to show the singleton was present and the specific
 readiness check could see zero; it does not prove why the component's callback
 was unobserved or why the actor pointer was null.
 
-The callback observer has not yet been positively controlled against a run
-known to send 0x1050024. No production fix or stock-game compatibility is
-established by this experiment.
+The same callback observer was positively controlled in the subsequent
+working-resource experiment 27; see resume-producer-working-control-summary.txt.
+Experiment 26 did not separately record its halftime-seen marker, so the
+absence of callbacks in that run still has that instrumentation limitation.
+No production fix or stock-game compatibility is established here.

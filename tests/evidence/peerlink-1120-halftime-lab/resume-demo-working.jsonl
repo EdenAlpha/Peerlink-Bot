@@ -1,0 +1,10 @@
+{"kind": "resume-event-observer-armed", "pid": 48483}
+{"kind": "resume-event-observer-armed", "pid": 48421}
+{"kind": "restart-producer-half-seen", "pid": 48483}
+{"kind": "restart-producer-half-seen", "pid": 48421}
+{"kind": "demo-api-armed", "pid": 48421}
+{"kind": "demo-api-armed", "pid": 48483}
+{"caller": "0x418db14", "kind": "demo-create", "phase": 17, "pid": 48421, "present": true}
+{"caller": "0x418da8c", "hasArgument": true, "kind": "demo-start", "mode": 2, "phase": 17, "pid": 48421}
+{"caller": "0x418db14", "kind": "demo-create", "phase": 17, "pid": 48483, "present": true}
+{"caller": "0x418da8c", "hasArgument": true, "kind": "demo-start", "mode": 2, "phase": 17, "pid": 48483}

@@ -1,0 +1,17 @@
+Experiment 27: positive control for experiment 26's read-only callback
+observer. Two 11.2 experimental PeerLink engines used the saved 30-file
+resource set and the experimental 0x10500fa halftime handoff.
+
+Both callback observers armed and independently reported seeing halftime.
+Both subsequently recorded the original game function at 0x3493998 and its
+0x1050024 send; the completion handler received that event on both engines.
+The extra demo API observer recorded the original UEMenuMatchDemo Create
+returning a non-null object and StartDemo with mode 2 in both engines. The
+export combines independent observer files, so ordering between entries in
+the combined JSONL alone should not be inferred from their line order.
+
+Both engines advanced to frame 5772 after halftime; 22 sampled checksums
+from frame 5184 through 5751 matched, with zero unequal comparisons. This
+is a 600-frame automated two-bot test, not a complete second half or a test
+against the stock eFootball app. These observations do not establish why the
+clean setup misses the callbacks or establish a production fix.
