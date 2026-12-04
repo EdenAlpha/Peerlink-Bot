@@ -1066,3 +1066,9 @@ stronger than simple frame advancement in this two-headless-engine lab; it is
 not a complete second half or a test with an unmodified eFootball opponent.
 The candidate remains compiled out of production. The filtered summary is in
 `peerlink-1120-halftime-lab/halftime10-app-only-summary.txt`.
+
+After installing the same 11.2 lab build that passed the app-only halftime
+check, the disposable phone reran the actual Create Room button test. The UI
+showed a nonempty server room number and the bot reached the waiting-for-a-
+game state. The test reported OK. No stock eFootball opponent joined in this
+check, and the test app continues to use some staged 11.1.1 resources.
