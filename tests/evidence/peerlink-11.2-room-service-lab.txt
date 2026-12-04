@@ -1177,3 +1177,15 @@ explains the immediate pause in this run, but it does not prove which earlier
 event or missing resource caused it. Frida instrumentation was attached, so
 this observation is separate from the uninstrumented app-only results.
 The summarized observations are in `peerlink-1120-halftime-lab/tick-gate-empty-summary.txt`.
+
+In a corresponding instrumented run with the 30 known resources restored,
+both engines resumed and advanced at least 600 frames. A passive observer
+associated the gate-updating input object with its received events: on each
+engine, event 0x1050001 changed its flags from 0 to 1, then event 0x1050003
+changed them from 1 to 3. The original gate then became 1 when its provider
+reported ready. The no-resource run had remained at flags=0 in phase 17.
+This is a concrete behavioral difference, not yet proof of why the signals
+were missing or a justification for injecting them. That run used an
+experimental, explicitly sent halftime handoff and an additional Frida
+observer; neither a stock opponent nor a complete match was checked.
+Summary: `peerlink-1120-halftime-lab/tick-gate-full-summary.txt`.
