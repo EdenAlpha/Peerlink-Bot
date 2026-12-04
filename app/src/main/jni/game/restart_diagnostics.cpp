@@ -16,9 +16,11 @@ constexpr unsigned kSeatBytes = 0xb4, kCommandBytes = 0x10;
 constexpr uint32_t kUnknown = 255;
 
 struct Frame {
+    uintptr_t controller = 0;
     uint32_t number = 0, missing = 0, ahead = 0, present = 0;
     uint32_t outer = 0, simulationFrame = UINT32_MAX, phase = kUnknown, restartKind = kUnknown;
     uint32_t firstKicker = kUnknown, secondKicker = kUnknown;
+    uint32_t restartSide = kUnknown, selectedPlayer = kUnknown;
     uint32_t firstKickerFlag = kUnknown, secondKickerFlag = kUnknown;
     bool worldAuxKnown = false;
     bool worldPresent = false, ballPresent = false;
@@ -72,7 +74,7 @@ void append_commands(std::string &line, const Frame &frame) {
 }
 } // namespace
 
-void peerlink_record_restart_frame(uintptr_t base, uintptr_t controller, uintptr_t decoded_slots) {
+void peerlink_record_restart_frame(uintptr_t base, uintptr_t controller, uintptr_t decoded_slots, uint32_t localPad) {
     if (!base || !controller || !decoded_slots || !peerlink_restart_journal_active() ||
         frozen.load(std::memory_order_acquire)) return;
     const auto *layout = peerlink::match_diagnostic_layout(peerlink_engine_version());
@@ -84,6 +86,7 @@ void peerlink_record_restart_frame(uintptr_t base, uintptr_t controller, uintptr
     if (!core || pointer(core) != base + layout->core_vtable || word(core + 8) != 54) return;
 
     Frame frame;
+    frame.controller = controller;
     frame.number = word(controller + 0x30);
     if (!frame.number) return;
     frame.missing = word(controller + 0x28);
@@ -98,6 +101,7 @@ void peerlink_record_restart_frame(uintptr_t base, uintptr_t controller, uintptr
         frame.worldPresent = true;
         frame.phase = word(world + restart->phase);
         frame.restartKind = word(world + restart->kind);
+        frame.restartSide = word(world + restart->side);
         // These extra fields are pinned only for 11.1.1. They moved in 11.2;
         // recording the old offsets as if they were real would mislead a trace.
         if (peerlink_engine_version() == PEERLINK_ENGINE_1111) {
@@ -107,6 +111,16 @@ void peerlink_record_restart_frame(uintptr_t base, uintptr_t controller, uintptr
             frame.secondKicker = kicker(world + 0x41e8);
             frame.firstKickerFlag = byte(world + 0x3350);
             frame.secondKickerFlag = byte(world + 0x3351);
+        }
+    }
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1120 && root && localPad < 4) {
+        const uintptr_t cursors = pointer(root + 0x340);
+        if (cursors) for (unsigned i = 0; i < 24; ++i) {
+            const uintptr_t cursor = cursors + i * 0xd0;
+            if (word(cursor + 8) != localPad) continue;
+            const auto player = word(cursor + 0x10);
+            if (player < kPlayerCount) frame.selectedPlayer = player;
+            break; // The original selector uses the first matching slot.
         }
     }
     const uintptr_t balls = pointer(core + 0x3c98);
@@ -139,6 +153,36 @@ void peerlink_record_restart_frame(uintptr_t base, uintptr_t controller, uintptr
     nextFrame = (nextFrame + 1) % kHistoryFrames;
     if (frameCount < kHistoryFrames) ++frameCount;
 }
+
+bool peerlink_restart_state_for_frame(uintptr_t controller, uint32_t frame, PeerlinkRestartFrame *out) {
+    if (!controller || !frame || !out || frozen.load(std::memory_order_acquire)) return false;
+    std::lock_guard<std::mutex> lock(historyLock);
+    if (frozen.load(std::memory_order_relaxed)) return false;
+    const size_t limit = frameCount < 8 ? frameCount : 8;
+    for (size_t i = 0; i < limit; ++i) {
+        const Frame &sample = history[(nextFrame + kHistoryFrames - 1 - i) % kHistoryFrames];
+        if (sample.controller == controller && sample.number == frame && sample.worldPresent) {
+            *out = {sample.phase, sample.restartKind, sample.restartSide, sample.selectedPlayer};
+            return true;
+        }
+    }
+    return false;
+}
+
+#ifdef PEERLINK_ENGINE_LAB
+PeerlinkRestartCacheInfo peerlink_restart_cache_info(uintptr_t controller) {
+    std::lock_guard<std::mutex> lock(historyLock);
+    PeerlinkRestartCacheInfo info{static_cast<uint32_t>(frameCount), 0, false, false,
+                                  frozen.load(std::memory_order_relaxed)};
+    if (frameCount) {
+        const Frame &last = history[(nextFrame + kHistoryFrames - 1) % kHistoryFrames];
+        info.latestFrame = last.number;
+        info.latestWorld = last.worldPresent;
+        info.sameController = controller && last.controller == controller;
+    }
+    return info;
+}
+#endif
 
 void peerlink_record_restart_comparison(uint32_t frame, uint16_t local, uint16_t peer) {
     if (!peerlink_restart_journal_active() || frozen.load(std::memory_order_acquire)) return;
@@ -174,10 +218,11 @@ void peerlink_flush_restart_trace() {
         details += " positionBits=";
         append_words(details, frame.positionBits);
         peerlink_restart_journal("RESTART_TRACE_FRAME commandFrame=%u outer=%u worldPresent=%u simFrame=%u "
-            "phase=%u restartKind=%u kickers=%u,%u kickerFlags=%u,%u worldAuxKnown=%u missingMask=%u aheadMask=%u "
+            "phase=%u restartKind=%u kickers=%u,%u kickerFlags=%u,%u worldAuxKnown=%u restartSide=%u selected=%u missingMask=%u aheadMask=%u "
             "ballPresent=%u presentMask=%u %s", frame.number, frame.outer, unsigned(frame.worldPresent),
             frame.simulationFrame, frame.phase, frame.restartKind, frame.firstKicker, frame.secondKicker,
-            frame.firstKickerFlag, frame.secondKickerFlag, unsigned(frame.worldAuxKnown), frame.missing, frame.ahead, unsigned(frame.ballPresent),
+            frame.firstKickerFlag, frame.secondKickerFlag, unsigned(frame.worldAuxKnown), frame.restartSide, frame.selectedPlayer,
+            frame.missing, frame.ahead, unsigned(frame.ballPresent),
             frame.present, details.c_str());
     }
     peerlink_restart_journal("RESTART_TRACE_COMPLETE frames=%zu", frameCount);

@@ -115,6 +115,23 @@ for old_pc, new_pc, expected in (
     assert old.words(old_pc, len(expected)) == new.words(new_pc, len(expected)) == expected
 print("Old and updated local-controller cursor and selected-player getters match.")
 
+# The game-thread observation follows the updated selector's first matching
+# local pad across all 24 records. Pin the pad field, record stride, and the
+# selector's first and last comparisons, as well as the local-pad getter.
+assert new.words(0x6ae2b74, 2) == (0xb9400800, 0xd65f03c0)  # cursor +8: pad
+assert new.words(0x6ae2b7c, 6) == (
+    0x528002e8, 0x71005c3f, 0x1a883028, 0x52801a09, 0x9ba90100, 0xd65f03c0,
+)  # 24 records, stride 0xd0
+assert branch_target(0x6ae271c, new.words(0x6ae271c, 1)[0]) == 0x6ae29c8
+assert branch_target(0x6ae2720, new.words(0x6ae2720, 1)[0]) == 0x6ae2b74
+assert new.words(0x6ae2728, 2) == (0x6b13001f, 0x54001440)
+assert branch_target(0x6ae29a4, new.words(0x6ae29a4, 1)[0]) == 0x6ae29c8
+assert branch_target(0x6ae29a8, new.words(0x6ae29a8, 1)[0]) == 0x6ae2b74
+assert new.words(0x6ae29ac, 3) == (0x6b13001f, 0x1a940695, 0x2a1503e0)
+assert branch_target(0x845bb8c, new.words(0x845bb8c, 1)[0]) == 0x68c3c40
+assert new.words(0x845bb90, 2) == (0x71000c1f, 0x1a8083e0)
+print("Updated frame observer uses the original 24-slot local-pad selection.")
+
 # The old and updated possession readers follow the same ball-context pointer
 # and expose the same player-index field at +0x28780.
 assert old.words(0x699245c, 2) == new.words(0x6ae5368, 2) == (0xf9400800, 0xd65f03c0)

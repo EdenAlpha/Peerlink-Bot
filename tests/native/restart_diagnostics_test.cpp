@@ -38,6 +38,7 @@ int main(int argc, char **argv) {
     const uintptr_t controller = base + 0x1000, core = base + 0x2000;
     const uintptr_t match = base + 0x7000, root = base + 0x8000, world = base + 0x9000;
     const uintptr_t balls = base + 0x10000, ball = base + 0x11000, player = base + 0x12000;
+    const uintptr_t cursors = base + 0x20000;
     write_field(base + (current ? 0xa7eec10 : 0xa533ec0), match);
     write_field(base + (current ? 0xa848b98 : 0xa58de28), root);
     write_field(base + (current ? 0xa84b710 : 0xa5909a0) + 0x170, player);
@@ -50,6 +51,7 @@ int main(int argc, char **argv) {
     write_field(root + 0x4d0, world);
     write_field(world + 0x3314, 3U);
     write_field(world + 0x34ac, 5U);
+    write_field(world + 0x34b0, 1U);
     write_field(world + 0x41e4, 19U);
     write_field(world + 0x41e8, 255U);
     write_field(world + 0x3350, uint8_t(1));
@@ -59,6 +61,14 @@ int main(int argc, char **argv) {
         write_field(world + 0x34ac, 99U);
         write_field(world + 0x36b4, 3U);
         write_field(world + 0x384c, 5U);
+        write_field(world + 0x3850, 1U);
+        write_field(root + 0x340, cursors);
+        for (unsigned slot = 0; slot < 24; ++slot) {
+            write_field(cursors + slot * 0xd0 + 8, UINT32_MAX);
+            write_field(cursors + slot * 0xd0 + 0x10, UINT32_MAX);
+        }
+        write_field(cursors + 3 * 0xd0 + 8, 0U);
+        write_field(cursors + 3 * 0xd0 + 0x10, 9U);
     }
     write_field(balls, base + (current ? 0x9b30f10 : 0x989a160));
     write_field(balls + 0x30, ball);
@@ -79,12 +89,22 @@ int main(int argc, char **argv) {
     for (unsigned frame = 681; frame <= 1081; ++frame) {
         write_field(controller + 0x30, frame);
         write_field(world + 0x3324, frame - 1);
-        peerlink_record_restart_frame(base, controller, decoded);
+        peerlink_record_restart_frame(base, controller, decoded, 0);
+        if (frame == 681) {
+            PeerlinkRestartFrame sample{};
+            assert(peerlink_restart_state_for_frame(controller, frame, &sample));
+            assert(sample.phase == 3 && sample.kind == 5 && sample.side == 1);
+            assert(sample.selectedPlayer == (current ? 9U : 255U));
+            assert(!peerlink_restart_state_for_frame(controller + 8, frame, &sample));
+            assert(!peerlink_restart_state_for_frame(controller, frame + 1, &sample));
+        }
     }
     peerlink_record_restart_comparison(1053, 23468, 23468);
     peerlink_flush_restart_trace();
     assert(read_log(log.c_str()).find("RESTART_TRACE_FRAME") == std::string::npos);
     peerlink_record_restart_comparison(1080, 26861, 27220);
+    PeerlinkRestartFrame frozenSample{};
+    assert(!peerlink_restart_state_for_frame(controller, 1081, &frozenSample));
     write_field(controller + 0x30, 1082U);
     peerlink_record_restart_frame(base, controller, decoded);
     peerlink_record_restart_comparison(1107, 23603, 23284);

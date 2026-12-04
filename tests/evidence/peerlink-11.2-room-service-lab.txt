@@ -732,3 +732,36 @@ BOT_PLAY_WAIT records also appeared; their causes and effect on real-game
 responsiveness are not established. The lab reader now records a throttled
 reason when it cannot return state, and the next run samples the native input
 gates to help distinguish match transitions from missing data or a stall.
+
+A subsequent 80-second automatic lab run kept both engines connected and
+advanced them by 2,137 and 2,138 command frames. The bot journal recorded
+17 actions; a separate input observer recorded 71 nonzero direction changes
+and 17 button-down events. This test involved two disposable headless engines,
+not the stock eFootball application, and did not establish full-match or
+halftime behavior. The event journal also repeatedly sampled unavailable
+restart state while frames were advancing. A separate game-thread observer
+saw the world pointer during frame dispatch, so same-frame capture was
+investigated as a possible way to avoid rejecting useful tactical readings.
+
+The first attempted cache validation reached the pitch and obtained eight
+matching tactical snapshot pairs, but failed its additional assertion: it
+obtained zero samples where the cache was used as the restart-state source.
+An installed hook alone is not evidence that the cache improves gameplay.
+The follow-up diagnostic reports the latest observed frame, whether the
+world was available, and whether the controller matches. Any proposed
+fallback remains lab-only until that behavior is independently verified.
+The halftime lab changes in the working tree are preparatory and untested.
+The production compatibility guard for eFootball 11.2 remains enabled.
+
+The follow-up found that the hook was installed and its saved world was
+present, but most snapshots saw the controller at frame N while the latest
+saved frame was N-1. The updated original dispatch routine calls the
+recording point before it increments its command frame, which explains that
+relationship. Occasionally a same-frame cache sample was available while
+the direct world was also available: an independent observer agreed on the
+restart decision and selected player for three corresponding frames, with
+zero mismatches. This does not demonstrate that the fallback helps when the
+direct world is absent; the eight-sample cache assertion still failed. The
+previous-frame value must not be silently relabelled as the current frame.
+A read-only observation after the original frame increment is the next
+experiment; no performance or gameplay improvement is claimed yet.

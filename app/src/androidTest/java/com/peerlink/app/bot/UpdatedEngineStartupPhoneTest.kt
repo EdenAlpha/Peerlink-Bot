@@ -54,6 +54,7 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labDatabaseImportUsed(base: Long): Boolean
     private external fun labApplyUpdatedArchive(base: Long, expectedPlayers: Int): Int
     private external fun labConfigureLocalDiscovery(base: Long, address: String): Boolean
+    private external fun labOpenRestart(path: String): Boolean
     private external fun labStartClient(base: Long, uid: Long): Long
     private external fun labTurnRequest(base: Long): ByteArray?
     private external fun labConfigureTurn(base: Long, input: ByteArray): Boolean
@@ -334,6 +335,10 @@ class UpdatedEngineStartupPhoneTest {
                 val uid = session?.first?.userId ?: firstUid
                 check(uid in 1..0xffffffffL) { "The disposable bot ID is not supported by the engine" }
                 val otherUid = if (uid == 0xffffffffL) uid - 1 else uid + 1
+                if (args.getString("cacheProbe") == "true") {
+                    assertTrue("Could not open the match-frame observation journal",
+                        labOpenRestart(File(context.cacheDir, "restart-frame-probe-${SystemClock.elapsedRealtimeNanos()}.log").absolutePath))
+                }
                 assertEquals("A different engine base must be rejected", 0L, labStartClient(base + 4, uid))
                 assertEquals("An invalid user ID must be rejected", 0L, labStartClient(base, 0))
                 assertNotEquals("Updated native client did not start", 0L, labStartClient(base, uid))
@@ -1141,6 +1146,7 @@ class UpdatedEngineStartupPhoneTest {
                 else if (a[30] >= initial.first + 30 && b[30] >= initial.second + 30) {
                     Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_NORMAL_FLOW_KICKOFF_FRAMES_ADVANCED")
                     if (checkTactical) probeUpdatedTacticalReader(base)
+                    if (InstrumentationRegistry.getArguments().getString("cacheProbe") == "true") probeRestartFrameCache(base)
                     if (checkAutomation) probeAutonomousBot(base)
                     if (checkInput) probePassAfterKickoff(base, normalInput = true)
                     return
@@ -1151,6 +1157,31 @@ class UpdatedEngineStartupPhoneTest {
             Thread.sleep(100)
         }
         error("Normal match flow did not reach advancing kickoff on both engines")
+    }
+
+    private fun probeRestartFrameCache(base: Long) {
+        val deadline = SystemClock.elapsedRealtime() + 30_000
+        val seen = mutableSetOf<Long>()
+        var nextReport = 0L
+        while (SystemClock.elapsedRealtime() < deadline) {
+            assertTrue("Match driver stopped during the frame cache probe", labNormalAdvance(base) >= 0)
+            val s = requireNotNull(labSnapshot(base))
+            if (s.size >= 105 && SystemClock.elapsedRealtime() >= nextReport) {
+                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_CACHE_STATUS frame=${s[30]} source=${s[96]} " +
+                    "cache=${s[98]} latest=${s[101]} world=${s[102]} sameController=${s[103]} count=${s[104]}")
+                nextReport = SystemClock.elapsedRealtime() + 3000
+            }
+            if (s.size >= 105 && s[8] == 17L && s[98] == 1L && s[99] >= 0 && seen.add(s[30])) {
+                Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_CACHE_SAMPLE frame=${s[30]} " +
+                    "side=${s[35]} restart=${s[99]} selected=${s[100]} selectedSource=2 source=${s[96]}")
+                if (seen.size >= 8) {
+                    Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_CACHE_CAPTURED samples=${seen.size}")
+                    return
+                }
+            }
+            Thread.sleep(50)
+        }
+        error("The game-thread cache did not provide enough same-frame restart samples (${seen.size})")
     }
 
     private fun probeUpdatedTacticalReader(base: Long) {
@@ -1212,10 +1243,11 @@ class UpdatedEngineStartupPhoneTest {
             assertTrue("A data channel stopped during automatic play", (2..4).all { a[it] == 4L && b[it] == 4L })
             lastA = a[30]; lastB = b[30]
             val now = SystemClock.elapsedRealtime()
-            if (now >= nextReport && b.size >= 96) {
+            if (now >= nextReport && b.size >= 98) {
                 Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_AUTOMATION_SAMPLE frame=${b[30]} phase=${b[8]} " +
                     "ready=${b[29]} waiting=${b[92]} tick=${b[93]} stop=${b[94]},${b[95]} " +
-                    "cursor=${b[37]} selected=${b[36]} restart=${b[89]} ball=${b[12]},${b[14]}")
+                    "cursor=${b[37]} selected=${b[36]} restart=${b[89]} " +
+                    "restartSource=${b[96]} selectedSource=${b[97]} ball=${b[12]},${b[14]}")
                 nextReport = now + 3000
             }
             Thread.sleep(250)

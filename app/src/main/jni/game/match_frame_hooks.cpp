@@ -64,7 +64,11 @@ void observe_restart_dispatch(uintptr_t controller, uintptr_t slots, uintptr_t p
     // The previous call has assembled this frame's decoded slots. The original
     // dispatch still chooses which commands to act on and runs exactly once.
     const int saved_errno = errno;
-    peerlink_record_restart_frame(image_base, controller, slots);
+    // The updated game's cursor table can be temporarily unavailable to the
+    // app thread. Capture the engine's own local-pad choice on this frame.
+    const uint32_t localPad = peerlink_engine_version() == PEERLINK_ENGINE_1120 ?
+        native<uint32_t (*)()>(0x845bb84)() : UINT32_MAX;
+    peerlink_record_restart_frame(image_base, controller, slots, localPad);
     errno = saved_errno;
     native<void (*)(uintptr_t, uintptr_t, uintptr_t)>(frame_hooks->restart)(controller, slots, participants);
 }
