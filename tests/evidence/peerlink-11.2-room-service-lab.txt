@@ -1131,3 +1131,22 @@ match driver reported -201. This partial set is not sufficient in that run;
 it does not identify an individual necessary file. The complementary five
 triplets are being tested separately. The intact 30-file fixture was
 preserved before either subset was selected.
+
+The complementary subset (pc0101, pc0102, pc0103, pc1000 and pc1001)
+also failed before kickoff: the first match driver returned -219 after the
+engines remained in phase 8. These outcomes do not prove all 30 individual
+files are mandatory, or isolate the reason for either subset failure.
+
+The isolated 11.2 lab app now links matching copies of the 30 tested files
+from its own older working directory to both updated-engine resource paths.
+Every accepted file is checked against the pinned manifest; a different
+existing destination is not overwritten. A private-file metadata cache can
+reuse a prior digest. This is available only to the updated engine lab app and
+does not bypass Android's private-data restrictions or download missing files.
+The debug and instrumentation builds succeeded and 233 unit tests passed.
+On the cloud guest the old 11.2 working directory was preserved and 30 known
+files were staged in the test app's legacy directory. The new test app's
+actual Create Room button showed a room number and the bot reached waiting.
+Its audit reported known=30/30, and the project and native directories had 38
+pack files each, with sample inode checks confirming shared file links.
+A two-engine match using these automatically linked files is running.
