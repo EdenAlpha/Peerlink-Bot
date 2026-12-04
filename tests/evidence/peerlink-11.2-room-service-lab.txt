@@ -473,3 +473,14 @@ visual start on either engine. The corrected test checks each engine as
 soon as its own preview and settings have finished. Its 25 ms transition
 checks and readiness reporting are for instrumentation only. The engine's
 existing readiness conditions for the original actions are unchanged.
+
+The independent-transition retest rebuilt and installed the two hash-verified
+APK files. The Android build and 231 unit tests passed. The real room
+connection and both preview/settings exchanges completed again. The owner
+entered MatchEnterDemoOnline in state 8 and was in state 0 on the next 25 ms
+sample. The guest was observed entering the same scene in state 0. Neither
+engine exposed state 7 to the probe. Both remained at phase 12 with native
+match readiness and HUD setup complete, scene completion unset, and the
+visual task busy. The test timed out before any pass was sent. Starting the
+per-engine transition earlier did not resolve this stall. The source of the
+missing scene completion is unverified, and the release guard remains active.
