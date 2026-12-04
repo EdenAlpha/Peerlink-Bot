@@ -1308,15 +1308,16 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
         // It does not invoke the older tactical or lifecycle readers.
         if (!valid(base) || g_match_stage) return nullptr;
         // The extra values are test-only observations of the original local
-        // controller, ball possession and the relevant player positions.
-        jlong state[43]{};
+        // controller, reported ball owner, and all 22 player positions. The
+        // owner field can retain a previous owner after the ball moves away.
+        jlong state[87]{};
         state[1] = -1;
         state[17] = -1;
         state[18] = -1;
         state[35] = -1;
         state[36] = -1;
         state[38] = -2; // Possession unavailable is distinct from a loose ball.
-        for (unsigned i = 39; i < 43; ++i) state[i] = INT64_MIN;
+        for (unsigned i = 39; i < 87; ++i) state[i] = INT64_MIN;
         {
             TaskLock lock;
             if (!lock.manager) return nullptr;
@@ -1403,11 +1404,13 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
                 };
                 read_player_position(state[36], 39);
                 read_player_position(state[38], 41);
+                for (unsigned player = 0; player < 22; ++player)
+                    read_player_position(player, 43 + player * 2);
             }
             state[33] = peerlink_game_thread_tid();
         }
-        jlongArray result = env->NewLongArray(43);
-        if (result) env->SetLongArrayRegion(result, 0, 43, state);
+        jlongArray result = env->NewLongArray(87);
+        if (result) env->SetLongArrayRegion(result, 0, 87, state);
         return result;
     }
 #endif

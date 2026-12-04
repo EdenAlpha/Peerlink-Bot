@@ -616,3 +616,22 @@ owner was observed, so the test sent no pass. Both command frames reached
 ended inconclusively. The available capture does not identify the stop's
 cause. This is a two-headless-engine test with passive tracing, not evidence
 that the user's phone or stock game would fail in the same way.
+
+A second post-kickoff, no-input run again found the two ball observations in
+agreement. At frame 861, the ball was approximately [-3163,10215] mm and the
+home selected player was at [-3611,10080] mm, less than half a metre away.
+The native owner field instead reported player 0 at [-40536,2598] mm, roughly
+38 metres away. The old bot's BotPlayState.forControl explicitly checks
+whether the reported owner is within reach, because that field can remain
+stale. The first post-kickoff probe had treated equality with that field as
+mandatory and therefore could not test this situation. This observation does
+not establish that player 9 actually possessed the ball.
+
+The lab now reads all 22 independently validated player positions and uses
+the old bot's proximity and separation thresholds to identify a selected
+player near a stationary ball as a candidate for testing. It requires all
+positions and live input readiness; missing or contested data cannot qualify.
+The post-kickoff input observation is still explicitly inconclusive if it
+sees only a press and matching ball motion. A successful pass requires further
+action semantics or a controlled comparison. This is a lab test only; it
+does not enable the production 11.2 guard or establish normal gameplay.

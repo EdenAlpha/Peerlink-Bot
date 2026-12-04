@@ -16,6 +16,29 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
+/**
+ * A reason to try an input, not a claim that the player possesses the ball.
+ * The 11.1 bot checks distance because the native owner can be stale. Require
+ * complete coordinates and an unambiguous selected player by the ball.
+ */
+private fun nearbySelectedPlayerCandidate(s: LongArray): Boolean {
+    if (s.size < 87 || s[11] != 1L || s[29] != 1L || s[37] != 1L ||
+        s[35] !in 0L..1L || s[36] !in 0L..21L || s[36] / 11 != s[35] ||
+        s[13] !in 0L..1350L || s[15] !in 0L..149L) return false
+    var nearest = -1
+    var first = Double.POSITIVE_INFINITY
+    var second = Double.POSITIVE_INFINITY
+    for (player in 0 until 22) {
+        val x = s[43 + 2 * player]
+        val z = s[44 + 2 * player]
+        if (x == Long.MIN_VALUE || z == Long.MIN_VALUE) return false
+        val distance = kotlin.math.hypot((x - s[12]).toDouble(), (z - s[14]).toDouble())
+        if (distance < first) { second = first; first = distance; nearest = player }
+        else if (distance < second) second = distance
+    }
+    return nearest.toLong() == s[36] && first <= 1450 && second - first >= 650
+}
+
 /** Runs the updated engine in the disposable test app; room creation is opt-in. */
 @RunWith(AndroidJUnit4::class)
 class UpdatedEngineStartupPhoneTest {
@@ -63,6 +86,23 @@ class UpdatedEngineStartupPhoneTest {
     private external fun labVerifySquadParameters(base: Long, account: Int, path: String): Int
     private external fun labLiveSquadMetadata(base: Long, side: Int, account: Int, path: String, install: Boolean): Int
     private external fun labLivePlayerCache(base: Long, account: Int, path: String, install: Boolean): Int
+
+    @Test
+    fun nearbyPlayerCheckRejectsAmbiguousOrMissingState() {
+        fun fixture(): LongArray = LongArray(87).also { s ->
+            s[11] = 1; s[13] = 108; s[29] = 1; s[35] = 0; s[36] = 9; s[37] = 1; s[38] = 0
+            for (player in 0 until 22) { s[43 + 2 * player] = 10_000L + player * 200; s[44 + 2 * player] = 20_000 }
+            s[43 + 2 * 9] = 400; s[44 + 2 * 9] = 0
+        }
+        assertTrue(nearbySelectedPlayerCandidate(fixture())) // Reported owner 0 is far away.
+        assertFalse(nearbySelectedPlayerCandidate(fixture().also { it[37] = 0 }))
+        assertFalse(nearbySelectedPlayerCandidate(fixture().also { it[36] = 10 }))
+        assertFalse(nearbySelectedPlayerCandidate(fixture().also { it[43 + 2 * 9] = 2000 }))
+        assertFalse(nearbySelectedPlayerCandidate(fixture().also { it[43 + 2 * 10] = 800; it[44 + 2 * 10] = 0 }))
+        assertFalse(nearbySelectedPlayerCandidate(fixture().also { it[43 + 2 * 10] = Long.MIN_VALUE }))
+        assertFalse(nearbySelectedPlayerCandidate(fixture().also { it[15] = 150 }))
+        assertFalse(nearbySelectedPlayerCandidate(fixture().copyOf(43)))
+    }
 
     @Test(timeout = 420_000)
     fun initializesUpdatedEngineAndDatabase() {
@@ -1029,24 +1069,17 @@ class UpdatedEngineStartupPhoneTest {
             "movedA=$movedA movedB=$movedB missingA=$missingA missingB=$missingB peakA=$peakA peakB=$peakB")
     }
 
-    // Move the experiment past the automatic kickoff. Only send a press when
-    // the original game reports that a selected local player owns the ball.
+    // Move past automatic kickoff. Use the old bot's geometry check to find
+    // an unambiguous selected player near the ball; this is not proof of
+    // possession, so a press and subsequent motion remain inconclusive.
     private fun probePassAfterKickoff(base: Long) {
         fun snapshotPair() = requireNotNull(labSnapshot(base)) to EngineHost.snapshot().values
         fun playable(s: LongArray) = s.size >= 39 && s[8] == 17L && s[9] == 54L && s[10] == 22L && s[11] == 1L
         fun connected(a: LongArray, b: LongArray) = (2..4).all { a[it] == 4L && b[it] == 4L }
         fun displacement(a: LongArray, b: LongArray) = maxOf(kotlin.math.abs(a[12] - b[12]), kotlin.math.abs(a[14] - b[14]))
-        fun localOwner(s: LongArray): Boolean {
-            if (s.size < 43 || s[29] != 1L || s[37] != 1L || s[35] !in 0L..1L ||
-                s[36] !in 0L..21L || s[36] / 11 != s[35] || s[38] != s[36] ||
-                s[39] == Long.MIN_VALUE || s[40] == Long.MIN_VALUE) return false
-            val dx = s[39] - s[12]
-            val dz = s[40] - s[14]
-            return dx * dx + dz * dz <= 4_000_000L // Player within two metres of the ball.
-        }
         fun fields(s: LongArray) = "phase=${s[8]} ball=${s[11]},${s[12]},${s[13]},${s[14]},${s[15]} " +
             "frame=${s[30]} channels=${s[2]},${s[3]},${s[4]} modelError=${s[7]} reason=${s[23]} " +
-            "side=${s.getOrElse(35) { -1 }} selected=${s.getOrElse(36) { -1 }} owner=${s.getOrElse(38) { -2 }} " +
+            "ready=${s[29]} cursor=${s.getOrElse(37) { 0 }} side=${s.getOrElse(35) { -1 }} selected=${s.getOrElse(36) { -1 }} reportedOwner=${s.getOrElse(38) { -2 }} " +
             "selectedPos=${s.getOrElse(39) { Long.MIN_VALUE }},${s.getOrElse(40) { Long.MIN_VALUE }} " +
             "ownerPos=${s.getOrElse(41) { Long.MIN_VALUE }},${s.getOrElse(42) { Long.MIN_VALUE }}"
         fun report(label: String, a: LongArray, b: LongArray) =
@@ -1079,18 +1112,18 @@ class UpdatedEngineStartupPhoneTest {
                     anchor = null
                 }
                 val side = when {
-                    localOwner(a) -> "home"
-                    localOwner(b) -> "away"
+                    nearbySelectedPlayerCandidate(a) -> "home"
+                    nearbySelectedPlayerCandidate(b) -> "away"
                     else -> null
                 }
-                if (side != null && stableSince != 0L && now - stableSince >= 8000 && now >= nextProbe) {
+                if (side != null && stableSince != 0L && now - stableSince >= 2500 && now >= nextProbe) {
                     nextProbe = now + 1000
                     val enumerated = if (side == "home") labProbeController(base) else EngineHost.probeController()
                     if (enumerated) {
                         val before = snapshotPair()
                         val local = if (side == "home") before.first else before.second
                         if (connected(before.first, before.second) && playable(before.first) && playable(before.second) &&
-                            before.first[15] < 150 && before.second[15] < 150 && localOwner(local)) {
+                            before.first[15] < 150 && before.second[15] < 150 && nearbySelectedPlayerCandidate(local)) {
                             report("READY_$side", before.first, before.second)
                             val send: (Boolean) -> Boolean = if (side == "home")
                                 { down -> labPass(base, down) } else { down -> EngineHost.passLab(down) }
@@ -1125,7 +1158,7 @@ class UpdatedEngineStartupPhoneTest {
         }
         val last = snapshotPair()
         report("INCONCLUSIVE", last.first, last.second)
-        error("In-play test inconclusive: a selected ball owner was not available")
+        error("In-play test inconclusive: no unambiguous selected player near the ball")
     }
 
     private fun probeOpeningPass(base: Long) {
