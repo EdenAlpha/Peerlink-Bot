@@ -1091,3 +1091,19 @@ data archive. The fresh project has 8 pack files versus 38 in the preserved
 fixture-backed project; the difference is the 30 staged older files. Creating
 a room does not establish that those missing resources are unnecessary during
 actual play. An app-only match test without the earlier fixture is running.
+
+The fresh-file match reached halftime at sampled command frame 5,290. Both
+engines left phase 21 after the lab handoff, but their pitch state remained
+unavailable and neither command frame advanced. Approximately 80 seconds
+later the match driver reported -201 and the channels closed. The bot journal
+recorded the original post event and the lab sender result, but no checksum
+comparisons occurred after the sampled break: this is not evidence of a
+synchronized second half. The prior successful two-engine matches used
+30 additional installed-game match files; a file-list comparison found those
+same 30 in the fixture's project and native directories, in addition to the
+121 common file paths. Match inputs and runtime conditions can vary, so this
+alone does not prove the files caused the failure. A fresh-folder control is
+being run with those 30 fixture files added back as links, using the same
+experimental APK. The file inventory and observed failure must not be treated
+as evidence of compatibility with a real eFootball opponent. Filtered output:
+`peerlink-1120-halftime-lab/halftime12-fresh-files-summary.txt`.
