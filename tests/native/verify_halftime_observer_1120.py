@@ -39,6 +39,7 @@ for name in ('observe-11.2.js', 'observe-subphase-11.2.js', 'observe-producer-11
 entry = struct.unpack('<H', read(0xc6aa0e + 2 * (21 - 1), 2))[0]
 assert 0x6b9b6c4 + 4 * entry == 0x6b9ba20
 assert branch_target(0x6b9ba38, image.words(0x6b9ba38, 1)[0]) == 0x6bcb7e8
+assert image.words(0x6b9ba30, 3) == (0xaa1403e0, 0xaa1303e1, 0x9400bf6c)
 assert branch_target(0x6bcb80c, image.words(0x6bcb80c, 1)[0]) == 0x6ac760c
 assert image.words(0x6ac760c, 2) == (0x3944e400, 0xd65f03c0)  # byte at match +0x139
 assert adrp_add_address(0x6bcb828, *image.words(0x6bcb828, 2)) == 0xc6c00c
@@ -48,6 +49,14 @@ assert 0x6bcb840 + 4 * jump[6] == 0x6bcbb28
 # The phase-21 subphase-6 branch reads match +0x169a4 and can wait on zero.
 assert image.words(0x6bcbb28, 3) == (0x91405a68, 0xf9400300, 0x91269114)
 assert image.words(0x6bcbb4c, 2) == (0x39400288, 0x340021c8)
+# In the lab observations, direct 0x1050038 precedes the stalled idle scene.
+# The handler's call sets match+0x14e; this identifies the candidate hook, not
+# the semantics of the original UI or the safety of the lab intervention.
+post_entry = struct.unpack('<H', read(0xc6c0fc + 2 * (0x38 - 1), 2))[0]
+assert 0x6bd5710 + 4 * post_entry == 0x6bd5cf0
+assert image.words(0x6bd5cf0, 2) == (0xaa1303e0, 0x94000bf8)
+assert branch_target(0x6bd5cf4, image.words(0x6bd5cf4, 1)[0]) == 0x6bd8cd4
+assert image.words(0x6bd8cdc, 3) == (0x52800028, 0x52800021, 0x39053808)
 # Both the direct and nested forms of event 0x10500fa can call the
 # original routine that sets the gate; observing neither does not by itself
 # establish why the event was absent or whether this branch was reached.

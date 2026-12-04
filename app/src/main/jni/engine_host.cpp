@@ -51,6 +51,8 @@ int peerlink_player_cache_import(uintptr_t, uint32_t, const char *);
 #ifdef PEERLINK_ENGINE_LAB
 void peerlink_visual_start_lab_diagnostics(uintptr_t, char *, size_t);
 bool peerlink_install_intro_handoff_lab(uintptr_t);
+bool peerlink_install_halftime_handoff_lab(uintptr_t);
+void peerlink_halftime_handoff_poll_lab(uintptr_t);
 int peerlink_squad_metadata_verify_1120(uintptr_t, uint32_t, const char *);
 int peerlink_squad_parameters_verify_1120(uintptr_t, uint32_t, const char *);
 int peerlink_squad_metadata_install_1120_lab(uintptr_t, uint32_t, uint32_t, const char *);
@@ -2170,6 +2172,8 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeEnableH
 #ifdef PEERLINK_ENGINE_LAB
     if (peerlink_engine_version() == PEERLINK_ENGINE_1120 && !peerlink_install_intro_handoff_lab(g_base))
         return JNI_FALSE;
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1120 && !peerlink_install_halftime_handoff_lab(g_base))
+        return JNI_FALSE;
 #endif
     return peerlink_install_null_client_rhi(g_base, missing_match_resources == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
 }
@@ -3069,6 +3073,7 @@ static jint advance_updated_match_lab(JNIEnv *env, jobject self, jlong base, jbo
     {
         TaskLock lock;
         if (!lock.manager) return -2;
+        peerlink_halftime_handoff_poll_lab(g_base);
         const auto model = *reinterpret_cast<const uintptr_t *>(g_base + 0xa877750);
         if (model && *reinterpret_cast<const uint8_t *>(model + 0x7f2)) return -201;
     }

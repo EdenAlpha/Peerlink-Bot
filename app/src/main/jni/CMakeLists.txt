@@ -51,6 +51,7 @@ add_library(peerlinkbackend SHARED
         game/participants.c
         game/preview_proceed.c
         game/preview_host.cpp
+        game/halftime_handoff_lab.cpp
         game/executable_patch.cpp
         game/network_startup_diagnostics.cpp
         game/match_lifecycle_diagnostics.cpp

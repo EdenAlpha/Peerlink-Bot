@@ -1037,3 +1037,20 @@ an unmodified game necessarily creates it in the same circumstances. The
 injected signal is still a laboratory intervention; no stock opponent or
 complete second half was tested. Filtered outputs are saved as
 `peerlink-1120-halftime-lab/halftime9-controlled-signal-*`.
+
+A guarded handoff candidate has now been implemented only in the isolated
+11.2 lab build. It observes the game's original direct 0x1050038 handler and
+waits for the tested phase/subphase, the observed post and transition flags,
+the headless renderer, the idle scene, a closed gate and a bounded five-second
+post delay. On the game thread it then invokes the same original event sender
+used in the controlled experiment, once per observed break. It does not
+write the gate byte directly. Version, build ID and original instruction
+fingerprints are checked before installing two call-site hooks; a failed
+second hook attempts to restore the first. State is reset outside phase 21.
+This is a candidate workaround, not a verified recreation of the missing task
+or a released fix. It is compiled out of production builds.
+
+The Android debug and instrumentation builds succeeded, and 231 Android unit
+tests and the standalone handoff-policy guard test passed. An app-only
+600-frame second-half test is being prepared with all external mutation
+probes detached. A stock game comparison is still required.
