@@ -4,6 +4,12 @@
 #include "preview_engine_profile.h"
 #include "preview_policy.h"
 #include "diagnostic_journal.h"
+#ifdef PEERLINK_ENGINE_LAB
+#include "executable_patch.h"
+#include <android/log.h>
+#include <array>
+#include <cerrno>
+#endif
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -17,6 +23,9 @@ extern "C" long peerlink_original_preview_finish(uintptr_t);
 extern "C" long peerlink_original_demo_proceed(uintptr_t);
 extern "C" long peerlink_original_demo_finish(uintptr_t);
 extern "C" bool peerlink_null_client_rhi_ready(uintptr_t);
+#ifdef PEERLINK_ENGINE_LAB
+extern "C" bool peerlink_intro_lab_ready(uintptr_t);
+#endif
 namespace {
 using uptr = uintptr_t;
 using Tick = void (*)(uptr, float);
@@ -39,6 +48,9 @@ std::atomic<int> inputs_synchronized{0}, last_headless_ready{0}, headless_contin
 std::atomic<int> preview_finished{0}, preview_finish_result{0};
 std::atomic<int> reference_visual_stop_requested{0}, reference_visual_start_sent{0};
 std::atomic<uint64_t> reference_visual_idle_since{0};
+#ifdef PEERLINK_ENGINE_LAB
+std::atomic<bool> lab_visual_stop_requested{false};
+#endif
 
 bool preview_inputs_ready(uptr base) {
     const auto *profile = peerlink_preview_engine_profile();
@@ -88,6 +100,95 @@ bool flow_leaf(uptr base, const char *name, unsigned &flow_state, bool *complete
 bool preview_leaf(uptr base, unsigned &flow_state) {
     return flow_leaf(base, "Match/Settings/MatchPreview", flow_state);
 }
+
+#if defined(PEERLINK_ENGINE_LAB) && defined(__aarch64__)
+// The state can enter and leave 7 in one engine update. Observe the original
+// setter on the engine thread so the normal proceed action can be queued there.
+uptr lab_intro_base = 0;
+void lab_intro_state_change(uptr controller, unsigned state) {
+    reinterpret_cast<void (*)(uptr, unsigned)>(lab_intro_base + 0x6bf5138)(controller, state);
+    if (state != 7 || demo_sent.load(std::memory_order_acquire) ||
+        !peerlink_intro_lab_ready(lab_intro_base) || !peerlink_null_client_rhi_ready(lab_intro_base)) return;
+    const uptr flow = *reinterpret_cast<const uptr *>(lab_intro_base + 0xa7f6438);
+    unsigned observed = 0;
+    if (!flow || controller != flow + 0x118 ||
+        !flow_leaf(lab_intro_base, "Match/Enter/MatchEnterDemoOnline", observed) || observed != 7) return;
+    const long result = peerlink_original_demo_proceed(lab_intro_base);
+    if (result == 1) demo_sent.store(1, std::memory_order_release);
+    dprintf(2, "LAB_INTRO_PROCEED_ON_TRANSITION result=%ld gameThreadTid=%d\n", result, gettid());
+}
+
+constexpr uptr kIntroCallSites[] = {0x6bf8ea0, 0x6bf93cc, 0x6bf93f4};
+constexpr uptr kIntroBranchRange = 1U << 27;
+uint32_t intro_branch(uptr from, uptr to) {
+    const auto delta = static_cast<intptr_t>(to) - static_cast<intptr_t>(from);
+    if (delta % 4 || delta < -static_cast<intptr_t>(kIntroBranchRange) ||
+        delta >= static_cast<intptr_t>(kIntroBranchRange)) return 0;
+    return 0x94000000 | (static_cast<uint32_t>(delta / 4) & 0x03ffffff);
+}
+
+bool install_intro_handoff(uptr base) {
+    constexpr uptr first = kIntroCallSites[0];
+    constexpr uptr last = kIntroCallSites[2];
+    constexpr size_t count = (last - first) / sizeof(uint32_t) + 1;
+    std::array<uint32_t, count> instructions{};
+    std::memcpy(instructions.data(), reinterpret_cast<const void *>(base + first), sizeof(instructions));
+    for (uptr offset : kIntroCallSites) {
+        const auto *call = reinterpret_cast<const uint32_t *>(base + offset);
+        if (call[-2] != 0xaa1303e0 || call[-1] != 0x528000e1 ||
+            *call != intro_branch(offset, 0x6bf5138)) return false;
+    }
+    const long page_size = sysconf(_SC_PAGESIZE);
+    if (page_size < 4096 || page_size > 65536 || (page_size & (page_size - 1))) return false;
+    const uptr final_call = base + last;
+    const uptr lower = final_call > kIntroBranchRange ? final_call - kIntroBranchRange + 4 : 0x10000;
+    void *page = peerlink::reserve_writable_page(lower, base + first + kIntroBranchRange,
+                                                 static_cast<size_t>(page_size));
+    if (page == MAP_FAILED) return false;
+    struct Thunk { uint32_t load, branch; uptr target; };
+    const Thunk thunk{0x58000050, 0xd61f0200, reinterpret_cast<uptr>(&lab_intro_state_change)};
+    std::memcpy(page, &thunk, sizeof(thunk));
+    const uptr destination = reinterpret_cast<uptr>(page);
+    for (uptr offset : kIntroCallSites) {
+        const uint32_t branch = intro_branch(base + offset, destination);
+        if (!branch) { munmap(page, static_cast<size_t>(page_size)); return false; }
+        instructions[(offset - first) / sizeof(uint32_t)] = branch;
+    }
+    if (mprotect(page, static_cast<size_t>(page_size), PROT_READ | PROT_EXEC)) {
+        munmap(page, static_cast<size_t>(page_size));
+        return false;
+    }
+    __builtin___clear_cache(static_cast<char *>(page), static_cast<char *>(page) + sizeof(thunk));
+    lab_intro_base = base;
+    if (!peerlink::replace_executable_bytes(base + first, instructions.data(), sizeof(instructions))) {
+        lab_intro_base = 0;
+        munmap(page, static_cast<size_t>(page_size));
+        return false;
+    }
+    return true;
+}
+#endif
+
+#ifdef PEERLINK_ENGINE_LAB
+bool lab_intro_can_finish(uptr base, bool allow_completed) {
+    if (!peerlink_intro_lab_ready(base) || !peerlink_null_client_rhi_ready(base) ||
+        !demo_sent.load(std::memory_order_acquire)) return false;
+    unsigned state = 0;
+    bool completed = false;
+    if (!flow_leaf(base, "Match/Enter/MatchEnterDemoOnline", state, &completed) ||
+        state != 0 || (!allow_completed && completed)) return false;
+    const auto *profile = peerlink_preview_engine_profile();
+    const uptr flow = *reinterpret_cast<const uptr *>(base + profile->flow);
+    const uptr task = flow ? *reinterpret_cast<const uptr *>(flow + 0x190) : 0;
+    const uptr match = *reinterpret_cast<const uptr *>(base + profile->match);
+    const uptr hud = match ? *reinterpret_cast<const uptr *>(match + profile->match_hud) : 0;
+    return task && task == *reinterpret_cast<const uptr *>(base + profile->scene_task) &&
+        match && *reinterpret_cast<const unsigned char *>(match + 0x138) == 12 &&
+        !*reinterpret_cast<const unsigned char *>(match + 0x140) &&
+        *reinterpret_cast<const unsigned char *>(match + 0x149) &&
+        hud && *reinterpret_cast<const unsigned char *>(hud + 0x4a1b);
+}
+#endif
 bool match_scene_handoff_ready(uptr base) {
     const auto *profile = peerlink_preview_engine_profile();
     if (!profile) return false;
@@ -207,6 +308,36 @@ void menu_tick(uptr actor, float delta) {
     if (!lock.manager) { active.store(0, std::memory_order_release); return; }
     callback_tid.store(gettid(), std::memory_order_relaxed);
     unsigned flow_state = 0;
+#ifdef PEERLINK_ENGINE_LAB
+    if (mode.load() == 8) {
+        if (lab_intro_can_finish(base_address, true)) {
+            const uptr flow = *reinterpret_cast<const uptr *>(base_address + active_profile->flow);
+            const uptr task = *reinterpret_cast<const uptr *>(flow + 0x190);
+            const uptr leaf = *reinterpret_cast<const uptr *>(task + 0x78) - 0xe0;
+            if (!demo_finished.load(std::memory_order_acquire) &&
+                !*reinterpret_cast<const unsigned char *>(leaf + 0x50)) {
+                reinterpret_cast<void (*)(uptr)>(base_address + active_profile->finish_leaf)(leaf);
+                reinterpret_cast<void (*)(uptr, uptr)>(base_address + active_profile->finish_transition)
+                    (flow + 0x118, leaf);
+                if (*reinterpret_cast<const unsigned char *>(leaf + 0x50) &&
+                    (*reinterpret_cast<const uptr *>(flow + 0x170) & 4)) {
+                    demo_finished.store(1, std::memory_order_release);
+                    dprintf(2, "LAB_INTRO_FINISHED original_callbacks=1 gameThreadTid=%d\n", gettid());
+                }
+            }
+            const uptr visual = *reinterpret_cast<const uptr *>(base_address + active_profile->visual);
+            if (demo_finished.load(std::memory_order_acquire) && visual &&
+                *reinterpret_cast<const unsigned *>(visual + 0x59c) == 8 &&
+                !lab_visual_stop_requested.load(std::memory_order_acquire)) {
+                reinterpret_cast<void (*)()>(base_address + active_profile->visual_stop)();
+                reinterpret_cast<void (*)()>(base_address + active_profile->visual_stop2)();
+                lab_visual_stop_requested.store(true, std::memory_order_release);
+                dprintf(2, "LAB_INTRO_PRESENTATION_STOP original_calls=1 gameThreadTid=%d\n", gettid());
+            }
+        }
+        active.store(0, std::memory_order_release); return;
+    }
+#endif
     if (mode.load() == 7) {
         if (!match_scene_requested.load(std::memory_order_acquire) &&
             peerlink_null_client_rhi_ready(base_address) && match_scene_handoff_ready(base_address)) {
@@ -367,6 +498,23 @@ extern "C" int peerlink_game_thread_tid() {
     return callback_tid.load(std::memory_order_relaxed);
 }
 
+#ifdef PEERLINK_ENGINE_LAB
+extern "C" bool peerlink_install_intro_handoff_lab(uptr base) {
+#if defined(__aarch64__)
+    static bool attempted = false, installed = false;
+    if (!attempted) {
+        attempted = true;
+        installed = base && peerlink_engine_version() == PEERLINK_ENGINE_1120 && install_intro_handoff(base);
+        __android_log_print(ANDROID_LOG_INFO, "PeerlinkEngineHost", "LAB_INTRO_TRANSITION_HOOK installed=%d", installed);
+    }
+    return installed;
+#else
+    (void)base;
+    return false;
+#endif
+}
+#endif
+
 // Called under the task lock. Read both the navigation scene and the menu
 // actor: the scene may still be MatchIdle while the actor opens its menu.
 extern "C" int peerlink_halftime_menu_state(uintptr_t base) {
@@ -405,7 +553,11 @@ extern "C" long peerlink_demo_drive(uintptr_t base) {
     if (!base || !profile) return -1;
     if (demo_finished.load(std::memory_order_acquire)) return 1;
     unsigned flow = 0;
-    if (!flow_leaf(base, "Match/Enter/MatchEnterDemoOnline", flow) || flow != 7) return 0;
+    if (!flow_leaf(base, "Match/Enter/MatchEnterDemoOnline", flow)) return 0;
+#ifdef PEERLINK_ENGINE_LAB
+    if (flow == 0 && lab_intro_can_finish(base, false)) return arm(base, 8);
+#endif
+    if (flow != 7) return 0;
     if (demo_sent.load(std::memory_order_acquire)) {
         uptr match = *reinterpret_cast<uptr *>(base + profile->match);
         if (!match) return 0;
@@ -437,6 +589,13 @@ extern "C" long peerlink_visual_start_drive(uintptr_t base) {
     }
     if (!visual_start_ready(base, true)) {
         visual_ready_since.store(0, std::memory_order_release);
+#ifdef PEERLINK_ENGINE_LAB
+        const auto *profile = peerlink_preview_engine_profile();
+        const uptr visual = profile ? *reinterpret_cast<const uptr *>(base + profile->visual) : 0;
+        if (lab_intro_can_finish(base, true) && demo_finished.load(std::memory_order_acquire) &&
+            !lab_visual_stop_requested.load(std::memory_order_acquire) && visual &&
+            *reinterpret_cast<const unsigned *>(visual + 0x59c) == 8) return arm(base, 8);
+#endif
         return 0;
     }
     uint64_t since = visual_ready_since.load(std::memory_order_acquire);

@@ -49,6 +49,7 @@ int peerlink_squad_import(uintptr_t, uint32_t, uint32_t, const char *);
 int peerlink_player_cache_import(uintptr_t, uint32_t, const char *);
 #ifdef PEERLINK_ENGINE_LAB
 void peerlink_visual_start_lab_diagnostics(uintptr_t, char *, size_t);
+bool peerlink_install_intro_handoff_lab(uintptr_t);
 int peerlink_squad_metadata_verify_1120(uintptr_t, uint32_t, const char *);
 int peerlink_squad_parameters_verify_1120(uintptr_t, uint32_t, const char *);
 int peerlink_squad_metadata_install_1120_lab(uintptr_t, uint32_t, uint32_t, const char *);
@@ -138,7 +139,7 @@ uintptr_t g_lab_settings_sync_task = 0;
 std::atomic<uint32_t> g_lab_settings_sync_state{0};
 std::array<uintptr_t, 10> g_lab_settings_sync_vtable{};
 bool g_lab_reporting_queued = false;
-bool g_lab_pre_menu_queued = false;
+std::atomic<bool> g_lab_pre_menu_queued{false};
 
 void lab_settings_sync_tick(uintptr_t task) {
     // Match the old host's observation point: never write the task's state.
@@ -593,6 +594,14 @@ int prepare_channel_inputs(uint32_t peer, const char *squad_path, uint32_t home)
 
 extern "C" {
 int peerlink_engine_version(void) { return g_engine_version.load(std::memory_order_relaxed); }
+
+#ifdef PEERLINK_ENGINE_LAB
+bool peerlink_intro_lab_ready(uintptr_t base) {
+    return base && base == g_base && peerlink_engine_version() == PEERLINK_ENGINE_1120 &&
+        g_lab_pre_menu_queued.load(std::memory_order_acquire) &&
+        g_lab_settings_sync_state.load(std::memory_order_acquire) == 4;
+}
+#endif
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeConfigureFiles(
         JNIEnv *env, jobject, jlong base, jstring assets) {
@@ -1881,7 +1890,12 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeReleaseVer
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeEnableHeadless(
         JNIEnv *, jobject, jlong base, jboolean missing_match_resources) {
-    return valid(base) && peerlink_install_null_client_rhi(g_base, missing_match_resources == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+    if (!valid(base)) return JNI_FALSE;
+#ifdef PEERLINK_ENGINE_LAB
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1120 && !peerlink_install_intro_handoff_lab(g_base))
+        return JNI_FALSE;
+#endif
+    return peerlink_install_null_client_rhi(g_base, missing_match_resources == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeHeadlessState(
@@ -2740,12 +2754,12 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_
     return Java_com_peerlink_app_bot_EngineRuntime_nativeIntroLab(env, self, base, diagnostics, startPitch);
 }
 
-// One ordinary pass for the private lab's home team. The real engine still
-// decides whether the input takes effect and transmits its own commands.
-JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labPass(
+// One ordinary pass from either participant in the private lab. The real
+// engine still decides whether it takes effect and transmits its commands.
+JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativePassLab(
         JNIEnv *env, jobject, jlong base, jboolean down) {
     if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_controller_scanned ||
-        !g_lab_pre_menu_queued || g_channel_home != g_uid || !g_uid || g_match_stage ||
+        !g_lab_pre_menu_queued || !g_channel_home || !g_uid || g_match_stage ||
         g_lab_settings_sync_state.load(std::memory_order_acquire) != 4) return JNI_FALSE;
     if (down) {
         TaskLock lock;
@@ -2758,7 +2772,8 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTe
         uint32_t reason = 0;
         const auto waiting = frame ? entry<uint32_t (*)(uintptr_t, uint32_t *)>(0x7169184)(service, &reason) : ~0U;
         const unsigned tick_gate = *reinterpret_cast<const uint8_t *>(g_base + 0xa7fc5c0);
-        __android_log_print(ANDROID_LOG_INFO, TAG, "LAB_PASS frame=%u waiting=%u tickGate=%u", frame, waiting, tick_gate);
+        __android_log_print(ANDROID_LOG_INFO, TAG, "LAB_PASS home=%u frame=%u waiting=%u tickGate=%u",
+                            unsigned(g_channel_home == g_uid), frame, waiting, tick_gate);
         if (!frame || waiting || tick_gate != 1) return JNI_FALSE;
         // The old host applied both original controller setters after the
         // pitch loaded. This test is called only for a room that permits it.
@@ -2776,6 +2791,11 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTe
                             prior_source, prior_settings);
     }
     return gamepad_key(env, 96, down ? 0 : 1) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labPass(
+        JNIEnv *env, jobject self, jlong base, jboolean down) {
+    return Java_com_peerlink_app_bot_EngineRuntime_nativePassLab(env, self, base, down);
 }
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labConfigureLocalDiscovery(

@@ -526,6 +526,9 @@ internal object EngineRuntime {
     fun inputKey(code: Int, down: Boolean): Boolean = onRuntime {
         if (base == 0L) false else nativeInputKey(base, code, if (down) 0 else 1)
     }
+    internal fun passLab(down: Boolean): Boolean = onRuntime {
+        base != 0L && nativePassLab(base, down)
+    }
     fun halftimeConfirm(): Boolean = onRuntime { base != 0L && nativeHalftimeConfirm(base) }
     fun playState(afterFrame: Int = 0): BotPlayState? = BotPlayState.decode(onRuntime {
         if (base == 0L) null else nativePlayState(base, afterFrame)
@@ -644,6 +647,7 @@ internal object EngineRuntime {
     private external fun nativeReleaseVerifiedFileCache(path: String): Long
     private external fun nativeHalftimeConfirm(base: Long): Boolean
     private external fun nativeInputKey(base: Long, code: Int, action: Int): Boolean
+    private external fun nativePassLab(base: Long, down: Boolean): Boolean
     private external fun nativePlayState(base: Long, afterFrame: Int): IntArray?
     private external fun nativeInputMotion(base: Long, x: Float, y: Float, dash: Float): Boolean
     private external fun nativeNeutralInput(base: Long)

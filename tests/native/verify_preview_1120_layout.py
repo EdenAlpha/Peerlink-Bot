@@ -31,6 +31,14 @@ for offset in (0x2c, 0x38, 0x64, 0x12c, 0x198, 0x2b4, 0x304, 0x3a4):
     assert old.words(old_tick + offset, 1) == new.words(new_tick + offset, 1)
 print("Pinned preview menu ticks match; actor-field instructions are unchanged.")
 
+# These are the three original calls that enter flow state 7. The lab hook
+# replaces only these calls and invokes the same setter before observing it.
+for site in (0x6bf8ea0, 0x6bf93cc, 0x6bf93f4):
+    before, argument, call = new.words(site - 8, 3)
+    assert (before, argument) == (0xaa1303e0, 0x528000e1)
+    assert branch_target(site, call) == 0x6bf5138
+print("Updated introduction state transitions match the lab hook's call sites.")
+
 # Both constructors publish their match object in the profile's global slot.
 # The first setup instruction also references the same phase-field offset.
 for image, ctor, adrp, slot in (

@@ -987,34 +987,43 @@ class UpdatedEngineStartupPhoneTest {
             }
             Thread.sleep(500)
         }
-        val inputDeadline = SystemClock.elapsedRealtime() + 4_000
-        var sent = labPass(base, true)
-        while (!sent && SystemClock.elapsedRealtime() < inputDeadline) {
-            // The native gate can be closed while a connected peer's next
-            // commands are still arriving. Recheck it without posting input.
-            Thread.sleep(75)
-            sent = labPass(base, true)
-        }
-        assertTrue("The host never became ready to send one pass", sent)
-        Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_PASS_INPUT_SENT")
-        try {
-            Thread.sleep(BotAction.PASS.holdMs)
-        } finally {
-            assertTrue("The host did not release the pass button", labPass(base, false))
-        }
-        val deadline = SystemClock.elapsedRealtime() + 15_000
-        var last: Pair<LongArray, LongArray>
-        do {
-            last = snapshotPair()
-            val (a, b) = last
-            fun moved(pitch: LongArray) = pitch[11] == 1L &&
-                maxOf(kotlin.math.abs(pitch[12]), kotlin.math.abs(pitch[14])) >= 2000
-            if ((2..4).all { a[it] == 4L && b[it] == 4L } && moved(a) && moved(b)) {
-                report("BALL_MOVED", a, b)
-                return
+        fun attempt(label: String, send: (Boolean) -> Boolean) {
+            val deadline = SystemClock.elapsedRealtime() + 4_000
+            var sent = send(true)
+            while (!sent && SystemClock.elapsedRealtime() < deadline) {
+                // Wait for the original input gate without posting a press.
+                Thread.sleep(75)
+                sent = send(true)
             }
-            Thread.sleep(200)
-        } while (SystemClock.elapsedRealtime() < deadline)
+            assertTrue("The $label never became ready to send a pass", sent)
+            Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_PASS_INPUT_SENT side=$label")
+            try {
+                Thread.sleep(BotAction.PASS.holdMs)
+            } finally {
+                assertTrue("The $label did not release the pass button", send(false))
+            }
+        }
+        fun waitForBall(duration: Long): Boolean {
+            val deadline = SystemClock.elapsedRealtime() + duration
+            do {
+                val (a, b) = snapshotPair()
+                fun moved(pitch: LongArray) = pitch[11] == 1L &&
+                    maxOf(kotlin.math.abs(pitch[12]), kotlin.math.abs(pitch[14])) >= 2000
+                if ((2..4).all { a[it] == 4L && b[it] == 4L } && moved(a) && moved(b)) {
+                    report("BALL_MOVED", a, b)
+                    return true
+                }
+                Thread.sleep(200)
+            } while (SystemClock.elapsedRealtime() < deadline)
+            return false
+        }
+        // Either side may take the kickoff. Give the host one pass and, if
+        // the ball stays at the centre, give the guest one pass as well.
+        attempt("home") { down -> labPass(base, down) }
+        if (waitForBall(3_000)) return
+        attempt("away") { down -> EngineHost.passLab(down) }
+        if (waitForBall(15_000)) return
+        val last = snapshotPair()
         report("TIMEOUT", last.first, last.second)
         error("The centre pass did not move the ball on both connected engines")
     }

@@ -503,3 +503,24 @@ the match was still in phase 2. The game then moved to states 8 and 0 on
 both engines. A separate attempt only allowed the callback in phases 12 or 13,
 so it correctly did nothing at phase 2. Neither probe established a working
 kickoff transition. No release behavior was changed by these experiments.
+
+The isolated lab then tried the existing original scene completion callbacks
+once the match was in phase 12 and the synchronized game state and HUD were
+ready. The original callbacks completed both intro leaves, but the visual
+controller remained busy. Invoking the same original stop functions used by
+the existing hosted-game path changed its observed state from 8 to 7 and
+then to idle. Both native engines reached phase 17 with 22 players and their
+command frames advanced. These first probes used temporary Frida actions and
+did not constitute a deliverable APK.
+
+The lab-only app was updated to catch the state-7 setter at the original
+engine call sites, invoke the original proceed action, and later use those
+same scene completion and presentation-stop functions under the native
+readiness checks. The APK build and 231 Android unit tests passed, as did the
+pinned-binary call-site checks. A subsequent phone run reached kickoff using
+the lab code. A passive Frida observer attached only to the away engine and
+reported a valid simulation root and an absent optional settings object. The
+home engine queued one pass while its input gate was open. The ball remained
+at the centre on both connected engines through approximately frame 478.
+This verifies neither normal player input nor full-match compatibility.
+The release app remains guarded against 11.2.0.

@@ -316,6 +316,8 @@ object EngineHost {
             putBoolean("diagnostics", diagnostics)
             putBoolean("startPitch", startPitch)
         }).getLong("state", -1L)
+    internal fun passLab(down: Boolean): Boolean = request(EngineProtocol.LAB_PASS,
+        Bundle().apply { putBoolean("down", down) }).getBoolean("ok")
     internal fun databaseDiagnosticsLab(): String = request(EngineProtocol.LAB_DATABASE_DIAGNOSTICS)
         .getString("details").orEmpty()
     internal fun configureServerSettings(settings: MatchServerSettings): Boolean = request(EngineProtocol.SERVER_SETTINGS,
@@ -449,6 +451,7 @@ internal object EngineProtocol {
     const val LAB_DATABASE_DIAGNOSTICS = 34
     const val LAB_PREVIEW = 35
     const val LAB_INTRO = 36
+    const val LAB_PASS = 37
     const val NATIVE_STATE = 101
     const val DIAGNOSTIC = 102
     const val ROUND_ENDED = 103
