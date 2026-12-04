@@ -1308,14 +1308,15 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
         // It does not invoke the older tactical or lifecycle readers.
         if (!valid(base) || g_match_stage) return nullptr;
         // The extra values are test-only observations of the original local
-        // controller's side, player-selection chain and ball possession.
-        jlong state[39]{};
+        // controller, ball possession and the relevant player positions.
+        jlong state[43]{};
         state[1] = -1;
         state[17] = -1;
         state[18] = -1;
         state[35] = -1;
         state[36] = -1;
         state[38] = -2; // Possession unavailable is distinct from a loose ball.
+        for (unsigned i = 39; i < 43; ++i) state[i] = INT64_MIN;
         {
             TaskLock lock;
             if (!lock.manager) return nullptr;
@@ -1389,11 +1390,24 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
                         if (player < 22) state[36] = player;
                     }
                 }
+                const auto read_player_position = [&](jlong player_index, unsigned field) {
+                    if (player_index < 0 || player_index >= 22) return;
+                    const auto player = *reinterpret_cast<const uintptr_t *>(
+                        g_base + peerlink::kMatchDiagnostic1120.player_bank + 0x170 + player_index * sizeof(uintptr_t));
+                    if (!player || *reinterpret_cast<const uintptr_t *>(player) != g_base + 0x9b490f8 ||
+                        *reinterpret_cast<const uint32_t *>(player + 0x18) != player_index) return;
+                    const auto *p = reinterpret_cast<const float *>(player + 0x5dc);
+                    if (!std::isfinite(p[0]) || !std::isfinite(p[2]) || std::abs(p[0]) > 65 || std::abs(p[2]) > 48) return;
+                    state[field] = static_cast<jlong>(p[0] * 1000);
+                    state[field + 1] = static_cast<jlong>(p[2] * 1000);
+                };
+                read_player_position(state[36], 39);
+                read_player_position(state[38], 41);
             }
             state[33] = peerlink_game_thread_tid();
         }
-        jlongArray result = env->NewLongArray(39);
-        if (result) env->SetLongArrayRegion(result, 0, 39, state);
+        jlongArray result = env->NewLongArray(43);
+        if (result) env->SetLongArrayRegion(result, 0, 43, state);
         return result;
     }
 #endif

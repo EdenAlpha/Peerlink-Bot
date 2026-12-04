@@ -607,3 +607,12 @@ pass. The meaning of the payload and whether the earlier press changed a
 football action, instead of an automatic opening transition, are unverified.
 The lab test now explicitly returns an inconclusive result when it sees only
 input followed by ball movement, rather than reporting a passing verdict.
+
+An initial post-kickoff probe waited for the original engine to report that a
+selected local player owned the ball. The automatic opening kick completed;
+the ball settled at [-2624,108,9743] mm on both engines. No eligible selected
+owner was observed, so the test sent no pass. Both command frames reached
+2281 and then stopped; a match channel subsequently stopped and the test
+ended inconclusively. The available capture does not identify the stop's
+cause. This is a two-headless-engine test with passive tracing, not evidence
+that the user's phone or stock game would fail in the same way.

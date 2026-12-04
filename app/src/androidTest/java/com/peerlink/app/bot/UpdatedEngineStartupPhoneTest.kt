@@ -1036,10 +1036,19 @@ class UpdatedEngineStartupPhoneTest {
         fun playable(s: LongArray) = s.size >= 39 && s[8] == 17L && s[9] == 54L && s[10] == 22L && s[11] == 1L
         fun connected(a: LongArray, b: LongArray) = (2..4).all { a[it] == 4L && b[it] == 4L }
         fun displacement(a: LongArray, b: LongArray) = maxOf(kotlin.math.abs(a[12] - b[12]), kotlin.math.abs(a[14] - b[14]))
-        fun localOwner(s: LongArray) = s.size >= 39 && s[29] == 1L && s[37] == 1L &&
-            s[35] in 0L..1L && s[36] in 0L..21L && s[36] / 11 == s[35] && s[38] == s[36]
+        fun localOwner(s: LongArray): Boolean {
+            if (s.size < 43 || s[29] != 1L || s[37] != 1L || s[35] !in 0L..1L ||
+                s[36] !in 0L..21L || s[36] / 11 != s[35] || s[38] != s[36] ||
+                s[39] == Long.MIN_VALUE || s[40] == Long.MIN_VALUE) return false
+            val dx = s[39] - s[12]
+            val dz = s[40] - s[14]
+            return dx * dx + dz * dz <= 4_000_000L // Player within two metres of the ball.
+        }
         fun fields(s: LongArray) = "phase=${s[8]} ball=${s[11]},${s[12]},${s[13]},${s[14]},${s[15]} " +
-            "frame=${s[30]} side=${s.getOrElse(35) { -1 }} selected=${s.getOrElse(36) { -1 }} owner=${s.getOrElse(38) { -2 }}"
+            "frame=${s[30]} channels=${s[2]},${s[3]},${s[4]} modelError=${s[7]} reason=${s[23]} " +
+            "side=${s.getOrElse(35) { -1 }} selected=${s.getOrElse(36) { -1 }} owner=${s.getOrElse(38) { -2 }} " +
+            "selectedPos=${s.getOrElse(39) { Long.MIN_VALUE }},${s.getOrElse(40) { Long.MIN_VALUE }} " +
+            "ownerPos=${s.getOrElse(41) { Long.MIN_VALUE }},${s.getOrElse(42) { Long.MIN_VALUE }}"
         fun report(label: String, a: LongArray, b: LongArray) =
             Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_IN_PLAY_$label A[${fields(a)}] B[${fields(b)}]")
 
@@ -1053,7 +1062,10 @@ class UpdatedEngineStartupPhoneTest {
             val pair = snapshotPair()
             val (a, b) = pair
             val now = SystemClock.elapsedRealtime()
-            check(connected(a, b)) { "In-play test inconclusive: a match channel stopped" }
+            if (!connected(a, b)) {
+                report("CHANNEL_STOP", a, b)
+                error("In-play test inconclusive: a match channel stopped")
+            }
             if (now >= nextReport) { report("WAIT", a, b); nextReport = now + 5000 }
             if (playable(a) && playable(b)) {
                 if (maxOf(kotlin.math.abs(a[12]), kotlin.math.abs(a[14])) >= 2000 &&

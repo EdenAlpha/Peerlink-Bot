@@ -87,6 +87,7 @@ for image, call, place, zero in (
     (old, 0x6af6d0c, 0x6f57860, 0x6984350),
     (new, 0x6c49cfc, 0x70ae604, 0x6ad716c),
 ):
+    assert image.words(call - 0x64, 1) == (0x91016014,)  # ball-manager context at +0x58
     assert image.words(call - 12, 3) == (0x9100a3e1, 0xd10063a2, 0xaa1703e0)
     assert branch_target(call, image.words(call, 1)[0]) == place
     assert image.words(call - 0x20, 1) == (0xf9400317,)  # ball from the current slot
@@ -120,6 +121,20 @@ assert old.words(0x699245c, 2) == new.words(0x6ae5368, 2) == (0xf9400800, 0xd65f
 assert old.words(0x6b60a00, 3) == new.words(0x6cb417c, 3) == (0x9140a008, 0x911e0100, 0xd65f03c0)
 assert old.words(0x72c745c, 2) == new.words(0x7420af4, 2) == (0x52862208, 0x8b080000)
 print("Old and updated possession-reader fields match.")
+
+# Both versions fetch the indexed player and then add 0x10, 0xd8 and 0x4f4
+# to reach its canonical position. Their sum is the reader's +0x5dc.
+for image, caller, player_getter, component, position in (
+    (old, 0x6b007d8, 0x69c5228, 0x6b01114, 0x6a9d2ac),
+    (new, 0x6c537c8, 0x6b17138, 0x6c54100, 0x6befbc8),
+):
+    assert branch_target(caller, image.words(caller, 1)[0]) == player_getter
+    assert image.words(caller + 8, 1) == (0x91004000,)
+    assert branch_target(caller + 12, image.words(caller + 12, 1)[0]) == component
+    assert branch_target(caller + 24, image.words(caller + 24, 1)[0]) == position
+    assert image.words(component, 2) == (0x91036000, 0xd65f03c0)
+    assert image.words(position, 2) == (0x9113d000, 0xd65f03c0)
+print("Old and updated player-position paths both resolve to player+0x5dc.")
 
 assert old.words(0x72ea4dc, 2) == (0x39034c01, 0xd65f03c0)
 assert new.words(0x7443d90, 2) == (0x3903cc01, 0xd65f03c0)
