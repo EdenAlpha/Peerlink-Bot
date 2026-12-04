@@ -1,0 +1,46 @@
+{"kind": "observer-ready", "pid": 7942, "process": "com.peerlink.app.enginetest:botengine", "timeMs": 1796382704461}
+{"kind": "observer-ready", "pid": 7882, "process": "PeerLink", "timeMs": 1796382709939}
+{"after": 21, "before": 17, "kind": "half-phase", "pid": 7882, "process": "PeerLink", "requested": 21, "timeMs": 1796382979551}
+{"after": 21, "before": 17, "kind": "half-phase", "pid": 7942, "process": "com.peerlink.app.enginetest:botengine", "requested": 21, "timeMs": 1796382979563}
+{"kind": "half-checks-armed", "pid": 7942, "process": "com.peerlink.app.enginetest:botengine", "timeMs": 1796382979567}
+{"kind": "half-checks-armed", "pid": 7882, "process": "PeerLink", "timeMs": 1796382979786}
+{"after": 28, "before": 21, "kind": "half-phase", "pid": 7942, "process": "com.peerlink.app.enginetest:botengine", "requested": 28, "timeMs": 1796383129378}
+{"after": 28, "before": 21, "kind": "half-phase", "pid": 7882, "process": "PeerLink", "requested": 28, "timeMs": 1796383129403}
+Recorded halftime observations: 54
+{"event": 17104952, "kind": "half-event", "nested": null, "occurrence": 1, "pid": 7882, "process": "PeerLink", "subphase": 6, "timeMs": 1796383042366}
+{"actorPresent": false, "counter": 0, "flag14e": 1, "flag159": 1, "flag15a": 0, "flag2d2": 1, "flag2d9": 1, "gate": 0, "kind": "half-step", "mode": 5, "phase": 21, "pid": 7882, "process": "PeerLink", "source": "enter", "subphase": 6, "timeMs": 1796383042366}
+{"actorPresent": false, "counter": 0, "flag14e": 1, "flag159": 1, "flag15a": 0, "flag2d2": 1, "flag2d9": 1, "gate": 0, "kind": "half-step", "mode": 5, "phase": 21, "pid": 7942, "process": "com.peerlink.app.enginetest:botengine", "source": "leave", "subphase": 6, "timeMs": 1796383057341}
+{"actorPresent": false, "counter": 0, "flag14e": 1, "flag159": 1, "flag15a": 0, "flag2d2": 1, "flag2d9": 1, "gate": 0, "kind": "half-step", "mode": 5, "phase": 21, "pid": 7882, "process": "PeerLink", "source": "enter", "subphase": 6, "timeMs": 1796383057366}
+{"actorPresent": false, "counter": 0, "flag14e": 1, "flag159": 1, "flag15a": 0, "flag2d2": 1, "flag2d9": 1, "gate": 0, "kind": "half-step", "mode": 5, "phase": 21, "pid": 7882, "process": "PeerLink", "source": "enter", "subphase": 6, "timeMs": 1796383072366}
+{"actorPresent": false, "counter": 0, "flag14e": 1, "flag159": 1, "flag15a": 0, "flag2d2": 1, "flag2d9": 1, "gate": 0, "kind": "half-step", "mode": 5, "phase": 21, "pid": 7942, "process": "com.peerlink.app.enginetest:botengine", "source": "enter", "subphase": 6, "timeMs": 1796383072378}
+{"actorPresent": false, "counter": 0, "flag14e": 1, "flag159": 1, "flag15a": 0, "flag2d2": 1, "flag2d9": 1, "gate": 0, "kind": "half-step", "mode": 5, "phase": 21, "pid": 7882, "process": "PeerLink", "source": "enter", "subphase": 6, "timeMs": 1796383087366}
+{"actorPresent": false, "counter": 0, "flag14e": 1, "flag159": 1, "flag15a": 0, "flag2d2": 1, "flag2d9": 1, "gate": 0, "kind": "half-step", "mode": 5, "phase": 21, "pid": 7942, "process": "com.peerlink.app.enginetest:botengine", "source": "enter", "subphase": 6, "timeMs": 1796383087378}
+{"actorPresent": false, "counter": 0, "flag14e": 1, "flag159": 1, "flag15a": 0, "flag2d2": 1, "flag2d9": 1, "gate": 0, "kind": "half-step", "mode": 5, "phase": 21, "pid": 7882, "process": "PeerLink", "source": "enter", "subphase": 6, "timeMs": 1796383102366}
+{"actorPresent": false, "counter": 0, "flag14e": 1, "flag159": 1, "flag15a": 0, "flag2d2": 1, "flag2d9": 1, "gate": 0, "kind": "half-step", "mode": 5, "phase": 21, "pid": 7942, "process": "com.peerlink.app.enginetest:botengine", "source": "enter", "subphase": 6, "timeMs": 1796383102378}
+{"actorPresent": false, "counter": 0, "flag14e": 1, "flag159": 1, "flag15a": 0, "flag2d2": 1, "flag2d9": 1, "gate": 0, "kind": "half-step", "mode": 5, "phase": 21, "pid": 7882, "process": "PeerLink", "source": "enter", "subphase": 6, "timeMs": 1796383117366}
+{"actorPresent": false, "counter": 0, "flag14e": 1, "flag159": 1, "flag15a": 0, "flag2d2": 1, "flag2d9": 1, "gate": 0, "kind": "half-step", "mode": 5, "phase": 21, "pid": 7942, "process": "com.peerlink.app.enginetest:botengine", "source": "enter", "subphase": 6, "timeMs": 1796383117378}
+{"event": 17105055, "kind": "half-event", "nested": null, "occurrence": 1, "pid": 7882, "process": "PeerLink", "subphase": 6, "timeMs": 1796383119588}
+{"event": 17105055, "kind": "half-event", "nested": null, "occurrence": 1, "pid": 7942, "process": "com.peerlink.app.enginetest:botengine", "subphase": 6, "timeMs": 1796383119600}
+{"event": 17170433, "kind": "half-event", "nested": 17105056, "occurrence": 1, "pid": 7882, "process": "PeerLink", "subphase": 6, "timeMs": 1796383119625}
+{"event": 17170433, "kind": "half-event", "nested": 17105056, "occurrence": 1, "pid": 7942, "process": "com.peerlink.app.enginetest:botengine", "subphase": 6, "timeMs": 1796383119637}
+{"event": 17104903, "kind": "half-event", "nested": null, "occurrence": 1, "pid": 7942, "process": "com.peerlink.app.enginetest:botengine", "subphase": 6, "timeMs": 1796383129378}
+{"event": 17104903, "kind": "half-event", "nested": null, "occurrence": 1, "pid": 7882, "process": "PeerLink", "subphase": 6, "timeMs": 1796383129403}
+Halftime continuation failed.
+java.lang.AssertionError: The first match driver stopped during automatic play (-201)
+java.lang.AssertionError: The first match driver stopped during automatic play (-201)
+FAILURES!!!
+Tests run: 1,  Failures: 1
+12-04 04:18:41.857  7882  7932 I PeerlinkUpdatedEngineTest: UPDATED_PAIR_AUTOMATION_SAMPLE frame=5139 phase=21 ready=0 waiting=-1 tick=-1 stop=-1,-1 cursor=0 selected=-1 restart=-1 restartSource=0 selectedSource=0 ball=0,0 halfA=21,1 halfB=21,1 relay=received=9973,9962 forwarded=9962,9973 dropped=0,0 receiveAgeMs=9,34 forwardAgeMs=34,9 workerFailed=false
+12-04 04:18:44.872  7882  7932 I PeerlinkUpdatedEngineTest: UPDATED_PAIR_AUTOMATION_SAMPLE frame=5139 phase=21 ready=0 waiting=-1 tick=-1 stop=-1,-1 cursor=0 selected=-1 restart=-1 restartSource=0 selectedSource=0 ball=0,0 halfA=21,1 halfB=21,1 relay=received=10056,10046 forwarded=10046,10056 dropped=0,0 receiveAgeMs=24,12 forwardAgeMs=12,24 workerFailed=false
+12-04 04:18:47.888  7882  7932 I PeerlinkUpdatedEngineTest: UPDATED_PAIR_AUTOMATION_SAMPLE frame=5139 phase=21 ready=0 waiting=-1 tick=-1 stop=-1,-1 cursor=0 selected=-1 restart=-1 restartSource=0 selectedSource=0 ball=0,0 halfA=21,1 halfB=21,1 relay=received=10140,10129 forwarded=10129,10140 dropped=0,0 receiveAgeMs=3,28 forwardAgeMs=27,3 workerFailed=false
+12-04 04:18:49.397  7882  7932 I PeerlinkUpdatedEngineTest: UPDATED_PAIR_AUTOMATION_FAILURE stage=-201 a=5,6,6,5,0,1 b=5,6,6,5,0,1 relay=received=10180,10170 forwarded=10170,10180 dropped=0,0 receiveAgeMs=31,17 forwardAgeMs=17,30 workerFailed=false
+{"kind": "subphase-observer-ready", "pid": 7882, "process": "PeerLink", "timeMs": 1796382904508}
+{"kind": "subphase-observer-ready", "pid": 7942, "process": "com.peerlink.app.enginetest:botengine", "timeMs": 1796382904515}
+{"after": 5, "before": 0, "caller": "0x6bcbc8c", "kind": "half-subphase", "occurrence": 1, "phase": 21, "pid": 7882, "process": "PeerLink", "requested": 5, "timeMs": 1796382979552}
+{"after": 5, "before": 0, "caller": "0x6bcbc8c", "kind": "half-subphase", "occurrence": 1, "phase": 21, "pid": 7942, "process": "com.peerlink.app.enginetest:botengine", "requested": 5, "timeMs": 1796382979563}
+{"after": 6, "before": 5, "caller": "outside-engine", "kind": "half-subphase", "occurrence": 1, "phase": 21, "pid": 7882, "process": "PeerLink", "requested": 6, "timeMs": 1796382979588}
+{"after": 6, "before": 5, "caller": "outside-engine", "kind": "half-subphase", "occurrence": 1, "phase": 21, "pid": 7942, "process": "com.peerlink.app.enginetest:botengine", "requested": 6, "timeMs": 1796382979600}
+{"after": 5, "before": 6, "caller": "0x6be1018", "kind": "half-subphase", "occurrence": 1, "phase": 21, "pid": 7882, "process": "PeerLink", "requested": 5, "timeMs": 1796383041773}
+{"after": 6, "before": 5, "caller": "outside-engine", "kind": "half-subphase", "occurrence": 2, "phase": 21, "pid": 7882, "process": "PeerLink", "requested": 6, "timeMs": 1796383041774}
+{"after": 5, "before": 6, "caller": "0x6be1018", "kind": "half-subphase", "occurrence": 1, "phase": 21, "pid": 7942, "process": "com.peerlink.app.enginetest:botengine", "requested": 5, "timeMs": 1796383041785}
+{"after": 6, "before": 5, "caller": "outside-engine", "kind": "half-subphase", "occurrence": 2, "phase": 21, "pid": 7942, "process": "com.peerlink.app.enginetest:botengine", "requested": 6, "timeMs": 1796383041785}

@@ -1,0 +1,13 @@
+Halftime observer ready.
+{"kind": "subphase-observer-ready", "pid": 7882, "process": "PeerLink", "timeMs": 1796382904508}
+{"process": "PeerLink", "pid": 7882, "kind": "watching"}
+{"kind": "subphase-observer-ready", "pid": 7942, "process": "com.peerlink.app.enginetest:botengine", "timeMs": 1796382904515}
+{"process": "com.peerlink.app.enginetest:botengine", "pid": 7942, "kind": "watching"}
+{"after": 5, "before": 0, "caller": "0x6bcbc8c", "kind": "half-subphase", "occurrence": 1, "phase": 21, "pid": 7882, "process": "PeerLink", "requested": 5, "timeMs": 1796382979552}
+{"after": 5, "before": 0, "caller": "0x6bcbc8c", "kind": "half-subphase", "occurrence": 1, "phase": 21, "pid": 7942, "process": "com.peerlink.app.enginetest:botengine", "requested": 5, "timeMs": 1796382979563}
+{"after": 6, "before": 5, "caller": "outside-engine", "kind": "half-subphase", "occurrence": 1, "phase": 21, "pid": 7882, "process": "PeerLink", "requested": 6, "timeMs": 1796382979588}
+{"after": 6, "before": 5, "caller": "outside-engine", "kind": "half-subphase", "occurrence": 1, "phase": 21, "pid": 7942, "process": "com.peerlink.app.enginetest:botengine", "requested": 6, "timeMs": 1796382979600}
+{"after": 5, "before": 6, "caller": "0x6be1018", "kind": "half-subphase", "occurrence": 1, "phase": 21, "pid": 7882, "process": "PeerLink", "requested": 5, "timeMs": 1796383041773}
+{"after": 6, "before": 5, "caller": "outside-engine", "kind": "half-subphase", "occurrence": 2, "phase": 21, "pid": 7882, "process": "PeerLink", "requested": 6, "timeMs": 1796383041774}
+{"after": 5, "before": 6, "caller": "0x6be1018", "kind": "half-subphase", "occurrence": 1, "phase": 21, "pid": 7942, "process": "com.peerlink.app.enginetest:botengine", "requested": 5, "timeMs": 1796383041785}
+{"after": 6, "before": 5, "caller": "outside-engine", "kind": "half-subphase", "occurrence": 2, "phase": 21, "pid": 7942, "process": "com.peerlink.app.enginetest:botengine", "requested": 6, "timeMs": 1796383041785}

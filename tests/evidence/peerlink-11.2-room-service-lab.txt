@@ -928,3 +928,25 @@ fingerprints were checked offline. These hooks observe original calls only;
 they do not inject the event or alter match progress. Attaching instrumentation
 can affect timing, and an unobserved sender is not evidence that no other
 sender exists.
+
+The instrumented disposable-pair run then reached halftime at frame 5,139.
+On both engines, the original phase-21 handler entered subphase 6 with
+match+0x169a4 equal to zero. The game's subphase-6 branch reads that byte and
+returns when it is zero. After approximately 61 seconds event 0x1050020 was
+observed, followed by 0x1050022, and the game moved through its post scene;
+both engines returned to subphase 6 with the same byte still zero. It remained
+zero through the sample at approximately 138 seconds, and at approximately
+150 seconds both engines transitioned to phase 28 with the test reporting
+native online error -201. Neither the instrumented setter nor direct or
+nested 0x10500fa was observed during phase 21. This establishes the immediate
+blocked check in this observed instrumented lab run; it does not establish
+why the signal was absent, whether this was the sole problem, or whether a
+stock game and user phone would behave identically. No event was injected.
+
+Static analysis subsequently found another possible sender: 0x6c6158c can
+construct 0x10500fa at 0x6c61818 and passes it to the event helper at
+0x6c5ef90. The prior runtime observer only instrumented a different sender,
+so it does not reveal whether this second producer ran, which branch it took,
+or whether it had a valid destination. It is a target for a further focused
+observation, not a verified fix. Filtered runtime logs are saved in
+`peerlink-1120-halftime-lab/halftime6-*.jsonl` and `halftime6-summary.txt`.
