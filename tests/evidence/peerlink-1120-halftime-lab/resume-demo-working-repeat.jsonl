@@ -1,0 +1,12 @@
+{"kind": "resume-event-observer-armed", "pid": 52239}
+{"kind": "resume-event-observer-armed", "pid": 52175}
+{"kind": "restart-producer-half-seen", "pid": 52239}
+{"kind": "restart-producer-half-seen", "pid": 52175}
+{"kind": "demo-api-armed", "pid": 52239, "timestampMs": 1796398106024}
+{"kind": "demo-api-armed", "pid": 52175, "timestampMs": 1796398110078}
+{"kind": "demo-half-seen", "pid": 52239, "timestampMs": 1796398381440}
+{"kind": "demo-half-seen", "pid": 52175, "timestampMs": 1796398381454}
+{"afterHalf": true, "caller": "0x418db14", "kind": "demo-create", "phase": 17, "pid": 52175, "present": true, "timestampMs": 1796398449497}
+{"afterHalf": true, "caller": "0x418da8c", "hasArgument": true, "kind": "demo-start", "mode": 2, "phase": 17, "pid": 52175, "string": {"length": 15, "state": "captured", "value": "EVENT_001_HALF"}, "timestampMs": 1796398449500}
+{"afterHalf": true, "caller": "0x418db14", "kind": "demo-create", "phase": 17, "pid": 52239, "present": true, "timestampMs": 1796398449572}
+{"afterHalf": true, "caller": "0x418da8c", "hasArgument": true, "kind": "demo-start", "mode": 2, "phase": 17, "pid": 52239, "string": {"length": 15, "state": "captured", "value": "EVENT_001_HALF"}, "timestampMs": 1796398449574}

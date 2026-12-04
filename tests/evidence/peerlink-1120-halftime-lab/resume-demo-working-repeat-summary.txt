@@ -1,0 +1,15 @@
+Experiment 29: repeat of the 11.2 working-resource two-bot control with a
+read-only observer on UEMenuMatchDemo Create and StartDemo. It used the
+experimental 0x10500fa halftime handoff and the saved 30-file resource set.
+
+Both engines were seen in phase 21, then each invoked the original Create
+function and StartDemo in phase 17. StartDemo received the 14-character
+string EVENT_001_HALF and mode 2 on both sides. The engine then emitted and
+handled the original 0x1050024 completion event. Both engines advanced 600
+frames after the sampled break (5778 and 5779); 23 post-break sampled
+checksum comparisons matched. See the JSONL and halftime29-working-summary.
+
+This observes one successful two-bot restart. It is not a complete second
+half, proof of stock eFootball interoperability, or permission to call this
+method blindly in production. The observer may affect timing. The string is
+a game event label, not account or packet data.

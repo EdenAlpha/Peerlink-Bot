@@ -43,3 +43,6 @@ Experiment 28 repeated the clean-file run with a positive-controlled
 Create/StartDemo observer. Both observers armed before halftime; neither
 recorded these calls through the driver failure. See
 `resume-demo-clean-control-summary.txt` for the comparison and its limits.
+
+Experiment 29 repeated the resource-backed control and captured the actual
+StartDemo argument on both sides. See `resume-demo-working-repeat-summary.txt`.

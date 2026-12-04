@@ -1,0 +1,105 @@
+{"kind": "resume-event-observer-armed", "pid": 52239}
+{"kind": "resume-event-observer-armed", "pid": 52175}
+{"kind": "restart-producer-half-seen", "pid": 52239}
+{"kind": "restart-producer-half-seen", "pid": 52175}
+{"caller": "0x6b9b0f4", "event": 17104931, "kind": "resume-event-sender", "phase": 17, "pid": 52175, "site": "0x6acdd60"}
+{"argument": 1, "fields": [0, 0, 0, 0, 2], "kind": "restart-producer-tick", "managerState": 1, "phase": 17, "pid": 52175, "site": "0x3493aa8"}
+{"argument": 1, "fields": [0, 0, 0, 0, 2], "kind": "restart-producer-tick", "managerState": 2, "phase": 17, "pid": 52175, "site": "0x3493aa8"}
+{"caller": "0x6b9b0f4", "event": 17104931, "kind": "resume-event-sender", "phase": 17, "pid": 52239, "site": "0x6acdd60"}
+{"argument": 1, "fields": [0, 0, 0, 0, 2], "kind": "restart-producer-tick", "managerState": 3, "phase": 17, "pid": 52175, "site": "0x3493aa8"}
+{"argument": 1, "fields": [0, 0, 0, 0, 2], "kind": "restart-producer-tick", "managerState": 1, "phase": 17, "pid": 52239, "site": "0x3493aa8"}
+{"argument": 1, "fields": [0, 0, 0, 0, 2], "kind": "restart-producer-tick", "managerState": 2, "phase": 17, "pid": 52239, "site": "0x3493aa8"}
+{"argument": 1, "fields": [0, 0, 0, 0, 2], "kind": "restart-producer-tick", "managerState": 3, "phase": 17, "pid": 52239, "site": "0x3493aa8"}
+{"argument": 1, "fields": [0, 0, 0, 0, 2], "kind": "restart-producer-tick", "managerState": 3, "phase": 17, "pid": 52175, "site": "0x3493aa8"}
+{"argument": 1, "fields": [0, 0, 0, 0, 2], "kind": "restart-producer-tick", "managerState": 3, "phase": 17, "pid": 52239, "site": "0x3493aa8"}
+{"argument": 1, "fields": [0, 0, 0, 0, 2], "kind": "restart-producer-tick", "managerState": 4, "phase": 17, "pid": 52175, "site": "0x3493aa8"}
+{"argument": 2, "fields": [1, 0, 0, 0, 2], "kind": "restart-producer-tick", "managerState": 4, "phase": 17, "pid": 52175, "site": "0x3493aa8"}
+{"argument": 3, "fields": [1, 0, 0, 0, 2], "kind": "restart-producer-tick", "managerState": 5, "phase": 17, "pid": 52175, "site": "0x3493aa8"}
+{"argument": 1, "fields": [0, 0, 0, 0, 2], "kind": "restart-producer-tick", "managerState": 4, "phase": 17, "pid": 52239, "site": "0x3493aa8"}
+{"argument": 2, "fields": [1, 0, 0, 0, 2], "kind": "restart-producer-tick", "managerState": 4, "phase": 17, "pid": 52239, "site": "0x3493aa8"}
+{"argument": 3, "fields": [1, 0, 0, 0, 2], "kind": "restart-producer-tick", "managerState": 4, "phase": 17, "pid": 52239, "site": "0x3493aa8"}
+{"argument": 3, "fields": [1, 0, 0, 0, 2], "kind": "restart-producer-tick", "managerState": 5, "phase": 17, "pid": 52239, "site": "0x3493aa8"}
+{"argument": 3, "fields": [1, 0, 0, 0, 2], "kind": "restart-producer-tick", "managerState": 13, "phase": 17, "pid": 52175, "site": "0x3493aa8"}
+{"argument": 3, "fields": [1, 0, 0, 0, 2], "kind": "restart-producer-tick", "managerState": 0, "phase": 17, "pid": 52175, "site": "0x3493aa8"}
+{"argument": 5, "fields": [1, 0, 1, 0, 2], "kind": "restart-producer-tick", "managerState": 0, "phase": 17, "pid": 52175, "site": "0x3493aa8"}
+{"argument": 3, "fields": [1, 0, 0, 0, 2], "kind": "restart-producer-tick", "managerState": 13, "phase": 17, "pid": 52239, "site": "0x3493aa8"}
+{"argument": 3, "fields": [1, 0, 0, 0, 2], "kind": "restart-producer-tick", "managerState": 0, "phase": 17, "pid": 52239, "site": "0x3493aa8"}
+{"argument": 5, "fields": [1, 0, 1, 0, 2], "kind": "restart-producer-tick", "managerState": 0, "phase": 17, "pid": 52239, "site": "0x3493aa8"}
+{"argument": null, "fields": [1, 0, 1, 0, 2], "kind": "restart-producer-tick", "managerState": 0, "phase": 17, "pid": 52175, "site": "0x3493998"}
+{"caller": "0x3493a7c", "event": 17104932, "kind": "resume-event-sender", "phase": 17, "pid": 52175, "site": "0x8461a38"}
+{"caller": "0x6abd5e8", "event": 17104932, "kind": "resume-event-received", "phase": 17, "pid": 52175}
+{"argument": -520343456, "caller": "0x6bd62a8", "event": 17104932, "kind": "resume-ready", "phase": 17, "pid": 52175}
+{"argument": null, "fields": [1, 0, 1, 0, 2], "kind": "restart-producer-tick", "managerState": 0, "phase": 17, "pid": 52239, "site": "0x3493998"}
+{"caller": "0x3493a7c", "event": 17104932, "kind": "resume-event-sender", "phase": 17, "pid": 52239, "site": "0x8461a38"}
+{"caller": "0x6abd5e8", "event": 17104932, "kind": "resume-event-received", "phase": 17, "pid": 52239}
+{"argument": -277074880, "caller": "0x6bd62a8", "event": 17104932, "kind": "resume-ready", "phase": 17, "pid": 52239}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52239, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52239, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52239, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52239, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52239, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52239, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52239, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52239, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52239, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52239, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52239, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52239, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52239, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52239, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52239, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52239, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52239, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52239, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52239, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52239, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52239, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52239, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 21, "pid": 52239, "present": true}
+{"actorPresent": true, "kind": "restart-manager", "managerState": 2, "phase": 17, "pid": 52175, "present": true}
+{"actorPresent": true, "kind": "restart-manager", "managerState": 3, "phase": 17, "pid": 52239, "present": true}
+{"actorPresent": true, "kind": "restart-manager", "managerState": 3, "phase": 17, "pid": 52175, "present": true}
+{"actorPresent": true, "kind": "restart-manager", "managerState": 3, "phase": 17, "pid": 52239, "present": true}
+{"actorPresent": true, "kind": "restart-manager", "managerState": 3, "phase": 17, "pid": 52175, "present": true}
+{"actorPresent": true, "kind": "restart-manager", "managerState": 5, "phase": 17, "pid": 52175, "present": true}
+{"actorPresent": true, "kind": "restart-manager", "managerState": 5, "phase": 17, "pid": 52239, "present": true}
+{"actorPresent": true, "kind": "restart-manager", "managerState": 13, "phase": 17, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 17, "pid": 52239, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 17, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 17, "pid": 52239, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 17, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 17, "pid": 52239, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 17, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 17, "pid": 52239, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 17, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 17, "pid": 52239, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 17, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 17, "pid": 52239, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 17, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 17, "pid": 52239, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 17, "pid": 52175, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 17, "pid": 52239, "present": true}
+{"actorPresent": false, "kind": "restart-manager", "managerState": 0, "phase": 17, "pid": 52175, "present": true}
