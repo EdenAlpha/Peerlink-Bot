@@ -1,0 +1,16 @@
+# Pinned 11.2 halftime observation
+
+`observe-11.2.js` is a passive Frida observer for the isolated test engines.
+It verifies the game build ID and instruction signatures before attaching;
+it records phase changes, the phase-21 handler's observed subphase and scalar
+flags, and bounded event identifiers. It never sends controller input or
+writes match state. Observing the game can still affect scheduling.
+
+The read-only checks below validate the observer's reject behavior and pin its
+assumptions to a game ELF. They do not establish that the captured values
+explain a failure, prove a fix, or exercise a stock opponent.
+
+```
+node tests/native/verify_halftime_observer_1120.js
+python tests/native/verify_halftime_observer_1120.py /path/to/libUE4-11.2.0.so
+```
