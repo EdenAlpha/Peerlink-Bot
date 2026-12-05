@@ -37,4 +37,14 @@ inline bool ready(const State &state, const View &view) {
         !view.gate && view.headless_ready && view.idle_scene && view.now_ms >= state.post_ms &&
         view.now_ms - state.post_ms >= kPostWaitMs;
 }
+
+// This is an experiment, not a claim that changing the game mode is safe.
+// Override only the single restart decision following our own observed
+// halftime handoff, for this same match and within a bounded time window.
+inline bool test_peer_restart(uintptr_t armed_match, uint64_t armed_ms,
+                              uintptr_t match, unsigned phase, unsigned mode,
+                              uint64_t now_ms) {
+    return armed_match && armed_match == match && armed_ms && phase == 17 &&
+        mode == 1 && now_ms >= armed_ms && now_ms - armed_ms <= 60000;
+}
 } // namespace peerlink::halftime_lab

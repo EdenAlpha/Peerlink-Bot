@@ -29,4 +29,14 @@ int main() {
     assert(ready(s, v));
     observe_phase(s, 124, 21); // never apply a previous match's event
     assert(!s.match && !ready(s, v));
+
+    assert(test_peer_restart(123, 1000, 123, 17, 1, 2000));
+    assert(!test_peer_restart(0, 1000, 123, 17, 1, 2000));
+    assert(!test_peer_restart(123, 0, 123, 17, 1, 2000));
+    assert(!test_peer_restart(123, 1000, 124, 17, 1, 2000));
+    assert(!test_peer_restart(123, 1000, 123, 21, 1, 2000));
+    assert(!test_peer_restart(123, 1000, 123, 17, 37, 2000));
+    assert(!test_peer_restart(123, 1000, 123, 17, 1, 999));
+    assert(test_peer_restart(123, 1000, 123, 17, 1, 61000));
+    assert(!test_peer_restart(123, 1000, 123, 17, 1, 61001));
 }

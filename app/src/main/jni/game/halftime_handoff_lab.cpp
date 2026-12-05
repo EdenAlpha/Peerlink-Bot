@@ -24,10 +24,13 @@ using namespace peerlink::halftime_lab;
 constexpr uintptr_t kPostCall = 0x6bd5cf4, kPost = 0x6bd8cd4;
 constexpr uintptr_t kTickCall = 0x6b9ba38, kTick = 0x6bcb7e8;
 constexpr uintptr_t kSignal = 0x753d240, kMatch = 0xa7eec10;
+constexpr uintptr_t kRestartModeCall = 0x6b9b11c, kRestartModeTest = 0x8460b7c;
 constexpr intptr_t kBranchRange = 1 << 27;
 uintptr_t engine = 0;
 State state;
 std::mutex state_mutex;
+uintptr_t restart_armed_match = 0;
+uint64_t restart_armed_ms = 0;
 
 uint64_t now_ms() {
     timespec t{};
@@ -70,12 +73,43 @@ void observe_tick(uintptr_t match, uintptr_t context) {
         if (ready(state, view)) { state.sent = true; send = true; }
     }
     if (send && byte(match, 0x138) == 21 && !byte(match, 0x169a4)) {
+        {
+            std::lock_guard<std::mutex> lock(state_mutex);
+            restart_armed_match = match;
+            restart_armed_ms = now_ms();
+        }
         const int result = reinterpret_cast<int (*)()>(engine + kSignal)();
         // This engine function returns 1 unconditionally. Its return value
         // alone does not confirm that the match received the event.
         peerlink_journal("LAB_HALFTIME_HANDOFF event=0x10500fa sender_return=%d delivery=UNVERIFIED", result);
     }
     errno = saved_errno;
+}
+
+// In the paired stock-game recording, mode 37 entered the original restart
+// exchange while mode 1 skipped it. For this isolated hypothesis test only,
+// exercise that exchange once after this match's halftime handoff. The game
+// still creates and completes the real exchange; no completion is faked.
+uint32_t test_restart_decision(uintptr_t context) {
+    const uint32_t original = reinterpret_cast<uint32_t (*)(uintptr_t)>(engine + kRestartModeTest)(context);
+    const int saved_errno = errno;
+    if ((original & 1) || !context) return original;
+    const uintptr_t match = current_match();
+    if (!match) return original;
+    const unsigned phase = byte(match, 0x138);
+    const unsigned mode = byte(context, 0);
+    bool forced = false;
+    {
+        std::lock_guard<std::mutex> lock(state_mutex);
+        if (test_peer_restart(restart_armed_match, restart_armed_ms, match, phase, mode, now_ms())) {
+            restart_armed_match = 0;
+            restart_armed_ms = 0;
+            forced = true;
+        }
+    }
+    if (forced) peerlink_journal("LAB_RESTART_EXCHANGE_TEST original=0 selected=1 mode=1 phase=17");
+    errno = saved_errno;
+    return forced ? (original | 1u) : original;
 }
 
 struct Thunk { uint32_t load = 0x58000050, branch = 0xd61f0200; uintptr_t target; };
@@ -88,6 +122,31 @@ uint32_t branch(uintptr_t from, uintptr_t to) {
 bool words(uintptr_t address, const uint32_t *expected, size_t count) {
     return std::memcmp(reinterpret_cast<const void *>(address), expected, count * sizeof(uint32_t)) == 0;
 }
+
+bool install_restart_decision(uintptr_t base) {
+    // Verify both the original call and surrounding instructions before
+    // replacing anything; the previous installer already pinned the build ID.
+    constexpr uint32_t expected[] = {0xaa1603e0, 0x94631698, 0x360001c0, 0xf9400288};
+    if (!words(base + kRestartModeCall - 4, expected, 4)) return false;
+    const long page_size = sysconf(_SC_PAGESIZE);
+    if (page_size < 4096 || page_size > 65536 || (page_size & (page_size - 1))) return false;
+    const uintptr_t call = base + kRestartModeCall;
+    const uintptr_t lower = call > uintptr_t(kBranchRange) ? call - kBranchRange + 4 : 0x10000;
+    void *page = peerlink::reserve_writable_page(lower, call + kBranchRange, size_t(page_size));
+    if (page == MAP_FAILED) return false;
+    const Thunk thunk{0x58000050, 0xd61f0200, reinterpret_cast<uintptr_t>(&test_restart_decision)};
+    std::memcpy(page, &thunk, sizeof(thunk));
+    const uint32_t call_branch = branch(call, reinterpret_cast<uintptr_t>(page));
+    if (!call_branch || mprotect(page, size_t(page_size), PROT_READ | PROT_EXEC)) {
+        munmap(page, size_t(page_size)); return false;
+    }
+    __builtin___clear_cache(static_cast<char *>(page), static_cast<char *>(page) + sizeof(thunk));
+    if (!peerlink::replace_executable_bytes(call, &call_branch, sizeof(call_branch))) {
+        munmap(page, size_t(page_size)); return false;
+    }
+    return true;
+}
+
 bool install(uintptr_t base) {
     constexpr uint8_t build[] = {0xfc,0x7a,0x6e,0x42,0x48,0x3e,0xda,0x80,
         0x87,0x2b,0x78,0x4c,0x69,0xf7,0xb5,0xe4};
@@ -138,6 +197,10 @@ extern "C" bool peerlink_install_halftime_handoff_lab(uintptr_t base) {
         attempted = true;
         installed = base && peerlink_engine_version() == PEERLINK_ENGINE_1120 && install(base);
         peerlink_journal("LAB_HALFTIME_HANDOFF installed=%u", unsigned(installed));
+        if (installed) {
+            installed = install_restart_decision(base);
+            peerlink_journal("LAB_RESTART_EXCHANGE_TEST installed=%u", unsigned(installed));
+        }
     }
     return installed;
 }
@@ -147,6 +210,10 @@ extern "C" void peerlink_halftime_handoff_poll_lab(uintptr_t base) {
     const unsigned phase = match ? byte(match, 0x138) : 0;
     std::lock_guard<std::mutex> lock(state_mutex);
     observe_phase(state, match, phase);
+    if (!match || (restart_armed_match && restart_armed_match != match)) {
+        restart_armed_match = 0;
+        restart_armed_ms = 0;
+    }
 }
 #elif defined(PEERLINK_ENGINE_LAB)
 extern "C" bool peerlink_install_halftime_handoff_lab(uintptr_t) { return false; }
