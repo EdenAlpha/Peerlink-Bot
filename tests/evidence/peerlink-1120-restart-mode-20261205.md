@@ -52,6 +52,15 @@ match-data transport failure. The capture does not establish why the game
 stopped or which endpoint initiated the disconnect. The screen-control
 fixture had intentionally stopped at 38:03 in the first half, so lack of
 user input is a possible factor, not an established explanation.
+From just after the game stopped advancing until shortly before the failure,
+the ferry recorded 945 incoming packets in each direction and a matching
+forwarded copy for each. Median receive-to-forward time was under 0.02 ms in
+each direction; the largest observed was 1.36 ms. This measures the ferry
+boundary only, not whether either engine consumed each packet. The last test
+movement preceded the freeze by approximately 195 seconds, including about
+74 seconds of halftime. The resulting roughly 121 seconds of active play
+without a new test input is consistent with an inactivity hypothesis, but
+does not prove one.
 
 This result supports the missing restart step as the cause of the reproduced
 halftime stall. It is one stock-game match with an experimental handoff and
