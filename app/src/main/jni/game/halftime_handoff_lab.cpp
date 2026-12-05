@@ -71,7 +71,9 @@ void observe_tick(uintptr_t match, uintptr_t context) {
     }
     if (send && byte(match, 0x138) == 21 && !byte(match, 0x169a4)) {
         const int result = reinterpret_cast<int (*)()>(engine + kSignal)();
-        peerlink_journal("LAB_HALFTIME_HANDOFF event=0x10500fa sender_result=%d", result);
+        // This engine function returns 1 unconditionally. Its return value
+        // alone does not confirm that the match received the event.
+        peerlink_journal("LAB_HALFTIME_HANDOFF event=0x10500fa sender_return=%d delivery=UNVERIFIED", result);
     }
     errno = saved_errno;
 }

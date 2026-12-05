@@ -68,6 +68,9 @@ for call in (0x6bd5a78, 0x6bd6afc):
     assert branch_target(call, image.words(call, 1)[0]) == 0x6be1098
 assert image.words(0x753d250, 3) == (0x52801f41, 0xaa1f03e2, 0x72a020a1)
 assert branch_target(0x753d25c, image.words(0x753d25c, 1)[0]) == 0x8461a38
+# The sender sets its return value to 1 after dispatch without checking the
+# dispatch result, so the caller's return value is not a delivery verdict.
+assert image.words(0x753d260, 1) == (0x52800020,)
 # One verified sender is a virtual method of an object constructed with this
 # name. Its existence does not establish that this object runs at halftime.
 assert adrp_add_address(0x753d1d4, *image.words(0x753d1d4, 2)) == 0xae520c

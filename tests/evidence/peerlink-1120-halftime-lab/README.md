@@ -33,6 +33,10 @@ Experiment 25 reached 600 post-break frames using the saved resources and
 the experimental handoff, and identified the original sender of event
 0x1050024 on both engines. See `resume-event-sender-working-summary.txt`.
 Static comparison locates the sender in `UEMenuMatchDemo` in both binaries.
+The original 0x10500fa sender returns 1 unconditionally after its dispatch
+call. The `sender_result=1` entries in older lab logs therefore do not by
+themselves prove delivery. Separate receiver and gate-setter observations
+recorded the signal arriving in the controlled-signal experiment.
 The clean-file experiment 26 sampled its manager but its callback observer
 did not record a call. A subsequent working-resource experiment 27 positively
 controlled the same observer and recorded Create and StartDemo on both engines.
@@ -114,3 +118,13 @@ The December 3 backup contains a 6,902,974-byte database update alongside
 test logs. The completed GitHub phone runs retained no restorable 11.2.0
 match installation. Confirm a complete official installation and successful
 room creation before running the natural halftime check above.
+
+On December 5, a fresh disposable 11.2.0 lab reused all 30 verified older
+match files with the natural halftime build. Both test engines played to
+frame 5143, stayed in the break after the post scene, and stopped with the
+native online-model error `-201` about 150 seconds after the first break
+sample. The local relay remained active and reported no queue drops in the
+sampled window. No match-state intervention or halftime button was enabled
+in this build. The filtered record is `natural-20261205-summary.txt`.
+This shows that these files alone did not resolve the observed wait. The
+run did not include a full-game peer or a passive event observer.

@@ -1,0 +1,10 @@
+Disposable lab with eFootball 11.2.0 and 30 verified saved 11.1.1 match files.
+Both endpoints were PeerLink test engines. Natural halftime build, no halftime handoff.
+Local relay counters describe the relay queue and are not proof of engine delivery.
+[BOT-FILES] UPDATED_LAB_RESOURCE_SET known=30/30 completeness=NOT_VERIFIED_FOR_ALL_MATCHES
+12-05 04:33:16.531  6993  7027 I PeerlinkUpdatedEngineTest: UPDATED_PAIR_AUTOMATION_SAMPLE frame=50 phase=17 ready=0 waiting=1 tick=0 stop=0,0 cursor=0 selected=21 restart=0 restartSource=2 selectedSource=2 ball=0,0 halfA=17,0 halfB=17,0 relay=received=882,880 forwarded=880,882 dropped=0,0 receiveAgeMs=9,33 forwardAgeMs=33,9 workerFailed=false
+12-05 04:36:26.869  6993  7027 I PeerlinkUpdatedEngineTest: UPDATED_PAIR_AUTOMATION_SAMPLE frame=5143 phase=21 ready=0 waiting=-1 tick=-1 stop=-1,-1 cursor=0 selected=-1 restart=-1 restartSource=0 selectedSource=0 ball=0,0 halfA=21,6 halfB=21,6 relay=received=6097,6096 forwarded=6096,6097 dropped=0,0 receiveAgeMs=14,1 forwardAgeMs=1,14 workerFailed=false
+12-05 04:37:30.204  6993  7027 I PeerlinkUpdatedEngineTest: UPDATED_PAIR_AUTOMATION_SAMPLE frame=5143 phase=21 ready=0 waiting=-1 tick=-1 stop=-1,-1 cursor=0 selected=-1 restart=-1 restartSource=0 selectedSource=0 ball=0,0 halfA=21,1 halfB=21,1 relay=received=7833,7832 forwarded=7832,7833 dropped=0,0 receiveAgeMs=15,2 forwardAgeMs=2,15 workerFailed=false
+12-05 04:38:54.650  6993  7027 I PeerlinkUpdatedEngineTest: UPDATED_PAIR_AUTOMATION_SAMPLE frame=5143 phase=21 ready=0 waiting=-1 tick=-1 stop=-1,-1 cursor=0 selected=-1 restart=-1 restartSource=0 selectedSource=0 ball=0,0 halfA=21,1 halfB=21,1 relay=received=10147,10146 forwarded=10146,10147 dropped=0,0 receiveAgeMs=18,5 forwardAgeMs=5,18 workerFailed=false
+12-05 04:38:56.660  6993  7027 I PeerlinkUpdatedEngineTest: UPDATED_PAIR_AUTOMATION_FAILURE stage=-201 a=5,6,6,5,0,1 b=5,6,6,5,0,1 relay=received=10201,10199 forwarded=10199,10201 dropped=0,0 receiveAgeMs=27,52 forwardAgeMs=52,27 workerFailed=false
+java.lang.AssertionError: The first match driver stopped during automatic play (-201)
