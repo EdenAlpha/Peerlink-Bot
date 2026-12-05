@@ -121,3 +121,22 @@ not sample the completion byte or state machine, so it does not establish
 which prerequisite failed or whether any particular event was absent. A
 revised read-only observer adds those fields and passed its local self-test
 and a test-phone read of both processes. Raw match logs remain private.
+
+A subsequent stock-game attempt failed before kickoff while the game waited
+for its opponent's settings. The bot used the restored older 30-file set, as
+did the preceding halftime-reaching match. In this failed attempt the bot's
+settings task stayed in state 2 with its exchange-ready byte at 0 until the
+connection failed. In the preceding run the same task reached state 4. Thus
+this failure occurs with the older files too; the prior failure with current
+files cannot be attributed to their replacement on that evidence alone.
+The ferry captured traffic in both directions during the wait, but those
+boundary counts do not prove that the game consumed the data or explain why
+the task did not become ready.
+
+The laboratory build deliberately held the preview for 35 seconds as a
+timing experiment while the native settings exchange remained pending. Both
+a failed start and the halftime-reaching start occurred with that hold, so its
+causal effect is unknown. A separate laboratory comparison removes only that
+added hold and retains the native settings task and halftime experiment.
+The Android debug build and existing unit-test task passed. The comparison
+build is not a release, and its effect has not yet been established.
