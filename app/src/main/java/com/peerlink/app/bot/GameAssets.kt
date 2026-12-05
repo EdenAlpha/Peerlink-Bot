@@ -230,7 +230,7 @@ internal object GameAssets {
             GameResourcePacks.verifyAndLink(owner, nativePaks, audit, allowMissingMatchResources)
         } else if (EngineBridge.updatedRoomLab(owner)) {
             val verifiedInThisRun = mutableMapOf<Pair<String, GameFileIntegrity.Fingerprint>, Boolean>()
-            GameResourcePacks.linkAvailableUpdatedLab(owner, File(prepared.project, "Content/Paks"),
+            val unavailable = GameResourcePacks.linkCurrentLab(owner, File(prepared.project, "Content/Paks"),
                 nativePaks, audit, integrity) { file, pack ->
                 if (!file.isFile || Files.isSymbolicLink(file.toPath())) false else {
                     val before = privateResourceStamp(file)
@@ -255,6 +255,10 @@ internal object GameAssets {
                     }
                 }
             }
+            check(unavailable == 0) {
+                "Could not read $unavailable verified eFootball match files. Export diagnostics for details."
+            }
+            unavailable
         } else {
             audit("[BOT-FILES] RESOURCE_SET status=installed_assets_only version=$engineVersion")
             0

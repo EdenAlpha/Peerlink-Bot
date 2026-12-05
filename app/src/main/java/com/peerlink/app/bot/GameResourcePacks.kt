@@ -13,6 +13,7 @@ import java.nio.file.Files
  */
 internal object GameResourcePacks {
     private const val MANIFEST = "game-host/match-resources-11.1.1.tsv"
+    private const val CURRENT_LAB_MANIFEST = "game-host/match-resources-11.2.0.tsv"
     data class Pack(val name: String, val bytes: Long, val sha256: String) {
         val fingerprint get() = GameFileIntegrity.Fingerprint(bytes, sha256)
     }
@@ -96,6 +97,39 @@ internal object GameResourcePacks {
         val local by lazy { GameResourceLocalCopies(context, packs.map { it.name }.toSet(), report) }
         return linkAvailableUpdatedLabSet(directory(context), project, native,
             packs, report, { local.openReadable(it) }, integrity, verified)
+    }
+
+    /** Test the current game's pinned files, without changing its data or
+     * replacing an existing private alias until a matching copy is verified. */
+    internal fun linkCurrentLabSet(cache: File, project: File, native: File,
+        packs: List<Pack>, report: (String) -> Unit,
+        local: (Pack) -> Sequence<InputStream>, integrity: GameFileIntegrity,
+        verified: (File, Pack) -> Boolean): Int {
+        var unavailable = 0
+        for (pack in packs) {
+            val cached = File(cache, pack.name)
+            val targets = listOf(File(project, pack.name), File(native, pack.name))
+            val input = (targets + cached).firstOrNull { verified(it, pack) }
+                ?: cached.takeIf { copyLocalPack(it, pack, local, integrity, report) }
+            if (input == null) {
+                unavailable++
+                report("[BOT-FILES] CURRENT_LAB_RESOURCE file=${pack.name} result=NOT_AVAILABLE")
+                continue
+            }
+            for (target in targets) if (!verified(target, pack)) link(input, target, pack.fingerprint, report)
+        }
+        report("[BOT-FILES] CURRENT_LAB_RESOURCE_SET known=${packs.size - unavailable}/${packs.size} " +
+            "completeness=NOT_VERIFIED_FOR_ALL_MATCHES")
+        return unavailable
+    }
+
+    internal fun linkCurrentLab(context: Context, project: File, native: File,
+        report: (String) -> Unit, integrity: GameFileIntegrity,
+        verified: (File, Pack) -> Boolean): Int {
+        val packs = testedUpdatedLabPacks(context.assets.open(CURRENT_LAB_MANIFEST).bufferedReader().use { parse(it.readText()) })
+        val local by lazy { GameResourceLocalCopies(context, packs.map { it.name }.toSet(), report) }
+        val cache = File(context.filesDir, "bot-game-11.2.0/match-resource-cache")
+        return linkCurrentLabSet(cache, project, native, packs, report, { local.open(it) }, integrity, verified)
     }
 
     /** Run before the bounded engine startup IPC and before opening a room. */

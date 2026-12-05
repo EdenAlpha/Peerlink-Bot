@@ -203,6 +203,54 @@ class GameResourcePacksTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun currentLabReplacesStaleAliasesOnlyAfterAValidCopyIsAvailable() {
+        val root = kotlin.io.path.createTempDirectory("current-resource-update").toFile()
+        try {
+            val cache = File(root, "cache")
+            val project = File(root, "project").apply { mkdirs() }
+            val native = File(root, "native").apply { mkdirs() }
+            val stale = byteArrayOf(1, 2, 3)
+            File(project, packs[0].name).writeBytes(stale)
+            File(native, packs[0].name).writeBytes(stale)
+            File(project, packs[1].name).writeBytes(stale)
+            File(native, packs[1].name).writeBytes(contents)
+            File(project, packs[2].name).writeBytes(stale)
+            File(native, packs[2].name).writeBytes(stale)
+            val requested = mutableListOf<String>()
+            val result = GameResourcePacks.linkCurrentLabSet(cache, project, native, packs, {}, { pack ->
+                requested += pack.name
+                if (pack == packs[0]) sequenceOf(contents.inputStream())
+                else sequenceOf(ByteArray(contents.size).inputStream())
+            }, GameFileIntegrity({}), ::matches)
+
+            assertEquals(1, result)
+            assertEquals(listOf(packs[0].name, packs[2].name), requested)
+            for (pack in packs.take(2)) {
+                assertArrayEquals(contents, File(project, pack.name).readBytes())
+                assertArrayEquals(contents, File(native, pack.name).readBytes())
+            }
+            assertArrayEquals(stale, File(project, packs[2].name).readBytes())
+            assertArrayEquals(stale, File(native, packs[2].name).readBytes())
+            assertFalse(File(cache, packs[2].name).exists())
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun currentLabReusesVerifiedFilesWithoutReopeningSources() {
+        val root = kotlin.io.path.createTempDirectory("current-resource-reuse").toFile()
+        try {
+            val project = File(root, "project").apply { mkdirs() }
+            val native = File(root, "native")
+            for (pack in packs) File(project, pack.name).writeBytes(contents)
+            val args: (GameResourcePacks.Pack) -> Sequence<java.io.InputStream> = { error("Unexpected source read") }
+            repeat(2) {
+                assertEquals(0, GameResourcePacks.linkCurrentLabSet(File(root, "cache"), project, native,
+                    packs, {}, args, GameFileIntegrity({}), ::matches))
+            }
+            for (pack in packs) assertTrue(java.nio.file.Files.isSameFile(
+                File(project, pack.name).toPath(), File(native, pack.name).toPath()))
+        } finally { root.deleteRecursively() }
+    }
+
     private fun matches(file: File, pack: GameResourcePacks.Pack): Boolean =
         file.isFile && !java.nio.file.Files.isSymbolicLink(file.toPath()) &&
             GameFileIntegrity.fingerprintFile(file) == pack.fingerprint
