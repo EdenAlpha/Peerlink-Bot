@@ -23,3 +23,21 @@ the game's own mode initialization reaches and completes the restart.
 This is an unverified experiment, not a production release. It must be
 tested for kickoff, synchronization, halftime, later gameplay and the actual
 updated resource set before it can be considered for release.
+
+## Stock-game test with earlier resources
+
+On the same test phone, the bot reported category 10, previous mode 1, and
+mode 37 after calling the original helper. The stock game and bot used mode
+37 throughout the observed match. They started successfully, reached
+halftime at frame 5922, and entered the second half without the separate
+forced-decision patch. The real game's result screen showed full time at
+0–0. All 424 recorded checksum comparisons matched, including 205 after
+halftime through frame 11448. The control fixture was paused during
+halftime and resumed during active second-half play.
+
+Near the end, the bot logged FIRST_NATIVE_FAILURE with its online model no
+longer present. The game still displayed the full-time result. The cause and
+impact of that event and post-match room readiness remain under review. This
+one match used the previously saved 11.1 match resource set; it does not
+verify current 11.2 match resources, a scored goal, every possible match, or
+physical-phone performance.
