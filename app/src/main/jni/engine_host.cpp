@@ -44,6 +44,7 @@
 #include "game/match_pool_memory.h"
 #include "game/match_diagnostic_layout.h"
 #include "game/restart_layout.h"
+#include "game/room_mode_lab_policy.h"
 
 extern "C" {
 int peerlink_squad_import(uintptr_t, uint32_t, uint32_t, const char *);
@@ -142,6 +143,7 @@ bool g_controller_scanned = false;
 bool g_lab_match_resources_ready = false;
 bool g_lab_match_context_ready = false;
 bool g_lab_match_rules_ready = false;
+bool g_lab_room_mode_ready = false;
 uintptr_t g_lab_settings_sync_task = 0;
 std::atomic<uint32_t> g_lab_settings_sync_state{0};
 std::array<uintptr_t, 10> g_lab_settings_sync_vtable{};
@@ -3103,6 +3105,34 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_
     return Java_com_peerlink_app_bot_EngineRuntime_nativeIntroLab(env, self, base, diagnostics, startPitch);
 }
 
+// The stock 11.2 launch path resolves the server room category and uses
+// 0x7d12570 to map it to a game mode. The headless path starts later and
+// previously left that mode at 1. Test the original helper for the observed
+// category 10 only; do not synthesize a restart result or patch the branch.
+static bool initialize_original_room_mode_lab() {
+    constexpr uint8_t build[] = {0xfc,0x7a,0x6e,0x42,0x48,0x3e,0xda,0x80,
+        0x87,0x2b,0x78,0x4c,0x69,0xf7,0xb5,0xe4};
+    constexpr uint32_t helper[] = {0xa9be7bfd,0xa9014ff4,0x910003fd,
+        0x7100901f,0x540000e8,0x2a0003f3};
+    if (!g_base || std::memcmp(reinterpret_cast<const void *>(g_base + 0x318), build, sizeof(build)) ||
+        std::memcmp(reinterpret_cast<const void *>(g_base + 0x7d12570), helper, sizeof(helper))) return false;
+    const uintptr_t root = entry<uintptr_t (*)()>(0x7c46718)();
+    const uintptr_t model = root ? *reinterpret_cast<const uintptr_t *>(root + 0x20) : 0;
+    const uintptr_t context = entry<uintptr_t (*)()>(0x845e5b0)();
+    if (!model || !context) return false;
+    const uint32_t category = *reinterpret_cast<const uint32_t *>(model + 0x30);
+    if (category != 10) return false; // guard the table read before indexing
+    const uint8_t before = *reinterpret_cast<const uint8_t *>(context);
+    const uint8_t mapped = *reinterpret_cast<const uint8_t *>(g_base + 0xc8d1f0 + category);
+    if (!peerlink::room_mode_lab::allowed(category, before, mapped)) return false;
+    if (before != mapped) entry<void (*)(uint32_t)>(0x7d12570)(category);
+    const uintptr_t after_context = entry<uintptr_t (*)()>(0x845e5b0)();
+    if (after_context != context || *reinterpret_cast<const uint8_t *>(context) != mapped) return false;
+    peerlink_journal("LAB_ORIGINAL_ROOM_MODE category=%u before=%u after=%u", category,
+                     unsigned(before), unsigned(mapped));
+    return true;
+}
+
 // Drive the already exercised 11.2 steps through the same polling entry point
 // used by the app. This path exists only in the disposable lab build. Until
 // the separate 11.2 tactical/input readers are verified, they fail closed.
@@ -3132,6 +3162,11 @@ static jint advance_updated_match_lab(JNIEnv *env, jobject self, jlong base, jbo
         const jlong result = Java_com_peerlink_app_bot_EngineRuntime_nativeMatchContextLab(env, self, base, path);
         env->DeleteLocalRef(path);
         if (result != 1) return -208;
+    }
+    if (!g_lab_room_mode_ready) {
+        TaskLock lock;
+        if (!lock.manager || !initialize_original_room_mode_lab()) return -221;
+        g_lab_room_mode_ready = true;
     }
     if (!g_lab_match_rules_ready) {
         jstring path = env->NewStringUTF(g_room_rules_path.c_str());
