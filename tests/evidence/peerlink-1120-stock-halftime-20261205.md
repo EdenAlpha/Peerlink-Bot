@@ -39,10 +39,26 @@ published to this public repository.
 The replacement phone completed the official game installation, allowing
 direct comparison with the bot's 30 staged 11.1.1 match files. All 30 differ
 from the files of the same names in that 11.2.0 installation. A comparison
-tool self-check and independent SHA-256 checks for four samples confirmed the
-result; three sample hashes agree with the earlier December 3 Play record.
+tool self-check and independent SHA-256 checks confirmed the result; all 30
+current hashes agree with the earlier December 3 Play record.
 The installed game's downloaded database update also differs from the older
 11.2 update the lab bot used. Neither difference proves the cause of the
 halftime stall. A match using the current resources is still needed before
 claiming they fix it; replacing both types together would not isolate which
 one mattered.
+
+A subsequent controlled file-staging attempt preserved the older files,
+copied all 30 current files into separate laboratory storage, verified every
+copy against the game installation, and linked those copies into both engine
+resource directories. It kept the previously selected December 3 database
+update unchanged. The app's older-resource verifier correctly reported these
+files as different and left them in place; the audit's `known=0/30` therefore
+means the old manifest did not recognize them, not that the current files
+were missing. The room opened and the stock game joined, but this attempt
+ended before kickoff. The bot's observed original settings task stayed in
+state 2 with the observed exchange-ready byte unset, while the prior
+half-reaching attempt progressed to state 4. The log does not establish why
+the settings exchange failed or whether the file change caused it; input and
+other match timing were not controlled. It therefore does not test halftime.
+The old file links have been restored and the current files remain preserved
+for further investigation. No additional account transfer was used.
