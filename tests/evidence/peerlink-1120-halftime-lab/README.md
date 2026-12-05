@@ -138,3 +138,9 @@ log recorded no halftime confirmations. The handoff was enabled and the
 bot journal recorded the sender call, so this is an assisted restart.
 The filtered record is `handoff-20261205-summary.txt`. It covers two
 headless test engines and approximately 600 post-break frames.
+
+After that test, the stock 11.2.0 game was opened on the same guest without
+an eFootball account transfer. It displayed Download Failed at 0%, and
+Play Asset Delivery reported error -5 (`API_NOT_AVAILABLE`). The guest had
+the older saved packs and the verified 11.2.0 APK splits, but this did not
+provide a working stock-game opponent for a match.
