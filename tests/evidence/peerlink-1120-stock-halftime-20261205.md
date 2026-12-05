@@ -80,3 +80,15 @@ the game consumed every packet, and they do not establish why play stopped.
 This run used less frequent game-side control than the halftime-reaching
 run. Therefore it does not isolate the cause of this earlier stop, nor does
 it prove that the current-file pre-kickoff failure was caused by those files.
+
+A following run with repeated game-side movement passed the earlier
+15-minute stop, but later froze and disconnected before halftime. The stock
+game displayed its explicit kick message covering inactivity OR unnatural
+repeated inputs; the message does not distinguish between them. The test
+controller had stopped sending movement too early because it incorrectly used
+the native command frame as a match-clock estimate after a goal. This was a
+test-control error; the run cannot establish a halftime result. A new
+disposable controller uses the visible match clock, fails closed if it cannot
+read the clock, stops at 38:00 or on halftime, and pauses when a goal is
+detected. Its recognition and cutoff were checked against saved screenshots;
+its effect on a complete match remains to be tested.
