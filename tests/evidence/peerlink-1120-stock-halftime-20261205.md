@@ -140,3 +140,32 @@ causal effect is unknown. A separate laboratory comparison removes only that
 added hold and retains the native settings task and halftime experiment.
 The Android debug build and existing unit-test task passed. The comparison
 build is not a release, and its effect has not yet been established.
+
+The no-delay comparison also failed before kickoff. Read-only samples from
+both processes showed their settings tasks in state 2 with the exchange-ready
+byte unset before the bot's connection ended. The manual navigation between
+the game screens was slow in these attempts, and exact tap times were not
+saved, so a test-induced timeout remained plausible. This does not establish
+that the 35-second hold caused the failure.
+
+The exact prior halftime-reaching APK was then restored and its installed
+SHA-256 verified. A screen-recognition helper recorded its navigation times
+and pressed the game-plan confirmation promptly after the screen appeared.
+Both sides completed settings, reached kickoff, and recorded matching checks
+through frame 5130. The test controls stopped before halftime. The game and
+bot reached the break at frame 5152, but the stock display again went black
+after the automatic countdown; the bot reached only frame 5154.
+
+This run's read-only sampler captured the previously missing restart fields.
+The stock game's completion byte became 1 and the transition reached state 4;
+for approximately 149.7 seconds, 1,487 samples showed completion=1,
+state=4, and the restart block set, while the stock frame remained 5152. The
+bot reached state 0 and frame 5154, then stopped. The first completion
+condition was therefore met in this run; the freeze was in a later part of
+the restart. Static inspection of the pinned game binary shows state 4 invokes
+the active service's vtable method at +0x108 and only clears the block when
+that method returns true. A live read-only probe identified that method as
+engine offset 0x7168ed4 on both sides while the match was stalled. No method
+return values or internal queue contents were recorded in this run, so the
+reason the stock transition stayed in state 4 remains unproven. The bot later
+observed a transport failure; the initiating side remains unknown.
