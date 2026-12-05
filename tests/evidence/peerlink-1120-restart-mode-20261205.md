@@ -34,3 +34,31 @@ This is a hypothesis test, not a released fix. A stock-game match and its
 post-halftime frame/checksum observations are required before concluding
 whether this step is sufficient; broader mode initialization still needs
 investigation. The untouched baseline APK remains available for comparison.
+
+## Controlled stock-game test
+
+The isolated test APK was installed on the same phone, with the baseline
+retained. Both participants reached halftime in sync at frame 5138. The
+test hook logged one selection of the previously skipped branch. The bot
+entered state 4 with queue key 0x203; approximately two seconds later the
+game did the same. Both cleared that state and resumed at frame 5140. The
+first saved post-break snapshot included 65 comparisons after frame 5138,
+all equal, through frame 6885.
+
+The final capture included 84 post-break comparisons, all equal, through
+frame 7398. The stock game then stopped advancing around frame 7417; about
+34 seconds later the game entered disconnect phase and the bot recorded a
+match-data transport failure. The capture does not establish why the game
+stopped or which endpoint initiated the disconnect. The screen-control
+fixture had intentionally stopped at 38:03 in the first half, so lack of
+user input is a possible factor, not an established explanation.
+
+This result supports the missing restart step as the cause of the reproduced
+halftime stall. It is one stock-game match with an experimental handoff and
+the retained 11.1 match resource set; it does not establish a production fix
+or prove other modes, resources, goals, or matches are correct. Subsequent
+read-only observation found category 10 in both participants while their
+global modes remained 37 and 1, respectively. The stock 11.2 native setup
+path resolves the room category and invokes a helper that maps input 10 to
+mode 37. A separate lab will test that original setup helper without forcing
+the restart decision.
