@@ -99,3 +99,18 @@ The saved 11.1.1 manifest places `pc1000_mobile_and` in `pad_ff_03`.
 This establishes the fresh guest's download blocker, not an equivalence
 between the saved and current version of that pack. Both local PeerLink
 checks passed on the guest, and no Google or game account was transferred.
+
+The saved core-file audit counts 47 selected installed CPK files in both
+11.1.1 and 11.2.0. A separate December 3 Play startup archive records the
+11.2.0 installation and the staged checksums for 30 files in ten match packs.
+All 30 names occur in the pinned 11.1.1 manifest and all 30 checksums differ.
+The [staging record](play-startup-20261203-match-file-digests.txt) preserves
+those values for comparison. The record supplies filenames and hashes.
+Source paths, lengths, and file contents are unavailable in the archive,
+so the correct current manifest still needs verification on an installation
+that completed the official download.
+
+The December 3 backup contains a 6,902,974-byte database update alongside
+test logs. The completed GitHub phone runs retained no restorable 11.2.0
+match installation. Confirm a complete official installation and successful
+room creation before running the natural halftime check above.
