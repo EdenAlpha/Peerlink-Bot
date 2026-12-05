@@ -3158,10 +3158,9 @@ static jint advance_updated_match_lab(JNIEnv *env, jobject self, jlong base, jbo
     if (settings < 0 || settings > 4) return -217;
     if (settings != 4 && monotonic_ms() - g_settings_sync_started_ms >= 90000) return -218;
     if (settings == 4) g_settings_sync_complete = true;
-    // Lab experiment: keep the headless bot at preview for 35 seconds while
-    // the stock opponent completes its own game-plan flow. This is a timing
-    // probe, not a release fix; all original exchange states remain intact.
-    if (!g_preview_proceeded && monotonic_ms() - g_settings_sync_started_ms < 35000) return 1;
+    // Lab comparison: drive the preview while the original settings exchange
+    // is pending, as the established 11.1 host does. Do not manufacture
+    // completion of that exchange; the game still owns every transition.
     if (!g_preview_proceeded) {
         const jlong preview = Java_com_peerlink_app_bot_EngineRuntime_nativePreviewLab(env, self, base, JNI_FALSE);
         if (preview < 0) return -210;
