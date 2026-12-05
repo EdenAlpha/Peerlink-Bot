@@ -124,8 +124,9 @@ match files with the natural halftime build. Both test engines played to
 frame 5143, stayed in the break after the post scene, and stopped with the
 native online-model error `-201` about 150 seconds after the first break
 sample. The local relay remained active and reported no queue drops in the
-sampled window. No match-state intervention or halftime button was enabled
-in this build. The filtered record is `natural-20261205-summary.txt`.
+sampled window. The halftime handoff and halftime button were disabled in
+this build; its other laboratory startup controls remained enabled. The
+filtered record is `natural-20261205-summary.txt`.
 This shows that these files alone did not resolve the observed wait. The
 run did not include a full-game peer or a passive event observer.
 
