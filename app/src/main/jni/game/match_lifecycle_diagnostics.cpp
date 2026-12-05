@@ -23,6 +23,8 @@ constexpr uintptr_t kStartGameReply = 0x77ce750;
 constexpr uintptr_t kBinaryStartGameReply = 0x77cf3d0;
 constexpr uintptr_t kMatchResult = 0x76e2ebc;
 constexpr uintptr_t kBinaryMatchResult = 0x76e3020;
+constexpr uintptr_t kUpdatedMatchResult = 0x785735c;
+constexpr uintptr_t kUpdatedBinaryMatchResult = 0x78574c0;
 constexpr uintptr_t kConfigureResultPoll = 0x76e246c;
 constexpr uintptr_t kResultPollComplete = 0x7514e10;
 constexpr uintptr_t kScoreReply = 0x766fb6c;
@@ -122,6 +124,28 @@ uint64_t observe_match_result(uintptr_t command) {
         ready ? enum_string(command + 0x978, end_reason) : "unavailable",
         ready ? enum_string(command + 0x990, abnormal_reason) : "unavailable",
         Offset == kMatchResult ? "json" : "binary", unsigned(result & 1));
+    return result;
+}
+
+// Version-pinned 11.2 parser: the two fields moved compared with 11.1.
+// Only an original, successfully parsed NOERR/YES reply marks a result.
+template <uintptr_t Offset>
+uint64_t observe_updated_match_result(uintptr_t command) {
+    const uint64_t result = call(Offset, command);
+    const int saved_errno = errno;
+    if ((result & 1) && command) {
+        char status[41], availability[41];
+        const char *reply = enum_string(command + 0x208, status);
+        const char *ready = enum_string(command + 0x978, availability);
+        if (strcmp(reply, "NOERR") == 0 && strcmp(ready, "YES") == 0)
+            match_result_available.store(true, std::memory_order_relaxed);
+        peerlink_journal("MATCH_RESULT_REPLY_1120 result=%s getMatchResult=%s parser=%s parsed=1",
+            reply, ready, Offset == kUpdatedMatchResult ? "json" : "binary");
+    } else {
+        peerlink_journal("MATCH_RESULT_REPLY_1120 parser=%s parsed=0",
+            Offset == kUpdatedMatchResult ? "json" : "binary");
+    }
+    errno = saved_errno;
     return result;
 }
 
@@ -287,6 +311,31 @@ bool install_slot(uintptr_t slot_offset, uintptr_t original, uintptr_t observer,
 
 bool peerlink_match_result_available() {
     return match_result_available.load(std::memory_order_relaxed);
+}
+
+void peerlink_reset_match_result() {
+    match_result_available.store(false, std::memory_order_relaxed);
+}
+
+void peerlink_observe_updated_match_result(uintptr_t base) {
+    if (!base || image_base) return;
+    const int saved_errno = errno;
+    constexpr uint8_t build[] = {0xfc,0x7a,0x6e,0x42,0x48,0x3e,0xda,0x80,
+        0x87,0x2b,0x78,0x4c,0x69,0xf7,0xb5,0xe4};
+    const long page_size = sysconf(_SC_PAGESIZE);
+    if (page_size < 4096 || page_size > 65536 || (page_size & (page_size - 1)) ||
+        std::memcmp(reinterpret_cast<const void *>(base + 0x318), build, sizeof(build))) {
+        peerlink_journal("MATCH_RESULT_OBSERVER_1120 installed=0 reason=unsupported_build");
+        errno = saved_errno;
+        return;
+    }
+    image_base = base;
+    const bool json = install_slot(0x9b71ce8, kUpdatedMatchResult,
+        reinterpret_cast<uintptr_t>(&observe_updated_match_result<kUpdatedMatchResult>), size_t(page_size));
+    const bool binary = install_slot(0x9b71cf8, kUpdatedBinaryMatchResult,
+        reinterpret_cast<uintptr_t>(&observe_updated_match_result<kUpdatedBinaryMatchResult>), size_t(page_size));
+    peerlink_journal("MATCH_RESULT_OBSERVER_1120 json=%u binary=%u", unsigned(json), unsigned(binary));
+    errno = saved_errno;
 }
 
 void peerlink_observe_match_lifecycle(uintptr_t base) {

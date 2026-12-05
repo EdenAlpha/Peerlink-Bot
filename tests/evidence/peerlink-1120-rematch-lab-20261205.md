@@ -1,0 +1,7 @@
+# 11.2 room-return investigation (lab only)
+
+The 11.2 mode-initialization lab reached full time in one controlled match using the older match files. The stock game showed a 0–0 result. After normal channel teardown the bot reported a disconnect and displayed native stage -219. The room remained on the previous session, and its ready request returned ERR_ALREADY_MATCH repeatedly. This evidence does not establish whether result detection alone will make the room ready again.
+
+The experiment in this branch keeps the 11.2 result parser's original implementation, installing version- and slot-checked observers for the JSON and binary callbacks. The result is marked available only after the original parser returns success and its response contains NOERR and YES. The existing room-return loop may also query that exact completed game's result, at most once per 15 seconds, and releases the old engine on that basis only if the server confirms NOERR and YES. Empty, failed and unconfirmed responses are not treated as a result. The previously completed startup-reporting check is latched so that normal teardown does not recreate -219 after full time.
+
+These changes are gated to the updated-engine debug lab where appropriate. They have compiled and passed Android unit tests; their behavior on a phone and their ability to restore rematches remain unverified. No server state or result is fabricated. The 11.2 match files, gameplay goals, physical phone performance and general reliability still require separate verification.

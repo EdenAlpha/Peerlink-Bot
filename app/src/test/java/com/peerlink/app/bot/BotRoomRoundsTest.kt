@@ -4,6 +4,35 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BotRoomRoundsTest {
+    @Test fun resultProbeRequiresConfirmedReplyAndDoesNotLeakAcrossMatches() {
+        var now = 0L
+        val calls = mutableListOf<Long>()
+        val checks = mutableListOf<String>()
+        val replies = ArrayDeque(listOf(
+            mapOf("result" to "NOERR", "get_match_result" to "NO"),
+            mapOf("result" to "NOERR", "get_match_result" to "YES"),
+            mapOf("result" to "_NET_FAIL", "get_match_result" to "YES"),
+        ))
+        val probe = VerifiedRoomResultProbe(poll = { id -> calls += id; replies.removeFirst() }, now = { now },
+            onCheck = { checks += it })
+        assertFalse(probe.confirmed())
+        probe.reset(42L)
+        assertFalse(probe.confirmed())
+        now = 14_999
+        assertFalse(probe.confirmed())
+        assertEquals(listOf(42L), calls)
+        now = 15_000
+        assertTrue(probe.confirmed())
+        assertTrue(probe.confirmed())
+        assertEquals(listOf(42L, 42L), calls)
+        probe.reset(43L)
+        assertFalse(probe.confirmed())
+        assertEquals(listOf(42L, 42L, 43L), calls)
+        probe.reset(null)
+        assertFalse(probe.confirmed())
+        assertEquals(listOf("not_ready", "confirmed", "unavailable"), checks)
+    }
+
     private fun room(seats: Int, go: String = "NO") = mapOf("result" to "NOERR",
         "room_info" to mapOf("num_users" to seats, "is_go_match" to go))
 

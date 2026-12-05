@@ -92,11 +92,21 @@ object BotMatchDriver {
                     onMatchStarting: (() -> Unit)?,
                     prepareNextEngine: (() -> Boolean) -> String?) {
         val flow = BotMatchFlow(gate, gate, BotMatchFlow.SquadSource { emptyList() })
+        val resultProbe = VerifiedRoomResultProbe(
+            poll = { id -> flow.getGameResult(gate, id) },
+            now = { android.os.SystemClock.elapsedRealtime() },
+            onConfirmed = { log("ROOM_RETURN_RESULT confirmed=true source=server") },
+            onCheck = { log("ROOM_RETURN_RESULT state=$it source=server") },
+        )
         try {
             BotRoomRounds(
                 active = { running },
-                play = { room, prior -> playRound(flow, gate, room, roomNumber, engineVersion, prior,
-                    onMatchStarting.takeIf { prior == null }) },
+                play = { room, prior ->
+                    playRound(flow, gate, room, roomNumber, engineVersion, prior,
+                        onMatchStarting.takeIf { prior == null }).also {
+                        resultProbe.reset(it?.gameId)
+                    }
+                },
                 readRoom = { room -> flow.roomReply(gate, room) },
                 finishEngine = {
                     EngineHost.finishRound()
@@ -104,7 +114,10 @@ object BotMatchDriver {
                 },
                 prepareEngine = { prepareNextEngine { running } },
                 status = ::status,
-                resultOrProcessExit = { !EngineHost.isReady || EngineHost.roundEnd(EngineHost.enginePid) == RoomRoundEnd.RESULT },
+                resultOrProcessExit = {
+                    val ended = !EngineHost.isReady || EngineHost.roundEnd(EngineHost.enginePid) == RoomRoundEnd.RESULT
+                    ended || (com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB && resultProbe.confirmed())
+                },
                 requestLobbyReady = { room, lastStart ->
                     val result = flow.matchReady(gate, room, BotMode.declaredProfile())["result"]?.toString()
                     log("ROOM_RETURN_READY result=$result")
@@ -132,6 +145,7 @@ object BotMatchDriver {
         val self = gate.uid
         val pid = EngineHost.enginePid
         var connectingStart = 0L
+        var gameId: Long? = null
         var appHold: Job? = null
         fun lostEngine(): CompletedRoomMatch? =
             if (running && EngineHost.roundEnd(pid) == RoomRoundEnd.ENGINE_STOPPED)
@@ -360,7 +374,6 @@ object BotMatchDriver {
             )) return null
 
             // -- game id + session id (the gate assembles these over a beat).
-            var gameId: Long? = null
             while (running && gameId == null) {
                 gameId = flow.getGameId(gate, rid)
                 if (gameId == null) {
@@ -403,14 +416,14 @@ object BotMatchDriver {
 
             var nextResultCheck = Long.MIN_VALUE
             while (running) {
-                EngineHost.roundEnd(pid)?.let { return CompletedRoomMatch(it, connectingStart) }
+                EngineHost.roundEnd(pid)?.let { return CompletedRoomMatch(it, connectingStart, gameId) }
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (EngineHost.needsResultCheck(pid) && now >= nextResultCheck) {
                     nextResultCheck = now + 15_000
                     // If the local result screen stalls, ask about this exact game. A paused
                     // clock or an empty result is insufficient to abandon a live match.
                     if (BotRoomRounds.confirmedResult(flow.getGameResult(gate, gameId)))
-                        return CompletedRoomMatch(RoomRoundEnd.RESULT, connectingStart)
+                        return CompletedRoomMatch(RoomRoundEnd.RESULT, connectingStart, gameId)
                 }
                 Thread.sleep(1000)
                 if (running && EngineHost.roundEnd(pid) == null) turnExchange.pump()
@@ -418,7 +431,7 @@ object BotMatchDriver {
         } catch (error: Exception) {
             lostEngine()?.let { return it }
             if (running && connectingStart > 0L) {
-                EngineHost.roundEnd(pid)?.let { return CompletedRoomMatch(it, connectingStart) }
+                EngineHost.roundEnd(pid)?.let { return CompletedRoomMatch(it, connectingStart, gameId) }
             }
             throw error
         } finally {

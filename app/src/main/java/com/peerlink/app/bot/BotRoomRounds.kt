@@ -6,7 +6,51 @@ internal enum class LobbyAvailability { OPEN, PREVIOUS_MATCH, WAITING }
 
 internal data class RoomGo(val confirmedSession: Map<*, *>? = null)
 
-internal data class CompletedRoomMatch(val end: RoomRoundEnd, val sessionStart: Long)
+internal data class CompletedRoomMatch(val end: RoomRoundEnd, val sessionStart: Long, val gameId: Long? = null)
+
+/** Poll only the just-finished game's server result; an empty or failed reply
+ * must never be treated as proof that a live match has ended. */
+internal class VerifiedRoomResultProbe(
+    private val poll: (Long) -> Map<*, *>,
+    private val now: () -> Long,
+    private val onConfirmed: () -> Unit = {},
+    private val onCheck: (String) -> Unit = {},
+) {
+    private var gameId: Long? = null
+    private var nextPoll = Long.MIN_VALUE
+    private var confirmed = false
+
+    fun reset(id: Long?) {
+        gameId = id?.takeIf { it > 0L }
+        nextPoll = Long.MIN_VALUE
+        confirmed = false
+    }
+
+    fun confirmed(): Boolean {
+        val id = gameId ?: return false
+        if (confirmed) return true
+        val time = now()
+        if (time < nextPoll) return false
+        nextPoll = time + 15_000
+        confirmed = try {
+            val reply = poll(id)
+            val available = BotRoomRounds.confirmedResult(reply)
+            onCheck(when {
+                available -> "confirmed"
+                reply["result"] == "NOERR" && reply["get_match_result"] == "NO" -> "not_ready"
+                else -> "unavailable"
+            })
+            available
+        } catch (error: InterruptedException) {
+            throw error
+        } catch (_: Exception) {
+            onCheck("unavailable")
+            false
+        }
+        if (confirmed) onConfirmed()
+        return confirmed
+    }
+}
 
 private class RoomRecovery(private val publish: (String?) -> Unit) {
     private var previousMatchSince: Long? = null

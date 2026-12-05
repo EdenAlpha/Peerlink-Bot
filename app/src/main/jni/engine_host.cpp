@@ -148,6 +148,7 @@ uintptr_t g_lab_settings_sync_task = 0;
 std::atomic<uint32_t> g_lab_settings_sync_state{0};
 std::array<uintptr_t, 10> g_lab_settings_sync_vtable{};
 bool g_lab_reporting_queued = false;
+bool g_lab_reporting_ready = false;
 std::atomic<bool> g_lab_pre_menu_queued{false};
 
 void lab_settings_sync_tick(uintptr_t task) {
@@ -1242,6 +1243,7 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSetupMa
 #ifdef PEERLINK_ENGINE_LAB
             if (updated) {
                 peerlink_clear_current_restart();
+                peerlink_reset_match_result();
                 g_lab_drive_match = true;
             }
 #endif
@@ -1578,6 +1580,7 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
                     read_player_position(player, 43 + player * 2);
             }
             state[33] = peerlink_game_thread_tid();
+            state[34] = peerlink_match_result_available();
         }
         // As in the 11.1 snapshot, persist a frozen first-mismatch trace only
         // after releasing the game task lock. The 11.2 early return must not
@@ -2285,6 +2288,9 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeStart(
         peerlink_observe_match_lifecycle(g_base);
         peerlink_observe_match_stop(g_base);
     }
+#ifdef PEERLINK_ENGINE_LAB
+    else if (version == PEERLINK_ENGINE_1120) peerlink_observe_updated_match_result(g_base);
+#endif
     peerlink_observe_match_frames(g_base);
     if (version == PEERLINK_ENGINE_1111)
         entry<void (*)(uintptr_t, uint32_t)>(0x7e14a38)(clock, static_cast<uint32_t>(time(nullptr)));
@@ -3183,9 +3189,12 @@ static jint advance_updated_match_lab(JNIEnv *env, jobject self, jlong base, jbo
         if (Java_com_peerlink_app_bot_EngineRuntime_nativeMatchReportingLab(env, self, base, JNI_TRUE) != 1) return -219;
         g_match_reporting_started_ms = monotonic_ms();
     }
-    const jint reporting = Java_com_peerlink_app_bot_EngineRuntime_nativeMatchReportingLab(env, self, base, JNI_FALSE);
-    if (reporting == 7 && monotonic_ms() - g_match_reporting_started_ms < 30000) return 1;
-    if (reporting != 8) return -219;
+    if (!g_lab_reporting_ready) {
+        const jint reporting = Java_com_peerlink_app_bot_EngineRuntime_nativeMatchReportingLab(env, self, base, JNI_FALSE);
+        if (reporting == 7 && monotonic_ms() - g_match_reporting_started_ms < 30000) return 1;
+        if (reporting != 8) return -219;
+        g_lab_reporting_ready = true;
+    }
     g_match_stage = 2;
     if (!g_lab_pre_menu_queued &&
         Java_com_peerlink_app_bot_EngineRuntime_nativePreMenuLab(env, self, base, JNI_TRUE) != 1) return -204;
