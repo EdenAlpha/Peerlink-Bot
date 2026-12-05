@@ -1,0 +1,16 @@
+Disposable lab with eFootball 11.2.0 and 30 verified saved 11.1.1 match files.
+Both endpoints were PeerLink test engines. Experimental halftime handoff was enabled.
+Local relay counters describe the relay queue and are not proof of engine delivery.
+[BOT-FILES] UPDATED_LAB_RESOURCE_SET known=30/30 completeness=NOT_VERIFIED_FOR_ALL_MATCHES
+12-05 04:44:00.569  8877  8912 I PeerlinkUpdatedEngineTest: UPDATED_PAIR_AUTOMATION_SAMPLE frame=55 phase=17 ready=1 waiting=0 tick=1 stop=0,0 cursor=0 selected=21 restart=0 restartSource=2 selectedSource=2 ball=0,0 halfA=17,0 halfB=17,0 relay=received=900,896 forwarded=896,900 dropped=0,0 receiveAgeMs=3,23 forwardAgeMs=23,3 workerFailed=false
+12-05 04:48:02.370  8877  8912 I PeerlinkUpdatedEngineTest: UPDATED_PAIR_AUTOMATION_SAMPLE frame=6141 phase=21 ready=0 waiting=-1 tick=-1 stop=-1,-1 cursor=0 selected=-1 restart=-1 restartSource=0 selectedSource=0 ball=0,0 halfA=21,6 halfB=21,6 relay=received=7524,7521 forwarded=7521,7524 dropped=0,0 receiveAgeMs=27,9 forwardAgeMs=9,27 workerFailed=false
+12-05 04:49:05.730  8877  8912 I PeerlinkUpdatedEngineTest: UPDATED_PAIR_AUTOMATION_SAMPLE frame=6141 phase=21 ready=0 waiting=-1 tick=-1 stop=-1,-1 cursor=0 selected=-1 restart=-1 restartSource=0 selectedSource=0 ball=0,0 halfA=21,1 halfB=21,1 relay=received=9261,9257 forwarded=9257,9261 dropped=0,0 receiveAgeMs=16,36 forwardAgeMs=35,16 workerFailed=false
+12-05 04:49:08.750  8877  8912 I PeerlinkUpdatedEngineTest: UPDATED_PAIR_AUTOMATION_SAMPLE frame=6141 phase=17 ready=0 waiting=0 tick=0 stop=0,0 cursor=0 selected=-1 restart=-1 restartSource=0 selectedSource=0 ball=0,0 halfA=17,0 halfB=17,0 relay=received=9342,9339 forwarded=9339,9342 dropped=0,0 receiveAgeMs=36,19 forwardAgeMs=18,36 workerFailed=false
+12-05 04:49:35.948  8877  8912 I PeerlinkUpdatedEngineTest: UPDATED_PAIR_AUTOMATION_SAMPLE frame=6716 phase=17 ready=1 waiting=0 tick=1 stop=0,0 cursor=0 selected=15 restart=0 restartSource=2 selectedSource=2 ball=-15239,-22014 halfA=17,0 halfB=17,0 relay=received=10089,10085 forwarded=10085,10089 dropped=0,0 receiveAgeMs=12,31 forwardAgeMs=31,11 workerFailed=false
+12-05 04:49:36.954  8877  8912 I PeerlinkUpdatedEngineTest: UPDATED_PAIR_HALFTIME_RESUMED a=6743 b=6744
+timeMs=1796464142878 elapsedMs=2088480 pid=8928 LAB_HALFTIME_POST observed=1 original_event=0x1050038
+timeMs=1796464147878 elapsedMs=2093480 pid=8928 LAB_HALFTIME_HANDOFF event=0x10500fa sender_return=1 delivery=UNVERIFIED
+timeMs=1796464148326 elapsedMs=2093928 pid=8928 BOT_HALFTIME_EXIT frame=6141 playable=false connected=true breakElapsedMs=68097
+Post-break checksum comparisons: 22; mismatches: 0; distinct frames: 22
+Bot-side halftime confirms: 0
+First-side halftime confirms: 0

@@ -128,3 +128,13 @@ sampled window. No match-state intervention or halftime button was enabled
 in this build. The filtered record is `natural-20261205-summary.txt`.
 This shows that these files alone did not resolve the observed wait. The
 run did not include a full-game peer or a passive event observer.
+
+The same phone then ran the experimental handoff build with the same 30
+saved files. Both engines reached halftime at sampled frame 6141, resumed
+after the post scene, and advanced to frames 6743 and 6744. The bot journal
+records 22 post-break checksum comparisons on distinct frames, all equal.
+It recorded no bot-side halftime confirmations, and the first-side test
+log recorded no halftime confirmations. The handoff was enabled and the
+bot journal recorded the sender call, so this is an assisted restart.
+The filtered record is `handoff-20261205-summary.txt`. It covers two
+headless test engines and approximately 600 post-break frames.
