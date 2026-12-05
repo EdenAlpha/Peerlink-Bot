@@ -4,6 +4,30 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BotRoomRoundsTest {
+    @Test fun returnCommandRequiresConfirmedResultAndRetriesOnlyTransientFailures() {
+        var now = 0L
+        val sent = mutableListOf<Long>()
+        val results = ArrayDeque(listOf("_NET_FAIL", "NOERR", "ERR_NOT_IN_ROOM"))
+        val reported = mutableListOf<String>()
+        val command = ConfirmedRoomReturn({ room -> sent += room; results.removeFirst() }, { now }, { reported += it })
+        command.attempt(12, false)
+        assertTrue(sent.isEmpty())
+        command.attempt(12, true)
+        now = 14_999
+        command.attempt(12, true)
+        assertEquals(listOf(12L), sent)
+        now = 15_000
+        command.attempt(12, true)
+        command.attempt(12, true)
+        assertEquals(listOf(12L, 12L), sent)
+        command.reset()
+        command.attempt(13, true)
+        now += 20_000
+        command.attempt(13, true)
+        assertEquals(listOf(12L, 12L, 13L), sent)
+        assertEquals(listOf("_NET_FAIL", "NOERR", "ERR_NOT_IN_ROOM"), reported)
+    }
+
     @Test fun resultProbeRequiresConfirmedReplyAndDoesNotLeakAcrossMatches() {
         var now = 0L
         val calls = mutableListOf<Long>()

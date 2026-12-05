@@ -422,6 +422,10 @@ class BotMatchFlow(
     }
 
     // -------------------------------------------------- pre-connection half
+    /** Pinned 11.2 CmdReturnRoom request serializer: {room_id: {id: ...}}. */
+    fun returnRoom(g: KgsGate, rid: Long): Map<*, *> =
+        g.step("CMD_RETURN_ROOM", linkedMapOf("room_id" to linkedMapOf("id" to rid)))
+
     /** CMD_GET_ROOM_INFO -> room_info (the state the driver polls). */
     fun roomReply(g: KgsGate, rid: Long): Map<*, *> =
         g.step("CMD_GET_ROOM_INFO", linkedMapOf(

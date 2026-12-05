@@ -98,6 +98,11 @@ object BotMatchDriver {
             onConfirmed = { log("ROOM_RETURN_RESULT confirmed=true source=server") },
             onCheck = { log("ROOM_RETURN_RESULT state=$it source=server") },
         )
+        val returnCommand = ConfirmedRoomReturn(
+            send = { room -> flow.returnRoom(gate, room)["result"]?.toString() },
+            now = { android.os.SystemClock.elapsedRealtime() },
+            report = { result -> log("ROOM_RETURN_COMMAND result=$result") },
+        )
         try {
             BotRoomRounds(
                 active = { running },
@@ -105,6 +110,7 @@ object BotMatchDriver {
                     playRound(flow, gate, room, roomNumber, engineVersion, prior,
                         onMatchStarting.takeIf { prior == null }).also {
                         resultProbe.reset(it?.gameId)
+                        returnCommand.reset()
                     }
                 },
                 readRoom = { room -> flow.roomReply(gate, room) },
@@ -119,6 +125,8 @@ object BotMatchDriver {
                     ended || (com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB && resultProbe.confirmed())
                 },
                 requestLobbyReady = { room, lastStart ->
+                    if (com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB)
+                        returnCommand.attempt(room, resultProbe.confirmed())
                     val result = flow.matchReady(gate, room, BotMode.declaredProfile())["result"]?.toString()
                     log("ROOM_RETURN_READY result=$result")
                     if (BotRoomRounds.canCheckSession(result)) {

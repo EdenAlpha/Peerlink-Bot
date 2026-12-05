@@ -8,6 +8,37 @@ internal data class RoomGo(val confirmedSession: Map<*, *>? = null)
 
 internal data class CompletedRoomMatch(val end: RoomRoundEnd, val sessionStart: Long, val gameId: Long? = null)
 
+/** Lab-only use: ask the server to return the bot after a verified result. */
+internal class ConfirmedRoomReturn(
+    private val send: (Long) -> String?,
+    private val now: () -> Long,
+    private val report: (String) -> Unit,
+) {
+    private var nextAttempt = Long.MIN_VALUE
+    private var done = false
+    private var terminal = false
+
+    fun reset() { nextAttempt = Long.MIN_VALUE; done = false; terminal = false }
+
+    fun attempt(room: Long, resultConfirmed: Boolean) {
+        if (!resultConfirmed || room <= 0 || done || terminal || now() < nextAttempt) return
+        nextAttempt = now() + 15_000
+        val result = try {
+            send(room) ?: "_EMPTY"
+        } catch (error: InterruptedException) {
+            throw error
+        } catch (_: Exception) {
+            "_EXCEPTION"
+        }
+        report(result)
+        when {
+            result == "NOERR" -> done = true
+            result.startsWith("_") || result == "ERR_SERVERNOTREADY" || result == "ERR_CONGESTION" -> Unit
+            else -> terminal = true
+        }
+    }
+}
+
 /** Poll only the just-finished game's server result; an empty or failed reply
  * must never be treated as proof that a live match has ended. */
 internal class VerifiedRoomResultProbe(
