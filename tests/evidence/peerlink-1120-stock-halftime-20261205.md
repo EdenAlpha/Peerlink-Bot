@@ -92,3 +92,32 @@ disposable controller uses the visible match clock, fails closed if it cannot
 read the clock, stops at 38:00 or on halftime, and pauses when a goal is
 detected. Its recognition and cutoff were checked against saved screenshots;
 its effect on a complete match remains to be tested.
+
+A later run reached halftime without that controller recording a movement;
+therefore inactivity alone does not explain every earlier stop. The game and
+bot produced 252 matching recorded checks through frame 6804, then entered
+halftime at frame 6828. A separate read-only 100 ms sampler watched both
+processes on the rooted disposable test phone, without attaching a debugger or
+writing their memory. After the normal countdown, both processes' observed
+demo-manager state briefly indicated activity and a non-null managed object.
+The exact identity and events of that object were not captured.
+
+The bot's observed restart-block byte briefly cleared, its tick gate opened,
+and its frame advanced from 6828 to 6830 before the block and closed gate
+returned. On the stock side the block remained set and gate closed throughout
+the observations after the restart activity; the sampled frame stayed 6828.
+For approximately 134 seconds after the stock demo-manager activity ended,
+all 1,335 stock samples showed that blocked state and all 1,334 bot samples
+showed it had stopped again. Samples cannot rule out shorter transitions.
+The game screen was black, and the bot later observed a match-data transport
+failure with the initiating side unknown. This is a restart failure after a
+matching first half, not evidence of a checksum mismatch or a proven network
+root cause.
+
+Original 11.2 game code has a restart state machine that checks a completion
+byte before clearing the block. Previous successful two-bot experiments saw
+the completion flag set and the block cleared; this stock-game recording did
+not sample the completion byte or state machine, so it does not establish
+which prerequisite failed or whether any particular event was absent. A
+revised read-only observer adds those fields and passed its local self-test
+and a test-phone read of both processes. Raw match logs remain private.
