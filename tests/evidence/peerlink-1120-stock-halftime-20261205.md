@@ -24,7 +24,25 @@ argument-size limit and terminated the GitHub phone. The controller fix is
 backed up on `codex/test-phone-command-size-fix` in the lab repository.
 
 The immediate-handoff change in this branch removes a five-second lab-only
-delay as an experiment. It compiled and its policy test passed, but it has not
-been installed or tested against the stock game. It must not be treated as a
-release fix. Private raw recordings and packet captures are not published to
-this public repository.
+delay as an experiment. It compiled, its policy test passed, and it was tested
+against the unmodified game on a replacement Android test phone. The first
+half reached frame 5,249, with recorded checks agreeing through frame 5,238.
+The automatic halftime countdown was allowed to expire without pressing a
+button. The bot recorded the original post event and experimental sender in
+the same millisecond, then left halftime while still connected. The stock
+display stayed black and no second-half advancement was recorded; the bot
+subsequently reported a transport failure. The initiating side and upstream
+cause remain unresolved. This experiment did not establish a fix and must
+not be released as one. Private recordings and packet captures are not
+published to this public repository.
+
+The replacement phone completed the official game installation, allowing
+direct comparison with the bot's 30 staged 11.1.1 match files. All 30 differ
+from the files of the same names in that 11.2.0 installation. A comparison
+tool self-check and independent SHA-256 checks for four samples confirmed the
+result; three sample hashes agree with the earlier December 3 Play record.
+The installed game's downloaded database update also differs from the older
+11.2 update the lab bot used. Neither difference proves the cause of the
+halftime stall. A match using the current resources is still needed before
+claiming they fix it; replacing both types together would not isolate which
+one mattered.
