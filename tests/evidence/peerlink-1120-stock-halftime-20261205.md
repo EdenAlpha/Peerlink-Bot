@@ -62,3 +62,21 @@ the settings exchange failed or whether the file change caused it; input and
 other match timing were not controlled. It therefore does not test halftime.
 The old file links have been restored and the current files remain preserved
 for further investigation. No additional account transfer was used.
+
+An offline CPK comparison found 62 entries in each of the two 11.2 data
+updates, of which 60 have identical stored payloads. All 45 known database
+tables present in both were byte-identical, including the decoded player and
+team tables. The two differing decoded entries were the player appearance
+table and a player-card filename-conversion table. Their effect on match
+setup or halftime has not been established. These results do not establish
+that the updates are interchangeable.
+
+After restoring the older match resources, another real-game comparison
+reached kickoff and recorded equal checks through frame 1,755, then stopped
+advancing and disconnected; this attempt did not reach halftime. The ferry
+continued to log packets in both directions for roughly 35 seconds after the
+last matching check. Those are ferry-boundary observations, not proof that
+the game consumed every packet, and they do not establish why play stopped.
+This run used less frequent game-side control than the halftime-reaching
+run. Therefore it does not isolate the cause of this earlier stop, nor does
+it prove that the current-file pre-kickoff failure was caused by those files.
