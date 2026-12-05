@@ -2,6 +2,7 @@ package com.peerlink.app.bot
 
 import java.io.File
 import java.io.InputStream
+import java.nio.file.Files
 import java.security.MessageDigest
 
 /** Streaming checks of app-owned copies against the currently installed source. */
@@ -77,13 +78,14 @@ internal class GameFileIntegrity(
 
     /** Verify the new bytes before replacing a previous copy, including same-size corruption. */
     fun replace(input: InputStream, destination: File, label: String, expected: Fingerprint,
-                readOnly: Boolean = false) {
-        replace(input, destination, label, readOnly) { actual ->
+                readOnly: Boolean = false, replaceExisting: Boolean = true) {
+        replace(input, destination, label, readOnly, replaceExisting) { actual ->
             check(actual == expected) { "Source changed or copy failed for $label; unchecked bytes were not installed" }
         }
     }
 
     fun replace(input: InputStream, destination: File, label: String, readOnly: Boolean,
+                replaceExisting: Boolean = true,
                 verify: (Fingerprint) -> Unit): Fingerprint {
         val parent = requireNotNull(destination.parentFile)
         check(parent.isDirectory || parent.mkdirs()) { "Cannot create directory for $label" }
@@ -93,7 +95,11 @@ internal class GameFileIntegrity(
             val actual = fingerprintPrivateFile(temporary)
             verify(actual)
             if (readOnly) check(temporary.setReadOnly()) { "Cannot protect $label" }
-            check(temporary.renameTo(destination)) { "Cannot save verified $label" }
+            if (replaceExisting) {
+                check(temporary.renameTo(destination)) { "Cannot save verified $label" }
+            } else {
+                Files.createLink(destination.toPath(), temporary.toPath())
+            }
             verified++
             repaired++
             onVerifiedCopy(destination)

@@ -57,11 +57,12 @@ internal object GameResourcePacks {
         return selected
     }
 
-    /** Link only exact, previously tested private copies. Missing or different
-     * files are reported and existing destinations are never overwritten.
+    /** Reuse exact, previously tested files from private copies or readable sources.
+     * Missing or different files are reported, without requesting a download.
      */
     internal fun linkAvailableUpdatedLabSet(source: File, project: File, native: File,
         packs: List<Pack>, report: (String) -> Unit,
+        local: (Pack) -> Sequence<InputStream>, integrity: GameFileIntegrity,
         verified: (File, Pack) -> Boolean): Int {
         var unavailable = 0
         for (pack in packs) {
@@ -73,6 +74,9 @@ internal object GameResourcePacks {
                 continue
             }
             val input = (existingTargets + File(source, pack.name)).firstOrNull { verified(it, pack) }
+                ?: targets.first().takeIf {
+                    copyLocalPack(it, pack, local, integrity, report, replaceExisting = false)
+                }
             if (input == null) {
                 unavailable++
                 report("[BOT-FILES] UPDATED_LAB_RESOURCE file=${pack.name} result=NOT_AVAILABLE")
@@ -86,9 +90,13 @@ internal object GameResourcePacks {
     }
 
     internal fun linkAvailableUpdatedLab(context: Context, project: File, native: File,
-        report: (String) -> Unit, verified: (File, Pack) -> Boolean): Int =
-        linkAvailableUpdatedLabSet(directory(context), project, native,
-            testedUpdatedLabPacks(manifest(context)), report, verified)
+        report: (String) -> Unit, integrity: GameFileIntegrity,
+        verified: (File, Pack) -> Boolean): Int {
+        val packs = testedUpdatedLabPacks(manifest(context))
+        val local by lazy { GameResourceLocalCopies(context, packs.map { it.name }.toSet(), report) }
+        return linkAvailableUpdatedLabSet(directory(context), project, native,
+            packs, report, { local.openReadable(it) }, integrity, verified)
+    }
 
     /** Run before the bounded engine startup IPC and before opening a room. */
     @Suppress("UNUSED_PARAMETER")
@@ -123,21 +131,8 @@ internal object GameResourcePacks {
         val integrity = GameFileIntegrity(report)
         for ((index, pack) in packs.withIndex()) {
             val target = File(directory, pack.name)
-            var found = target.isFile && target.inputStream().use(GameFileIntegrity::fingerprint) == pack.fingerprint
-            if (!found) {
-                for (input in local(pack)) {
-                    try {
-                        input.use { integrity.replace(bounded(it, pack.bytes), target, "local-match/${pack.name}", pack.fingerprint) }
-                        report("[BOT-FILES] RESOURCE_LOCAL_COPY file=${pack.name} bytes=${pack.bytes} SHA256=${pack.sha256}")
-                        found = true
-                        break
-                    } catch (error: java.io.IOException) {
-                        report("[BOT-FILES] LOCAL_SOURCE_REJECTED file=${pack.name} error=${error.javaClass.simpleName}")
-                    } catch (error: IllegalStateException) {
-                        report("[BOT-FILES] LOCAL_SOURCE_REJECTED file=${pack.name} reason=size_or_hash_mismatch")
-                    }
-                }
-            }
+            val cached = target.isFile && target.inputStream().use(GameFileIntegrity::fingerprint) == pack.fingerprint
+            val found = cached || copyLocalPack(target, pack, local, integrity, report)
             if (found) completed += pack.bytes else missing.add(pack)
             report("[BOT-FILES] RESOURCE_LOCAL_CHECK checked=${index + 1}/${packs.size} available=${index + 1 - missing.size} file=${pack.name} result=${if (found) "PASS" else "MISSING_OR_DIFFERENT"}")
             progress(completed, total)
@@ -150,6 +145,26 @@ internal object GameResourcePacks {
         }
         report("[BOT-FILES] RESOURCE_SET result=PASS files=${packs.size} bytes=$total " +
             "source=${if (allowDownload) "verified_local_copies_or_selected_download" else "verified_local_copies"}")
+    }
+
+    private fun copyLocalPack(target: File, pack: Pack, local: (Pack) -> Sequence<InputStream>,
+                              integrity: GameFileIntegrity, report: (String) -> Unit,
+                              replaceExisting: Boolean = true): Boolean {
+        for (input in local(pack)) {
+            try {
+                input.use {
+                    integrity.replace(bounded(it, pack.bytes), target, "local-match/${pack.name}",
+                        pack.fingerprint, replaceExisting = replaceExisting)
+                }
+                report("[BOT-FILES] RESOURCE_LOCAL_COPY file=${pack.name} bytes=${pack.bytes} SHA256=${pack.sha256}")
+                return true
+            } catch (error: java.io.IOException) {
+                report("[BOT-FILES] LOCAL_SOURCE_REJECTED file=${pack.name} error=${error.javaClass.simpleName}")
+            } catch (error: IllegalStateException) {
+                report("[BOT-FILES] LOCAL_SOURCE_REJECTED file=${pack.name} reason=size_or_hash_mismatch")
+            }
+        }
+        return false
     }
 
     internal fun bounded(input: InputStream, limit: Long,

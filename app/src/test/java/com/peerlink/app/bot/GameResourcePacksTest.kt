@@ -159,10 +159,8 @@ class GameResourcePacksTest {
             val changed = byteArrayOf(1, 2, 3)
             File(project, packs[1].name).writeBytes(changed)
             File(native, packs[2].name).writeBytes(contents)
-            val result = GameResourcePacks.linkAvailableUpdatedLabSet(source, project, native, packs, {}) { file, pack ->
-                file.isFile && !java.nio.file.Files.isSymbolicLink(file.toPath()) &&
-                    file.inputStream().use(GameFileIntegrity::fingerprint) == pack.fingerprint
-            }
+            val result = GameResourcePacks.linkAvailableUpdatedLabSet(source, project, native, packs, {},
+                { error("A readable source should only be opened for a missing copy") }, GameFileIntegrity({}), ::matches)
             assertEquals(1, result)
             assertArrayEquals(contents, File(project, packs[0].name).readBytes())
             assertArrayEquals(contents, File(native, packs[0].name).readBytes())
@@ -171,4 +169,41 @@ class GameResourcePacksTest {
             assertArrayEquals(contents, File(project, packs[2].name).readBytes())
         } finally { root.deleteRecursively() }
     }
+
+    @Test fun updatedLabAcceptsMatchingReadableFilesAndPreservesNewerCopies() {
+        val root = kotlin.io.path.createTempDirectory("updated-resource-local").toFile()
+        try {
+            val source = File(root, "legacy")
+            val project = File(root, "project")
+            val native = File(root, "native")
+            val different = ByteArray(contents.size)
+            val report: (String) -> Unit = {}
+            val integrity = GameFileIntegrity(report)
+            val result = GameResourcePacks.linkAvailableUpdatedLabSet(source, project, native, packs, report,
+                { pack ->
+                    when (pack) {
+                        packs[0] -> sequenceOf(contents.inputStream())
+                        packs[1] -> sequenceOf(different.inputStream())
+                        else -> {
+                            // A newer copy appeared after discovery, before importing this file.
+                            File(project, pack.name).writeBytes(different)
+                            sequenceOf(contents.inputStream())
+                        }
+                    }
+                }, integrity, ::matches)
+
+            assertEquals(2, result)
+            assertArrayEquals(contents, File(project, packs[0].name).readBytes())
+            assertArrayEquals(contents, File(native, packs[0].name).readBytes())
+            assertFalse(File(project, packs[1].name).exists())
+            assertFalse(File(native, packs[1].name).exists())
+            assertArrayEquals(different, File(project, packs[2].name).readBytes())
+            assertFalse(File(native, packs[2].name).exists())
+            assertFalse(source.exists())
+        } finally { root.deleteRecursively() }
+    }
+
+    private fun matches(file: File, pack: GameResourcePacks.Pack): Boolean =
+        file.isFile && !java.nio.file.Files.isSymbolicLink(file.toPath()) &&
+            GameFileIntegrity.fingerprintFile(file) == pack.fingerprint
 }

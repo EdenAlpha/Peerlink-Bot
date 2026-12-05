@@ -49,12 +49,16 @@ internal class GameResourceLocalCopies(
         }
     }
 
-    fun open(pack: GameResourcePacks.Pack): Sequence<InputStream> = sequence {
+    fun openReadable(pack: GameResourcePacks.Pack): Sequence<InputStream> = sequence {
         runCatching { game.assets.open(pack.name) }.getOrNull()?.let { yield(it) }
         for (file in direct[pack.name].orEmpty()) {
             if (file.length() == pack.bytes)
                 runCatching { file.inputStream() }.getOrNull()?.let { yield(it) }
         }
+    }
+
+    fun open(pack: GameResourcePacks.Pack): Sequence<InputStream> = sequence {
+        yieldAll(openReadable(pack))
         for (path in helper[pack.name].orEmpty()) {
             val stream = copyThroughHelper(path, pack)
             if (stream != null) yield(stream)

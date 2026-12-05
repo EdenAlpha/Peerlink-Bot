@@ -230,7 +230,8 @@ internal object GameAssets {
             GameResourcePacks.verifyAndLink(owner, nativePaks, audit, allowMissingMatchResources)
         } else if (EngineBridge.updatedRoomLab(owner)) {
             val verifiedInThisRun = mutableMapOf<Pair<String, GameFileIntegrity.Fingerprint>, Boolean>()
-            GameResourcePacks.linkAvailableUpdatedLab(owner, File(prepared.project, "Content/Paks"), nativePaks, audit) { file, pack ->
+            GameResourcePacks.linkAvailableUpdatedLab(owner, File(prepared.project, "Content/Paks"),
+                nativePaks, audit, integrity) { file, pack ->
                 if (!file.isFile || Files.isSymbolicLink(file.toPath())) false else {
                     val before = privateResourceStamp(file)
                     val memoKey = before?.let { it to pack.fingerprint }
