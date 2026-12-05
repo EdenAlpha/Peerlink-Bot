@@ -18,7 +18,7 @@ int main() {
     bad = v; bad.gate = true; assert(!ready(s, bad));
     bad = v; bad.headless_ready = false; assert(!ready(s, bad));
     bad = v; bad.idle_scene = false; assert(!ready(s, bad));
-    bad = v; bad.now_ms = 5999; assert(!ready(s, bad));
+    bad = v; bad.now_ms = 1000; assert(ready(s, bad));
     bad = v; bad.now_ms = 999; assert(!ready(s, bad));
     s.sent = true;
     observe_post(s, 123, 21, 2000); // duplicate post must not rearm

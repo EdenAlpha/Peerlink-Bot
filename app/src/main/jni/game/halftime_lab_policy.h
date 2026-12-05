@@ -5,7 +5,7 @@
 // A test-only policy for one headless 11.2 handoff. It does not establish
 // that the event is appropriate for a stock opponent or a release build.
 namespace peerlink::halftime_lab {
-constexpr uint64_t kPostWaitMs = 5000;
+constexpr uint64_t kPostWaitMs = 0; // Lab experiment: compare immediate post handoff.
 
 struct State {
     uintptr_t match = 0;

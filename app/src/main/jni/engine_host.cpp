@@ -1026,6 +1026,42 @@ JNIEXPORT jstring JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeLoadingD
     if (!valid(base)) return env->NewStringUTF("MATCH_LOADING unavailable=engine_not_loaded");
     // This detailed traversal uses several 11.1.1-only functions, globals,
     // and vtables. Do not dereference them on an unverified engine build.
+#ifdef PEERLINK_ENGINE_LAB
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1120) {
+        TaskLock lock;
+        std::string text = "MATCH_LOADING_1120";
+        text += " lock=" + std::to_string(lock.manager != 0);
+        text += " hostStage=" + std::to_string(g_match_stage);
+        text += " userSyncComplete=" + std::to_string(g_user_sync_complete);
+        text += " resourceReady=" + std::to_string(g_lab_match_resources_ready);
+        text += " contextReady=" + std::to_string(g_lab_match_context_ready);
+        text += " rulesReady=" + std::to_string(g_lab_match_rules_ready);
+        text += " settingsTask=" + std::to_string(g_lab_settings_sync_task != 0);
+        text += " settingsState=" + std::to_string(g_lab_settings_sync_state.load(std::memory_order_acquire));
+        text += " settingsComplete=" + std::to_string(g_settings_sync_complete);
+        text += " reportingQueued=" + std::to_string(g_lab_reporting_queued);
+        text += " preMenuQueued=" + std::to_string(g_lab_pre_menu_queued.load(std::memory_order_acquire));
+        text += " previewProceeded=" + std::to_string(g_preview_proceeded);
+        char preview[768]{};
+        peerlink_preview_diagnostics(preview, sizeof(preview));
+        text += " "; text += preview;
+        if (lock.manager && g_lab_settings_sync_task && !g_settings_sync_complete) {
+            auto task = attached_task(lock.manager, g_lab_settings_sync_task,
+                reinterpret_cast<uintptr_t>(g_lab_settings_sync_vtable.data() + 2));
+            text += " settingsAttached=" + std::to_string(task != 0);
+            if (task) {
+                text += " exchangeReady=" + std::to_string(*reinterpret_cast<const uint8_t *>(task + 0x1d0));
+                text += " settingsChanged=" + std::to_string(*reinterpret_cast<const uint8_t *>(task + 0x328));
+                text += " settingsSeen=" + std::to_string(*reinterpret_cast<const uint8_t *>(task + 0x329));
+            }
+        }
+        if (lock.manager && g_user_sync_task && !g_user_sync_complete) {
+            auto task = attached_task(lock.manager, g_user_sync_task, g_base + 0x9ba9370);
+            text += " userSyncState=" + std::to_string(task ? static_cast<int>(*reinterpret_cast<uint32_t *>(task + 0x70)) : -1);
+        }
+        return env->NewStringUTF(text.c_str());
+    }
+#endif
     if (peerlink_engine_version() != PEERLINK_ENGINE_1111)
         return env->NewStringUTF("MATCH_LOADING unavailable=unverified_engine_version");
     TaskLock lock;
@@ -3122,6 +3158,10 @@ static jint advance_updated_match_lab(JNIEnv *env, jobject self, jlong base, jbo
     if (settings < 0 || settings > 4) return -217;
     if (settings != 4 && monotonic_ms() - g_settings_sync_started_ms >= 90000) return -218;
     if (settings == 4) g_settings_sync_complete = true;
+    // Lab experiment: keep the headless bot at preview for 35 seconds while
+    // the stock opponent completes its own game-plan flow. This is a timing
+    // probe, not a release fix; all original exchange states remain intact.
+    if (!g_preview_proceeded && monotonic_ms() - g_settings_sync_started_ms < 35000) return 1;
     if (!g_preview_proceeded) {
         const jlong preview = Java_com_peerlink_app_bot_EngineRuntime_nativePreviewLab(env, self, base, JNI_FALSE);
         if (preview < 0) return -210;
