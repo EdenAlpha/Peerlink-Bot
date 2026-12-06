@@ -61,11 +61,36 @@ subsequently showed the bot back in the room as Ready. The room-wide packet
 capture had already reached its size cap before this match, so no packet-level
 conclusion about that failure is possible from this export.
 
+A fresh room reset the packet capture. In the next controlled match, the game
+side received test controls until its displayed clock passed 20 minutes and
+then was left idle. Both peers had continued past the earlier frame 1748, but
+the bot later stopped at frame 4427 and its native connection failed after
+roughly 35 seconds. All 163 recorded match comparisons before that failure
+agreed. During the 35-second wait the capture recorded 979 receives from the
+game and 979 from the bot, each paired with a corresponding locally accepted
+forward. Median forwarding times were under 0.1 ms, with observed maxima of
+3.432 ms game-to-bot and 5.586 ms bot-to-game. This excludes a recorded ferry
+gap in that window; it does not prove delivery into either engine, interpret
+the encrypted/opaque payloads, or establish why the game frame was unavailable.
+The local game-control pause is a test condition, not proof that idleness
+caused the failure.
+
+For the pinned 11.2 engine, the readiness helper at `0x7169184` checks several
+conditions and writes the selected check number through an output argument.
+PeerLink's current log discards that number, so the observed return value `2`
+alone cannot identify the source of the wait. One possible source is the
+controller's `+0x2c` value, which `0x7173530` constructs as a bitset across
+up to 24 queue slots. Without the discarded check number, it is not justified
+to claim that bit 1 was responsible or identify either participant.
+
 An observer recorded the settings task during the next setup. Its first
 version could not read the bot's heap vectors because it did not strip ARM64
 top-byte pointer tags for `/proc/PID/mem`; those missing values are not
 evidence of a stable state. The corrected standalone lab observer and its
-self-test are retained under `tools/1120-settings-lab` for further work.
+self-test are retained under `tools/1120-settings-lab` for further work. In a
+fresh recording the selected game and bot task-vector flags and pending indexes
+were readable but unchanged across one game-plan confirmation. This alone
+does not identify the readiness signal.
 
 The public release path and legacy-engine timeout are unchanged. The test
 guest's manually staged game files depend on root and do not establish a

@@ -1425,6 +1425,9 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
         state[89] = state[90] = state[91] = -1; // Unknown restart and goalkeeper data.
         for (unsigned i = 92; i < 96; ++i) state[i] = -1; // Controller details unavailable.
         state[99] = state[100] = -1; // Test-only independent cache observations.
+        uint32_t observed_wait_reason = 0;
+        uint64_t observed_wait_at_ms = 0;
+        bool observed_wait = false;
         {
             TaskLock lock;
             if (!lock.manager) return nullptr;
@@ -1483,6 +1486,11 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
                     state[29] = frame && frame == state[30] && !waiting && tick_gate == 1 && !pending_stop && !stopped;
                     state[92] = waiting; state[93] = tick_gate;
                     state[94] = pending_stop; state[95] = stopped;
+                    if (frame && waiting && waiting != UINT32_MAX) {
+                        observed_wait_reason = reason;
+                        observed_wait_at_ms = monotonic_ms();
+                        observed_wait = true;
+                    }
                 }
                 state[31] = g_channel_home && g_channel_home == g_uid;
                 const auto game = entry<uintptr_t (*)(uint32_t)>(0x7c46718)(1);
@@ -1587,6 +1595,21 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
         // after releasing the game task lock. The 11.2 early return must not
         // bypass this flush.
         peerlink_flush_restart_trace();
+        // The original readiness helper also reports which check returned
+        // the wait. Preserve that existing output without changing the IPC
+        // layout or calling into the engine again. Throttle outside TaskLock.
+        if (observed_wait) {
+            static std::atomic<uint64_t> next_wait_journal_ms{0};
+            const uint64_t now = monotonic_ms();
+            uint64_t next = next_wait_journal_ms.load(std::memory_order_relaxed);
+            if (now >= next && next_wait_journal_ms.compare_exchange_strong(
+                    next, now + 3000, std::memory_order_relaxed)) {
+                peerlink_journal("LAB_MATCH_WAIT_1120 sampledMonoMs=%llu frame=%lld waitValue=%lld waitReason=%u",
+                    static_cast<unsigned long long>(observed_wait_at_ms),
+                    static_cast<long long>(state[30]), static_cast<long long>(state[92]),
+                    observed_wait_reason);
+            }
+        }
         jlongArray result = env->NewLongArray(105);
         if (result) env->SetLongArrayRegion(result, 0, 105, state);
         return result;
