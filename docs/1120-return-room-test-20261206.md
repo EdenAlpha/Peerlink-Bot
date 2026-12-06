@@ -115,6 +115,16 @@ minutes later. Two controlled 0–0 matches with continuing game-side movement
 reached full time. This is consistent with a game-side inactivity condition,
 but does not prove its mechanism or explain the earlier halftime stall.
 
+In a subsequent no-control run, the stock game displayed `Kicked from Match`
+and explained that remaining idle or performing unnatural command inputs for
+an extended period can make a player unable to continue. The test automation
+sent no game-side movement in that run. This directly identifies the stock
+game's idle/unnatural-input removal message in the cloud test; it does not
+prove that any particular prior user-phone disconnect had the same cause. A
+single-movement follow-up did not issue its planned movement and is not a valid
+comparison. The cloud phone's screen timeout was set to the maximum integer,
+and Android reported it had not slept since boot.
+
 An observer recorded the settings task during the next setup. Its first
 version could not read the bot's heap vectors because it did not strip ARM64
 top-byte pointer tags for `/proc/PID/mem`; those missing values are not
