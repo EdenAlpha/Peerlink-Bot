@@ -30,6 +30,20 @@ with matching checks. This single comparison supports a timing lead; it does
 not identify the disconnect's precise mechanism or prove all cases. A fixed
 95-second wait would slow quick players and is not a release solution.
 
+An additional on-phone comparison used the same staged 11.2 resources with
+the laboratory halftime sender and automatic halftime confirmation disabled.
+The stock game received guarded movement during the first half; the final
+movement was at its displayed clock 36:18. No controls were sent at halftime.
+All 192 recorded checks through the end of the half agreed. The normal
+countdown elapsed, after which the stock game entered its resume phase but the
+bot stayed at halftime on command frame 5210. At 126 seconds after the bot
+entered halftime—more than one minute after the countdown—the game screen was
+black and both engines still reported frame 5210. In two previous controlled
+0–0 matches with the laboratory sender enabled, the sender ran after the
+post-halftime event and both matches reached full time. This A/B comparison
+supports the experimental handoff, but does not identify the absent original
+task or validate goals, all match settings, unrooted devices, or release use.
+
 Using that same experimental build, a quick game-plan selection also led to
 kickoff. The resulting 0–0 rematch reached full time with 443/443 recorded
 match checks agreeing. The game-side halftime countdown elapsed; the lab
