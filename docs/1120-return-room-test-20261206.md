@@ -29,6 +29,18 @@ original settings exchange then completed and both engines reached kickoff
 with matching checks. This single comparison supports a timing lead; it does
 not identify the disconnect's precise mechanism or prove all cases. A fixed
 95-second wait would slow quick players and is not a release solution.
+
+Using that same experimental build, a quick game-plan selection also led to
+kickoff. The resulting 0–0 rematch reached full time with 443/443 recorded
+match checks agreeing. The game-side halftime countdown elapsed; the lab
+build also sent its experimental bot-side halftime event before the second
+half, so this does not isolate which action was required. At full time the
+bot logged a server reply saying the result was not yet available, followed
+by a native connection failure and a PeerLink stop command. The previous
+completed match showed a similar sequence and still recovered to the room.
+These messages alone do not explain the closure or prove that room recovery
+failed. Neither match exercised a goal or celebration.
+
 The public release path and legacy-engine timeout are unchanged. The test
 guest's manually staged game files depend on root and do not establish a
 working unrooted installation path.
