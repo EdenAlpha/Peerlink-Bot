@@ -44,17 +44,32 @@ internal class ConfirmedRoomReturn(
 internal class VerifiedRoomResultProbe(
     private val poll: (Long) -> Map<*, *>,
     private val now: () -> Long,
-    private val onConfirmed: () -> Unit = {},
+    private val onConfirmed: (String) -> Unit = {},
     private val onCheck: (String) -> Unit = {},
 ) {
     private var gameId: Long? = null
+    private var enginePid = 0
     private var nextPoll = Long.MIN_VALUE
     private var confirmed = false
 
-    fun reset(id: Long?) {
+    fun reset(id: Long?, pid: Int = 0, completedResult: Boolean = false) {
         gameId = id?.takeIf { it > 0L }
+        enginePid = pid.takeIf { it > 0 } ?: 0
         nextPoll = Long.MIN_VALUE
         confirmed = false
+        if (gameId != null && completedResult) {
+            confirmed = true
+            onConfirmed("completed_round")
+        }
+    }
+
+    /** Remember the current engine's verified result before it is stopped.
+     * A stale process, a disconnect, or an unknown game ID is not evidence. */
+    fun observeNativeResult(pid: Int, end: RoomRoundEnd?) {
+        if (confirmed || gameId == null || enginePid == 0 || pid != enginePid || end != RoomRoundEnd.RESULT) return
+        confirmed = true
+        onCheck("confirmed_native")
+        onConfirmed("native_engine")
     }
 
     fun confirmed(): Boolean {
@@ -78,7 +93,7 @@ internal class VerifiedRoomResultProbe(
             onCheck("unavailable")
             false
         }
-        if (confirmed) onConfirmed()
+        if (confirmed) onConfirmed("server")
         return confirmed
     }
 }

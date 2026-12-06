@@ -95,38 +95,50 @@ object BotMatchDriver {
         val resultProbe = VerifiedRoomResultProbe(
             poll = { id -> flow.getGameResult(gate, id) },
             now = { android.os.SystemClock.elapsedRealtime() },
-            onConfirmed = { log("ROOM_RETURN_RESULT confirmed=true source=server") },
-            onCheck = { log("ROOM_RETURN_RESULT state=$it source=server") },
+            onConfirmed = { source -> log("ROOM_RETURN_RESULT confirmed=true source=$source") },
+            onCheck = { state -> log("ROOM_RETURN_RESULT state=$state " +
+                "source=${if (state == "confirmed_native") "native_engine" else "server"}") },
         )
         val returnCommand = ConfirmedRoomReturn(
             send = { room -> flow.returnRoom(gate, room)["result"]?.toString() },
             now = { android.os.SystemClock.elapsedRealtime() },
             report = { result -> log("ROOM_RETURN_COMMAND result=$result") },
         )
+        fun observeNativeResult() {
+            if (!com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB) return
+            val pid = EngineHost.enginePid
+            resultProbe.observeNativeResult(pid, EngineHost.roundEnd(pid))
+        }
         try {
             BotRoomRounds(
                 active = { running },
                 play = { room, prior ->
+                    val roundPid = EngineHost.enginePid
                     playRound(flow, gate, room, roomNumber, engineVersion, prior,
                         onMatchStarting.takeIf { prior == null }).also {
-                        resultProbe.reset(it?.gameId)
+                        resultProbe.reset(it?.gameId, roundPid,
+                            com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB && it?.end == RoomRoundEnd.RESULT)
                         returnCommand.reset()
                     }
                 },
                 readRoom = { room -> flow.roomReply(gate, room) },
                 finishEngine = {
+                    observeNativeResult()
                     EngineHost.finishRound()
                     if (running) PeerSlot.finishRound()
                 },
                 prepareEngine = { prepareNextEngine { running } },
                 status = ::status,
                 resultOrProcessExit = {
+                    observeNativeResult()
                     val ended = !EngineHost.isReady || EngineHost.roundEnd(EngineHost.enginePid) == RoomRoundEnd.RESULT
                     ended || (com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB && resultProbe.confirmed())
                 },
                 requestLobbyReady = { room, lastStart ->
-                    if (com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB)
+                    if (com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB) {
+                        observeNativeResult()
                         returnCommand.attempt(room, resultProbe.confirmed())
+                    }
                     val result = flow.matchReady(gate, room, BotMode.declaredProfile())["result"]?.toString()
                     log("ROOM_RETURN_READY result=$result")
                     if (BotRoomRounds.canCheckSession(result)) {

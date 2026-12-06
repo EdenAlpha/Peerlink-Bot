@@ -57,6 +57,53 @@ class BotRoomRoundsTest {
         assertEquals(listOf("not_ready", "confirmed", "unavailable"), checks)
     }
 
+    @Test fun nativeResultSurvivesEngineStopWithoutTrustingAnotherProcessOrMatch() {
+        val sources = mutableListOf<String>()
+        val calls = mutableListOf<Long>()
+        val sent = mutableListOf<Long>()
+        val probe = VerifiedRoomResultProbe(
+            poll = { id -> calls += id; mapOf("result" to "NOERR", "get_match_result" to "NO") },
+            now = { 0L }, onConfirmed = { sources += it },
+        )
+        val command = ConfirmedRoomReturn({ room -> sent += room; "NOERR" }, { 0L }, {})
+        probe.reset(42L, 101)
+        assertFalse(probe.confirmed()) // Separate server poll is not ready yet.
+        probe.observeNativeResult(102, RoomRoundEnd.RESULT) // Old or unrelated engine.
+        probe.observeNativeResult(101, RoomRoundEnd.DISCONNECTED)
+        command.attempt(12, probe.confirmed())
+        assertTrue(sent.isEmpty())
+
+        probe.observeNativeResult(101, RoomRoundEnd.RESULT)
+        assertTrue(probe.confirmed())
+        command.attempt(12, probe.confirmed())
+        assertEquals(listOf(12L), sent)
+        assertEquals(listOf(42L), calls) // Native confirmation does not depend on the next poll.
+        assertEquals(listOf("native_engine"), sources)
+
+        probe.reset(43L, 102)
+        assertFalse(probe.confirmed())
+        probe.observeNativeResult(101, RoomRoundEnd.RESULT)
+        assertFalse(probe.confirmed())
+        probe.reset(null, 101)
+        probe.observeNativeResult(101, RoomRoundEnd.RESULT)
+        assertFalse(probe.confirmed())
+    }
+
+    @Test fun completedRoundResultNeedsAKnownGameAndResetsForNextRound() {
+        val sources = mutableListOf<String>()
+        val probe = VerifiedRoomResultProbe(
+            poll = { mapOf("result" to "NOERR", "get_match_result" to "NO") },
+            now = { 0L }, onConfirmed = { sources += it },
+        )
+        probe.reset(null, 101, completedResult = true)
+        assertFalse(probe.confirmed())
+        probe.reset(42L, 101, completedResult = true)
+        assertTrue(probe.confirmed())
+        assertEquals(listOf("completed_round"), sources)
+        probe.reset(43L, 102)
+        assertFalse(probe.confirmed())
+    }
+
     private fun room(seats: Int, go: String = "NO") = mapOf("result" to "NOERR",
         "room_info" to mapOf("num_users" to seats, "is_go_match" to go))
 

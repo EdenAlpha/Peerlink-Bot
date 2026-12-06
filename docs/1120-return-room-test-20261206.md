@@ -75,6 +75,16 @@ the encrypted/opaque payloads, or establish why the game frame was unavailable.
 The local game-control pause is a test condition, not proof that idleness
 caused the failure.
 
+The native 11.2 result observer then logged `NOERR`/`YES`, while the separate
+room-result poll continued to return not-ready or unavailable and the room
+remained in its previous-match state. The lab driver previously used the
+native result to decide the engine could stop, but its return-room command
+only accepted the separate poll's confirmation. A guarded lab change now
+retains a current-round native result, tied to the expected engine process and
+known game ID, before stopping that engine. It never treats a disconnect or an
+unrelated process as a confirmed result. Unit tests cover this race and reset
+between matches; an on-phone reproduction is still required.
+
 For the pinned 11.2 engine, the readiness helper at `0x7169184` checks several
 conditions and writes the selected check number through an output argument.
 PeerLink's current log discards that number, so the observed return value `2`
