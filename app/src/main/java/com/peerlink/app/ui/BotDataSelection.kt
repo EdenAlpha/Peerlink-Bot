@@ -2,7 +2,11 @@ package com.peerlink.app.ui
 
 import android.content.Context
 import android.net.Uri
+import com.peerlink.app.BuildConfig
 import com.peerlink.app.bot.GameDatabaseUpdate
+import com.peerlink.app.bot.GameDatabaseSchema
+import com.peerlink.app.bot.GameResourceArchive
+import com.peerlink.app.bot.GameResourcePacks
 import com.peerlink.app.core.AppState
 import com.peerlink.app.play.PlayRoomController
 import com.peerlink.app.play.RoomState
@@ -19,6 +23,7 @@ internal data class BotDataState(
     val busy: String? = null,
     val invalid: Boolean = false,
     val error: String? = null,
+    val matchFilesStatus: String? = null,
 ) {
     val canCreateRoom get() = busy == null && !invalid
 }
@@ -57,6 +62,31 @@ internal object BotDataSelection {
             GameDatabaseUpdate.remove(context.applicationContext)
             AppState.appendLog("[BOT-FILES] SAVED_DATABASE_SELECTION installed")
             BotDataState()
+        }
+    }
+
+    /** Experimental 11.2 import: never modify the installed game or a live room. */
+    @Synchronized fun importMatchFiles(context: Context, uri: Uri) {
+        if (!BuildConfig.UPDATED_ENGINE_ROOM_LAB) return
+        val before = selection.value
+        if (before.busy != null || !PlayRoomController.state.value.canEditGameData) return
+        selection.value = before.copy(busy = "Reading match files…", error = null)
+        val app = context.applicationContext
+        io.launch {
+            selection.value = try {
+                check(GameDatabaseUpdate.installedVersion(app) == GameDatabaseSchema.CURRENT_VERSION) {
+                    "Installed game version does not match this file set"
+                }
+                val input = app.contentResolver.openInputStream(uri) ?: throw IOException("Selected file unavailable")
+                GameResourceArchive.import(input, GameResourcePacks.currentLabCache(app),
+                    GameResourcePacks.currentLabPacks(app), { AppState.appendLog(it) }) { done, total ->
+                    selection.value = selection.value.copy(busy = "Checking match files $done/$total…")
+                }
+                before.copy(busy = null, error = null, matchFilesStatus = "Match files saved for eFootball 11.2.0.")
+            } catch (error: Exception) {
+                AppState.appendLog("[BOT-FILES] CURRENT_LAB_ARCHIVE rejected=${error.javaClass.simpleName}")
+                before.copy(busy = null, error = "Couldn't import match files. Check the selected file and free storage.")
+            }
         }
     }
 

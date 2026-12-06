@@ -287,6 +287,9 @@ fun PeerLinkScreen(
     val dataPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (BuildConfig.DEBUG && uri != null) BotDataSelection.import(ctx, uri)
     }
+    val matchFilesPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (BuildConfig.UPDATED_ENGINE_ROOM_LAB && uri != null) BotDataSelection.importMatchFiles(ctx, uri)
+    }
     BackHandler(adminOpen) { adminOpen = false }
     BackHandler(showGeneralSettings) { showGeneralSettings = false }
 
@@ -342,6 +345,7 @@ fun PeerLinkScreen(
                     onExportLogs = actions.exportMatchLogs,
                     data = savedData,
                     onChooseUpdate = { dataPicker.launch(arrayOf("*/*")) },
+                    onChooseMatchFiles = { matchFilesPicker.launch(arrayOf("application/zip", "application/octet-stream")) },
                     onUseInstalled = { BotDataSelection.useInstalled(ctx) },
                     onOpenPrime = actions.onSetupPrimeMode,
                 )

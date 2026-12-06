@@ -60,6 +60,7 @@ internal fun PlayPeerLinkPage(
     onExportLogs: () -> Unit,
     data: BotDataState,
     onChooseUpdate: () -> Unit,
+    onChooseMatchFiles: () -> Unit = {},
     onUseInstalled: () -> Unit,
     onOpenPrime: () -> Unit,
 ) {
@@ -67,6 +68,7 @@ internal fun PlayPeerLinkPage(
     PlayPeerLinkContent(
         ctx, room, primeReady, primeActive, botSession, traffic, onExportLogs,
         data, onChooseUpdate, onUseInstalled, onOpenPrime,
+        onChooseMatchFiles = onChooseMatchFiles,
         onCreateRoom = { clearRam ->
             if (!BuildConfig.DEBUG || BotDataSelection.state.value.canCreateRoom) {
                 PlayRoomController.createRoomForPlay(clearRam)
@@ -89,6 +91,7 @@ internal fun PlayPeerLinkContent(
     onChooseUpdate: () -> Unit = {},
     onUseInstalled: () -> Unit = {},
     onOpenPrime: () -> Unit = {},
+    onChooseMatchFiles: () -> Unit = {},
     onCreateRoom: (Boolean) -> Unit = PlayRoomController::createRoomForPlay,
     onReplaceRoom: (String) -> Unit = PlayRoomController::replaceRoom,
 ) {
@@ -161,7 +164,7 @@ internal fun PlayPeerLinkContent(
         }
         if (BuildConfig.DEBUG && room.canEditGameData) {
             item(key = "game-data") {
-                GameDataPanel(data, onChooseUpdate, onUseInstalled)
+                GameDataPanel(data, onChooseUpdate, onUseInstalled, onChooseMatchFiles)
             }
         }
         if (room is RoomState.Ready && botSession) {
@@ -370,7 +373,8 @@ private fun MatchRoomCard(
 }
 
 @Composable
-private fun GameDataPanel(data: BotDataState, onChoose: () -> Unit, onUseInstalled: () -> Unit) {
+private fun GameDataPanel(data: BotDataState, onChoose: () -> Unit, onUseInstalled: () -> Unit,
+                          onChooseMatchFiles: () -> Unit) {
     val shape = RoundedCornerShape(24.dp)
     Column(
         Modifier.fillMaxWidth().clip(shape).background(PL.elevated)
@@ -394,6 +398,13 @@ private fun GameDataPanel(data: BotDataState, onChoose: () -> Unit, onUseInstall
         }
         MatchSecondaryButton(if (pack != null) "Replace saved update" else "Import update",
             Icons.Rounded.FolderOpen, enabled = data.busy == null, onClick = onChoose)
+        if (BuildConfig.UPDATED_ENGINE_ROOM_LAB) {
+            data.matchFilesStatus?.let { Text(it, color = PL.inkSoft, fontSize = 13.sp) }
+            MatchSecondaryButton("Import match files", Icons.Rounded.FolderOpen,
+                enabled = data.busy == null, onClick = onChooseMatchFiles)
+            Text("For eFootball 11.2.0. The ZIP is about 2 GB; importing it needs about 2 GB more free storage.",
+                color = PL.inkSoft, fontSize = 11.5.sp)
+        }
         if (pack != null || data.invalid) TextButton(enabled = data.busy == null, onClick = onUseInstalled) {
             Text("Use installed data", color = PL.inkSoft)
         }

@@ -41,6 +41,9 @@ internal object GameResourcePacks {
 
     private fun manifest(context: Context) = context.assets.open(MANIFEST).bufferedReader().use { parse(it.readText()) }
     private fun directory(context: Context) = File(context.filesDir, "bot-game-11.1.1/project/PesMobile/Content/Paks")
+    internal fun currentLabPacks(context: Context): List<Pack> =
+        testedUpdatedLabPacks(context.assets.open(CURRENT_LAB_MANIFEST).bufferedReader().use { parse(it.readText()) })
+    internal fun currentLabCache(context: Context): File = File(context.filesDir, "bot-game-11.2.0/match-resource-cache")
 
     // This is the exact set used in the 11.2 laboratory matches, not a claim
     // that it is complete for every team or match. Never replace newer packs
@@ -126,9 +129,9 @@ internal object GameResourcePacks {
     internal fun linkCurrentLab(context: Context, project: File, native: File,
         report: (String) -> Unit, integrity: GameFileIntegrity,
         verified: (File, Pack) -> Boolean): Int {
-        val packs = testedUpdatedLabPacks(context.assets.open(CURRENT_LAB_MANIFEST).bufferedReader().use { parse(it.readText()) })
+        val packs = currentLabPacks(context)
         val local by lazy { GameResourceLocalCopies(context, packs.map { it.name }.toSet(), report) }
-        val cache = File(context.filesDir, "bot-game-11.2.0/match-resource-cache")
+        val cache = currentLabCache(context)
         return linkCurrentLabSet(cache, project, native, packs, report, { local.open(it) }, integrity, verified)
     }
 

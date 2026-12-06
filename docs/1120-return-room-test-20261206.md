@@ -148,9 +148,23 @@ fresh recording the selected game and bot task-vector flags and pending indexes
 were readable but unchanged across one game-plan confirmation. This alone
 does not identify the readiness signal.
 
-The public release path and legacy-engine timeout are unchanged. The test
-guest's manually staged game files depend on root and do not establish a
-working unrooted installation path.
+The public release path and legacy-engine timeout are unchanged. The earlier
+manually staged game files depended on root and did not establish a working
+unrooted installation path.
+
+A subsequent isolated lab build adds an Android document-picker import for
+the 30 verified 11.2 match files. On the disposable guest, the original
+app-private cache was preserved under a separate name and the importer started
+with an empty cache. Selecting the 2,142,311,338-byte ZIP in the document picker
+completed and showed success. A separate check under the app's ordinary UID
+verified all 30 saved files against their pinned lengths and SHA-256 values.
+The import itself did not use root; root was used earlier to obtain the files
+from the guest's installed game. The archive SHA-256 is
+`2d50f70f67e3eee71a6eec171a96ffaa1f40914179dbe7b2387d596bcdd90a81`.
+This verifies importing on that guest, not gameplay from a clean unrooted
+physical phone or completeness for every possible match. The isolated build
+retains an experimental 95-second preview delay and is not a release build.
+All 245 debug unit tests passed after adding the importer.
 
 For a potential smaller update, the verified 11.1.1 and 11.2.0 copies of
 `pc0102_mobile_and.ucas` were compared without transmitting their contents.
