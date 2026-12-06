@@ -49,7 +49,8 @@ package_states() {
         if ($i ~ /^(hidden|suspended|instant|quarantined)=true$/) excluded=1
         if ($i ~ /^enabled=[0-4]$/) state=substr($i,9)
       }
-      if (pkg == "com.peerlink.app" && installed) seen=1
+      if ((pkg == "com.peerlink.app" || pkg == "com.peerlink.app.enginetest" ||
+           pkg == "com.peerlink.app.preview.enginetest") && installed) seen=1
       if (installed && state != "") print pkg, state, excluded
     }
     END { if (!seen) exit 1 }

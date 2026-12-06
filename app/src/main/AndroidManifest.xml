@@ -66,7 +66,7 @@
         android:name=".core.PeerLinkApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
-        android:label="PeerLink"
+        android:label="@string/app_displayed_name"
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
         android:theme="@style/Theme.PeerLink"

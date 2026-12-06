@@ -11,7 +11,11 @@ plugins {
 }
 
 val engineHostTestBuild = providers.gradleProperty("engineHostTestBuild").orNull == "true"
+val alternateEngineTestId = providers.gradleProperty("alternateEngineTestId").orNull == "true"
 val naturalHalftimeTest = providers.gradleProperty("naturalHalftimeTest").orNull == "true"
+require(!alternateEngineTestId || engineHostTestBuild) {
+    "alternateEngineTestId requires the isolated engineHostTestBuild"
+}
 require(!naturalHalftimeTest || engineHostTestBuild) {
     "naturalHalftimeTest requires the isolated engineHostTestBuild"
 }
@@ -70,9 +74,9 @@ android {
             if (engineHostTestBuild) {
                 buildConfigField("boolean", "UPDATED_ENGINE_ROOM_LAB", "true")
                 buildConfigField("boolean", "NATURAL_HALFTIME_TEST", naturalHalftimeTest.toString())
-                applicationIdSuffix = ".enginetest"
+                applicationIdSuffix = if (alternateEngineTestId) ".preview.enginetest" else ".enginetest"
                 versionNameSuffix = "-engine-test"
-                resValue("string", "app_displayed_name", "PeerLink Test")
+                resValue("string", "app_displayed_name", if (alternateEngineTestId) "PeerLink Preview" else "PeerLink Test")
             }
         }
     }

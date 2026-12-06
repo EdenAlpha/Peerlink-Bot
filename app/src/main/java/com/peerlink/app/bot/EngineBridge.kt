@@ -154,8 +154,11 @@ object EngineBridge {
         null
     }
 
+    internal fun isUpdatedRoomLabPackage(enabled: Boolean, packageName: String): Boolean =
+        enabled && packageName in setOf("com.peerlink.app.enginetest", "com.peerlink.app.preview.enginetest")
+
     internal fun updatedRoomLab(context: Context): Boolean =
-        com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB && context.packageName == "com.peerlink.app.enginetest"
+        isUpdatedRoomLabPackage(com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB, context.packageName)
 
     internal fun requireSupportedInstallation(context: Context): GameInstallation =
         requireSupportedInstallation(installedGame(context), updatedRoomLab(context))

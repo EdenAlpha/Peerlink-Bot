@@ -121,7 +121,9 @@ managed_processes() {
             uid = parts[1] * 100000 + 10000 + parts[2]
           } else uid = user
           rows[++n] = uid " " pid " " name " " $(i-2)
-          if (pid == engine && name == "com.peerlink.app:botengine") seen = 1
+          if (pid == engine && (name == "com.peerlink.app:botengine" ||
+              name == "com.peerlink.app.enginetest:botengine" ||
+              name == "com.peerlink.app.preview.enginetest:botengine")) seen = 1
           break
         }
       }

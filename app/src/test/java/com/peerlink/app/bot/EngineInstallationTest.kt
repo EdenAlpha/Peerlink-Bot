@@ -1,8 +1,10 @@
 package com.peerlink.app.bot
 
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EngineInstallationTest {
@@ -22,5 +24,14 @@ class EngineInstallationTest {
         assertThrows(EngineBridge.InstallationUnavailable::class.java) {
             EngineBridge.requireSupportedInstallation(updated)
         }
+    }
+
+    @Test fun updatedEngineIsRestrictedToExplicitlyEnabledTestPackages() {
+        for (name in listOf("com.peerlink.app.enginetest", "com.peerlink.app.preview.enginetest")) {
+            assertTrue(EngineBridge.isUpdatedRoomLabPackage(true, name))
+            assertFalse(EngineBridge.isUpdatedRoomLabPackage(false, name))
+        }
+        assertFalse(EngineBridge.isUpdatedRoomLabPackage(true, "com.peerlink.app"))
+        assertFalse(EngineBridge.isUpdatedRoomLabPackage(true, "com.peerlink.app.other.enginetest"))
     }
 }

@@ -40,7 +40,7 @@ esac
         self.cmd("dumpsys", '''[ "$*" = "-t 12 package packages" ] || exit 1
 [ ! -f no_dump ] || exit 1
 echo Packages:
-echo '  Package [com.peerlink.app] (0):'
+echo "  Package [${PEERLINK_PACKAGE:-com.peerlink.app}] (0):"
 echo '    User 0: installed=true enabled=0'
 for f in states/*; do
   pkg=${f##*/}
@@ -100,6 +100,13 @@ esac''')
         before = self.calls.read_text()
         self.call("recover")
         self.assertEqual(self.calls.read_text(), before)
+
+    def test_recovers_if_only_the_preview_package_is_installed(self):
+        self.env["PEERLINK_PACKAGE"] = "com.peerlink.app.preview.enginetest"
+        self.seed_previous_match()
+        result = self.call("recover")
+        self.assertIn("Package states restored: 2", result.stdout)
+        self.assertEqual([self.state(k) for k in ("default", "enabled")], [0, 1])
 
     def test_holds_and_restores_android_background_compilation(self):
         (self.root / "scheduled").touch()

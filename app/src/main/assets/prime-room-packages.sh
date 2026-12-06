@@ -25,7 +25,8 @@ room_packages() (
   protected=$(
     printf '%s\n' android com.android.systemui com.android.phone com.android.providers.settings \
       com.android.permissioncontroller com.google.android.permissioncontroller com.android.settings \
-      com.peerlink.app jp.konami.pesam moe.shizuku.privileged.api \
+      com.peerlink.app com.peerlink.app.enginetest com.peerlink.app.preview.enginetest \
+      jp.konami.pesam moe.shizuku.privileged.api \
       com.android.vending com.google.android.gms com.google.android.play.games
     printf '%s\n' "$home" "$dialer" "$sms" "$keyboard" "$accessibility" "$always_on_vpn/" "$vpn_services" "$admins" |
       tr ':' '\n' | awk -F/ 'NF > 1 { sub(/^[[:space:]]+/, "", $1); print $1 }'

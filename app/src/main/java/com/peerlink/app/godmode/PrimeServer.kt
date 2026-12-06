@@ -643,7 +643,7 @@ object PrimeServer {
     private fun grantManagerSecureSettings() {
         runCatching {
             val process = Runtime.getRuntime().exec(
-                arrayOf("pm", "grant", "com.peerlink.app", "android.permission.WRITE_SECURE_SETTINGS")
+                arrayOf("pm", "grant", com.peerlink.app.BuildConfig.APPLICATION_ID, "android.permission.WRITE_SECURE_SETTINGS")
             )
             if (!process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
                 process.destroyForcibly()

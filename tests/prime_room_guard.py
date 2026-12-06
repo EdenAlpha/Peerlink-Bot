@@ -601,9 +601,12 @@ esac''')
     def test_quiet_plan_includes_preinstalled_instagram_unless_its_uid_is_protected(self):
         self.command("am", '[ "$*" = "get-current-user" ] && echo 0\n')
         self.command("pm", """case "$3" in
-  -3) echo 'package:com.example.other' ;;
+  -3) printf '%s\\n' 'package:com.example.other' 'package:com.peerlink.app.enginetest' \
+       'package:com.peerlink.app.preview.enginetest' ;;
   -U)
     echo "package:com.peerlink.app uid:$PEERLINK_UID"
+    echo 'package:com.peerlink.app.enginetest uid:10821'
+    echo 'package:com.peerlink.app.preview.enginetest uid:10822'
     echo 'package:jp.konami.pesam uid:10569'
     echo 'package:com.instagram.android uid:10240'
     echo 'package:com.google.android.gms uid:10111'
