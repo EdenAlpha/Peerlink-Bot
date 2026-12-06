@@ -25,3 +25,16 @@ at the start but excludes those at the end. A captured TX only confirms that
 the local socket accepted the datagram; the tool cannot prove delivery into a
 game engine or detect loss before capture. Run its synthetic pairing test with
 `python3 -m unittest discover -s tools/1120-settings-lab -p 'test_*.py'`.
+
+`observe_match_queues.c` is a separate, read-only 2 Hz observer for the same
+pinned build. It records selected command-frame and two slot counters without
+recording input payloads. As the target runs without a shared lock, individual
+rows may be inconsistent: confirm findings across repeated rows and both sides.
+Its `--selftest` exercises the interpreted pending-mask calculation.
+
+`idle_resume_probe.py` and `one_movement_probe.py` are opt-in scripts for the
+disposable phone, not PeerLink features. The former sends one game-side motion
+only after a sustained queue wait and a visible match clock. The latter sends
+one game-side motion during a bounded, advancing-clock window. Both stop rather
+than send an input when their checks fail. They rely on the lab's existing OCR
+and ADB setup and are not intended for a user's phone.

@@ -83,7 +83,10 @@ only accepted the separate poll's confirmation. A guarded lab change now
 retains a current-round native result, tied to the expected engine process and
 known game ID, before stopping that engine. It never treats a disconnect or an
 unrelated process as a confirmed result. Unit tests cover this race and reset
-between matches; an on-phone reproduction is still required.
+between matches. In a subsequent controlled disconnect the game displayed the
+bot Ready again after approximately 42 seconds. In that run the separate
+server poll confirmed the result directly, so the specific native-result race
+was not exercised and the new handoff is not yet verified on the phone.
 
 For the pinned 11.2 engine, the readiness helper at `0x7169184` checks several
 conditions and writes the selected check number through an output argument.
@@ -92,6 +95,25 @@ alone cannot identify the source of the wait. One possible source is the
 controller's `+0x2c` value, which `0x7173530` constructs as a bitset across
 up to 24 queue slots. Without the discarded check number, it is not justified
 to claim that bit 1 was responsible or identify either participant.
+
+The new diagnostic retains the check number. In a later idle test, the bot
+stalled at frame 1759 with check 10 and value 2. Code inspection identifies
+this as a pending condition in slot 1 of its input queue. A read-only, pinned
+build observer sampled both engines during a further reproduction: the game's
+controller remained at frame 1756 while the bot remained at frame 1759; both
+held matching next-frame counters in their corresponding two queue slots.
+After the bot had waited eight seconds, one game-side movement was sent; play
+did not resume before native connection failure. These asynchronously sampled
+counters identify a common stalled entry but do not by themselves prove the
+root cause, queue ownership, or which side initiated disconnection.
+
+The timing provides a separate inactivity lead. With the game-side controls
+untouched after kickoff, the visible clock stalled around 15:01 in the most
+recent reproduction. In the earlier controlled match, the last recorded game
+movement was at 16:58 and the clock stalled at 32:26, approximately 15 game
+minutes later. Two controlled 0–0 matches with continuing game-side movement
+reached full time. This is consistent with a game-side inactivity condition,
+but does not prove its mechanism or explain the earlier halftime stall.
 
 An observer recorded the settings task during the next setup. Its first
 version could not read the bot's heap vectors because it did not strip ARM64
