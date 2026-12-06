@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.peerlink.proxypoc">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application android:label="PeerLink file access test" android:debuggable="true" />
+    <instrumentation android:name=".ProxyTest" android:targetPackage="com.peerlink.proxypoc" />
+</manifest>
