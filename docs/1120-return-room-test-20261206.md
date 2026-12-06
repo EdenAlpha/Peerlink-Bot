@@ -151,3 +151,17 @@ does not identify the readiness signal.
 The public release path and legacy-engine timeout are unchanged. The test
 guest's manually staged game files depend on root and do not establish a
 working unrooted installation path.
+
+For a potential smaller update, the verified 11.1.1 and 11.2.0 copies of
+`pc0102_mobile_and.ucas` were compared without transmitting their contents.
+Of 2,048 evenly spaced 4 KiB windows in the new file, 1,922 had an exact
+SHA-256 match at some position in the old file. A separate pass searched the
+new file for intact, old-file-aligned 64 KiB blocks, verifying every match by
+SHA-256. It identified 346,161,152 reusable bytes out of 462,137,792, leaving
+115,976,640 literal bytes before patch metadata or compression. This is a
+single-file estimate; no reconstructable patch or all-pack result is claimed.
+Ordinary zstd level 1 compression of that same new file saved only 713,451
+bytes. In the user's December 1 export, the old resource discovery reported
+0/63 available; that older log cannot establish the phone's current files.
+Reusing old bytes is therefore conditional on those files actually being
+present and verified on the user's phone.

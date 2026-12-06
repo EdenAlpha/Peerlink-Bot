@@ -38,3 +38,13 @@ only after a sustained queue wait and a visible match clock. The latter sends
 one game-side motion during a bounded, advancing-clock window. Both stop rather
 than send an input when their checks fail. They rely on the lab's existing OCR
 and ADB setup and are not intended for a user's phone.
+
+The pack-comparison tools estimate a potential delta without transferring
+asset contents. `sample_pack_windows.py` writes SHA-256 fingerprints of 2,048
+evenly spaced 4 KiB windows; `compare_pack_samples.cpp` finds exact matching
+windows at arbitrary offsets in the old file. `index_pack_blocks.py` writes a
+64 KiB block fingerprint index for an old file, and `estimate_pack_delta.cpp`
+finds SHA-verified old blocks in the new file. The latter prints an estimate of
+the remaining literal bytes, not an actual patch. The tools require a C++17
+compiler and OpenSSL and accept only files supplied explicitly on the command
+line. Verify source-file hashes separately before drawing conclusions.
