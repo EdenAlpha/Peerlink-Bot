@@ -52,6 +52,15 @@ reached kickoff with early recorded checks agreeing. This does not prove that
 foregrounding caused the earlier screen to advance, or that every match will
 return successfully.
 
+The follow-up match was left without game-side test controls after kickoff. It
+ended early: all 64 recorded comparisons agreed, but the bot then remained at
+frame 1748 waiting for match input for approximately 35 seconds before its
+native connection failed. The initiating side and cause are unknown; idle
+game-side controls are a possible factor, not a demonstrated cause. The game
+subsequently showed the bot back in the room as Ready. The room-wide packet
+capture had already reached its size cap before this match, so no packet-level
+conclusion about that failure is possible from this export.
+
 An observer recorded the settings task during the next setup. Its first
 version could not read the bot's heap vectors because it did not strip ARM64
 top-byte pointer tags for `/proc/PID/mem`; those missing values are not
