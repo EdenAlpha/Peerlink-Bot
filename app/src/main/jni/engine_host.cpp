@@ -45,6 +45,7 @@
 #include "game/match_diagnostic_layout.h"
 #include "game/restart_layout.h"
 #include "game/room_mode_lab_policy.h"
+#include "game/match_setup_timeout_lab.h"
 
 extern "C" {
 int peerlink_squad_import(uintptr_t, uint32_t, uint32_t, const char *);
@@ -3200,7 +3201,7 @@ static jint advance_updated_match_lab(JNIEnv *env, jobject self, jlong base, jbo
         Java_com_peerlink_app_bot_EngineRuntime_nativePreMenuLab(env, self, base, JNI_TRUE) != 1) return -204;
     const jint settings = Java_com_peerlink_app_bot_EngineRuntime_nativeSettingsSyncLab(env, self, base, JNI_FALSE);
     if (settings < 0 || settings > 4) return -217;
-    if (settings != 4 && monotonic_ms() - g_settings_sync_started_ms >= 90000) return -218;
+    if (peerlink::lab_settings_sync_timed_out(settings, g_settings_sync_started_ms, monotonic_ms())) return -218;
     if (settings == 4) g_settings_sync_complete = true;
     // Lab experiment: keep the headless bot at preview for 35 seconds while
     // the stock opponent completes its own game-plan flow. This is a timing
