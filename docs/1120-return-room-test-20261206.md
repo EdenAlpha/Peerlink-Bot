@@ -161,10 +161,20 @@ verified all 30 saved files against their pinned lengths and SHA-256 values.
 The import itself did not use root; root was used earlier to obtain the files
 from the guest's installed game. The archive SHA-256 is
 `2d50f70f67e3eee71a6eec171a96ffaa1f40914179dbe7b2387d596bcdd90a81`.
-This verifies importing on that guest, not gameplay from a clean unrooted
-physical phone or completeness for every possible match. The isolated build
-retains an experimental 95-second preview delay and is not a release build.
-All 245 debug unit tests passed after adding the importer.
+For a subsequent room test, the existing project and native resource folders
+were preserved under separate names before room creation, so the app had to
+use the newly imported cache. It recreated the room and its startup audit
+reported all 30 pinned match resources available. The stock game joined that
+room and reached kickoff; the first half reached halftime with 189 recorded
+checks agreeing and no recorded disagreement. The unpressed game-side
+countdown elapsed, the lab handoff sender ran, and the game and bot resumed
+the second half. The match reached the game's 0–0 full-time screen with all
+433 recorded comparisons agreeing. The engine journal reported a native
+connection failure after the match model had already reached its completed
+state; its cause is not established. This does not establish gameplay on an
+unrooted physical phone or completeness for every possible match. The
+isolated build retains an experimental 95-second preview delay and is not a
+release build. All 245 debug unit tests passed after adding the importer.
 
 For a potential smaller update, the verified 11.1.1 and 11.2.0 copies of
 `pc0102_mobile_and.ucas` were compared without transmitting their contents.
