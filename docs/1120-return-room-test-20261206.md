@@ -169,10 +169,12 @@ room and reached kickoff; the first half reached halftime with 189 recorded
 checks agreeing and no recorded disagreement. The unpressed game-side
 countdown elapsed, the lab handoff sender ran, and the game and bot resumed
 the second half. The match reached the game's 0–0 full-time screen with all
-433 recorded comparisons agreeing. The engine journal reported a native
-connection failure after the match model had already reached its completed
-state; its cause is not established. This does not establish gameplay on an
-unrooted physical phone or completeness for every possible match. The
+433 recorded comparisons agreeing. After the post-match pages, both players
+were visible in the same room and choosing To Match progressed to the rematch
+loading screen. The engine journal reported a native connection failure after
+the match model had already reached its completed state; its cause is not
+established. This does not establish gameplay on an unrooted physical phone
+or completeness for every possible match. The
 isolated build retains an experimental 95-second preview delay and is not a
 release build. All 245 debug unit tests passed after adding the importer.
 
