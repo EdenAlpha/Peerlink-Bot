@@ -19,7 +19,16 @@ stalled exchange.
 The revised isolated test build allows four minutes for the original settings
 exchange, then still reports a timeout. The original game's task owns its
 state and completion; the change does not manufacture success. The timeout
-change requires a live test, including a deliberately slow game-plan screen.
+change alone was tested with game plan held open: the connection still closed
+after roughly 103 seconds, before the game-plan action. The bot had left its
+preview approximately one minute before the closure.
+
+A separate laboratory-only comparison kept the bot at preview until 95
+seconds and the stock game on its plan screen for at least 105 seconds. The
+original settings exchange then completed and both engines reached kickoff
+with matching checks. This single comparison supports a timing lead; it does
+not identify the disconnect's precise mechanism or prove all cases. A fixed
+95-second wait would slow quick players and is not a release solution.
 The public release path and legacy-engine timeout are unchanged. The test
 guest's manually staged game files depend on root and do not establish a
 working unrooted installation path.
