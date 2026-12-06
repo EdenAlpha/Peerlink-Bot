@@ -191,3 +191,23 @@ bytes. In the user's December 1 export, the old resource discovery reported
 0/63 available; that older log cannot establish the phone's current files.
 Reusing old bytes is therefore conditional on those files actually being
 present and verified on the user's phone.
+
+On December 6, the locally preserved, manifest-verified 11.1.1 and 11.2.0
+copies of that same file were used for a real Zstandard 1.5.7 patch experiment
+on the cloud computer. The 462,137,792-byte new file was reconstructed
+exactly, verified by SHA-256, from the verified old file plus a 22,424,983-byte
+patch. The decoder required a larger-than-default window and reached 868 MiB
+peak resident memory while applying the patch. This is a one-file computer
+experiment, not an Android implementation, an all-pack result, a guarantee
+about future updates, or a suitable low-memory updater for the user's phone.
+Any future updater must verify both the old base and resulting new file, handle
+insufficient temporary storage, and avoid interrupting an active match.
+
+The imported-resource match's journal contains 35 match-play samples for the
+bot process. Resident set size was 1,242–1,270 MiB, median 1,257 MiB; this
+measure includes shared pages, and the Android PSS field was unavailable.
+The guest reported 11,584–11,844 MiB available in those samples. These are
+measurements of the whole bot process on a generously provisioned cloud guest,
+not the incremental cost of the match files or an estimate of usage on the
+user's 4 GB phone. There was no controlled with-versus-without resource
+comparison for RAM or CPU on that device.
