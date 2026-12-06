@@ -36,10 +36,27 @@ match checks agreeing. The game-side halftime countdown elapsed; the lab
 build also sent its experimental bot-side halftime event before the second
 half, so this does not isolate which action was required. At full time the
 bot logged a server reply saying the result was not yet available, followed
-by a native connection failure and a PeerLink stop command. The previous
-completed match showed a similar sequence and still recovered to the room.
-These messages alone do not explain the closure or prove that room recovery
-failed. Neither match exercised a goal or celebration.
+by a native connection failure and a PeerLink stop command. Immediately
+afterward the server confirmed the result and accepted the bot's room-return
+request (`NOERR`). The server continued to report the old match active while
+the game remained on its full-time result screen, even though its Next button
+visibly registered a press. The previous completed match showed a similar
+engine-stop sequence and still recovered to the room, so it is not proof of
+the cause of the later screen behavior. Neither match exercised a goal or
+celebration.
+
+After diagnostics were exported and the game brought to the foreground, the
+game had advanced to a rewards page and then returned to the same room. Both
+seats were visible, a new bot engine process started, and the following match
+reached kickoff with early recorded checks agreeing. This does not prove that
+foregrounding caused the earlier screen to advance, or that every match will
+return successfully.
+
+An observer recorded the settings task during the next setup. Its first
+version could not read the bot's heap vectors because it did not strip ARM64
+top-byte pointer tags for `/proc/PID/mem`; those missing values are not
+evidence of a stable state. The corrected standalone lab observer and its
+self-test are retained under `tools/1120-settings-lab` for further work.
 
 The public release path and legacy-engine timeout are unchanged. The test
 guest's manually staged game files depend on root and do not establish a
