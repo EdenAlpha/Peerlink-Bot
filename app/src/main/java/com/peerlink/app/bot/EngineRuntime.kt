@@ -10,6 +10,19 @@ import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
 
+internal enum class EngineMemoryPolicy(val limitReadCache: Boolean, val trimLegacyHeap: Boolean) {
+    DEFAULT(false, false),
+    SMALL_DEVICE(true, false),
+    SMALL_DEVICE_LEGACY(true, true);
+
+    companion object {
+        fun select(headless: Boolean, totalRamBytes: Long, engineVersion: String?): EngineMemoryPolicy {
+            if (!headless || totalRamBytes !in 1L..(4L * 1024 * 1024 * 1024)) return DEFAULT
+            return if (engineVersion == GameDatabaseSchema.LEGACY_VERSION) SMALL_DEVICE_LEGACY else SMALL_DEVICE
+        }
+    }
+}
+
 /** Original game runtime, confined to the private :botengine process. */
 internal object EngineRuntime {
     const val ENGINE_SHA256 = "2cea0c85344d7d7f295aea1c2353621f02db78dbccd888a0a21a0508ac330659"
@@ -42,7 +55,7 @@ internal object EngineRuntime {
         }
     }
     private var heartbeatStarted = false
-    @Volatile private var trimEngineCache = false
+    @Volatile private var memoryPolicy = EngineMemoryPolicy.DEFAULT
     @Volatile var reusingFreedMemory = false
         private set
 
@@ -201,7 +214,7 @@ internal object EngineRuntime {
             val headless = BotRendering.headless(app)
             val deviceMemory = ActivityManager.MemoryInfo()
             app.getSystemService(ActivityManager::class.java).getMemoryInfo(deviceMemory)
-            trimEngineCache = headless && deviceMemory.totalMem in 1..(4L * 1024 * 1024 * 1024)
+            configureMemoryPolicy(headless, deviceMemory.totalMem, installation.versionName)
             // EngineBridge pins the staged library before this service starts.
             // Complete the asset scan and database decode before dlopen runs the
             // engine's constructors and increases the bot's resident memory.
@@ -209,7 +222,7 @@ internal object EngineRuntime {
             val files = GameAssets.prepare(app, report, audit, allowMissingMatchResources = headless,
                 releaseVerifiedCache = { file -> nativeReleaseVerifiedFileCache(file.absolutePath) },
                 fingerprintPrivateFile = { file ->
-                    if (!trimEngineCache || file.length() < 32L * 1024 * 1024) {
+                    if (!memoryPolicy.limitReadCache || file.length() < 32L * 1024 * 1024) {
                         GameFileIntegrity.fingerprintFile(file)
                     } else {
                         val descriptor = android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
@@ -553,9 +566,15 @@ internal object EngineRuntime {
         nativeSetupMemoryGroups(checkpoint == "baseline", checkpoint == "setup_followup")
     } else "status=unavailable"
     fun probeHeapRecording(): Boolean = nativeAvailable && nativeHeapRecordingProbe(BotHeapRecording.PROBE_BYTES)
+    fun configureMemoryPolicy(headless: Boolean, totalRamBytes: Long, engineVersion: String?) {
+        val policy = EngineMemoryPolicy.select(headless, totalRamBytes, engineVersion)
+        memoryPolicy = policy
+        audit("BOT_MEMORY_POLICY engineVersion=$engineVersion limitReadCache=${policy.limitReadCache} " +
+            "trimLegacyHeap=${policy.trimLegacyHeap}")
+    }
     fun reclaimMatchPool() {
         val loaded = base
-        if (nativeAvailable && trimEngineCache && loaded != 0L) nativeReclaimMatchPool(loaded)
+        if (nativeAvailable && memoryPolicy.trimLegacyHeap && loaded != 0L) nativeReclaimMatchPool(loaded)
     }
     fun reuseFreedMemoryDuringPlay() = onRuntime {
         if (base == 0L || reusingFreedMemory) return@onRuntime
@@ -577,7 +596,7 @@ internal object EngineRuntime {
 
     fun releaseUnusedMemory(trigger: String) = onRuntime {
         val started = android.os.SystemClock.elapsedRealtime()
-        val engineCacheDropped = if (trimEngineCache) nativeReleaseEngineCache(base) else -3L
+        val engineCacheDropped = if (memoryPolicy.trimLegacyHeap) nativeReleaseEngineCache(base) else -3L
         val result = nativeReleaseUnusedMemory()
         val elapsed = android.os.SystemClock.elapsedRealtime() - started
         // The sampler already measures PSS off this thread during loading.

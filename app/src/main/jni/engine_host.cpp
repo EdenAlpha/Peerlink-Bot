@@ -2112,7 +2112,8 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeRelease
 
 JNIEXPORT void JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeReclaimMatchPool(
         JNIEnv *, jobject, jlong base) {
-    if (!valid(base)) return;
+    // Both the pool slot and its mutex functions belong to the pinned 11.1.1 engine.
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1111 || !valid(base)) return;
     const long pageSize = sysconf(_SC_PAGESIZE);
     if (pageSize < 4096) return;
 
@@ -2186,7 +2187,7 @@ JNIEXPORT void JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeReclaimMatc
 
 JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeReleaseEngineCache(
         JNIEnv *, jobject, jlong base) {
-    if (!valid(base) || !g_core_ready) return -1;
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1111 || !valid(base) || !g_core_ready) return -1;
     // Verified 11.1.1 FMallocBinned2. Other allocator configurations can
     // wrap GMalloc and must not be interpreted using this layout.
     const auto allocator = *reinterpret_cast<const uintptr_t *>(g_base + 0x9f9fd20);
