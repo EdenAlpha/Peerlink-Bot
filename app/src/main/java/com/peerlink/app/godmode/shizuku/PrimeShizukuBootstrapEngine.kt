@@ -32,6 +32,7 @@ class PrimeShizukuBootstrapEngine(private val context: Context) {
         cachedPort: Int = 0,
         discoverTimeoutMs: Long = 12_000L,
         advertisedPorts: StateFlow<Int>? = null,
+        configureDebugging: Boolean = true,
         onStage: (String) -> Unit = {},
     ): Result = withContext(Dispatchers.IO) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
@@ -42,7 +43,7 @@ class PrimeShizukuBootstrapEngine(private val context: Context) {
         if (needBootstrap) AppState.appendLog("[PRIME-ADB] first-time bootstrap start")
         try {
             withTimeoutOrNull(maxOf(45_000L, discoverTimeoutMs + 25_000L)) {
-                if (context.checkSelfPermission(WRITE_SECURE_SETTINGS) ==
+                if (configureDebugging && context.checkSelfPermission(WRITE_SECURE_SETTINGS) ==
                     PackageManager.PERMISSION_GRANTED) {
                     runCatching {
                         val cr = context.contentResolver

@@ -962,7 +962,7 @@ object GodModeManager {
             "Open Prime Mode to restore the previous session’s phone settings."
         }
         onStage("Connecting to Prime using your saved pairing…")
-        check(ensurePrimeServerAlive(!isBootstrapped(), onStage)) { _status.value }
+        check(ensurePrimeServerAlive(!isBootstrapped(), configureDebugging = false, onStage = onStage)) { _status.value }
         updateSetupSnapshot(primeServerAlive = true)
         _primeLinkState.value = PrimeLinkState.CONNECTED
         setState(if (active) State.PRIME_MODE_ACTIVE else State.PAIRED_IDLE,
@@ -974,7 +974,7 @@ object GodModeManager {
      * Returns true once PrimeServer is confirmed alive. Does NOT run any session
      * commands — callers decide what to do next.
      */
-    private suspend fun ensurePrimeServerAlive(needBootstrap: Boolean, onStage: (String) -> Unit = {
+    private suspend fun ensurePrimeServerAlive(needBootstrap: Boolean, configureDebugging: Boolean = true, onStage: (String) -> Unit = {
         publishAction("activate", PrimeActionPhase.WORKING, it)
     }): Boolean {
         setState(if (needBootstrap) State.BOOTSTRAPPING else State.CONNECTING,
@@ -990,7 +990,7 @@ object GodModeManager {
 
         startWatching()
         val result = PrimeShizukuBootstrapEngine(appContext).start(needBootstrap,
-            discoverTimeoutMs = CONNECT_NSD_WAIT_MS, advertisedPorts = connectPort) { stage ->
+            discoverTimeoutMs = CONNECT_NSD_WAIT_MS, advertisedPorts = connectPort, configureDebugging = configureDebugging) { stage ->
             _status.value = stage
             onStage(stage)
             AppState.appendLog("[PRIME-MODE ] $stage")
