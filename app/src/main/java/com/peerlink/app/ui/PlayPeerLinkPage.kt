@@ -71,7 +71,8 @@ internal fun PlayPeerLinkPage(
         onChooseMatchFiles = onChooseMatchFiles,
         onCreateRoom = { clearRam ->
             if (!BuildConfig.DEBUG || BotDataSelection.state.value.canCreateRoom) {
-                PlayRoomController.createRoomForPlay(clearRam)
+                if (clearRam && !primeReady && !primeActive) onOpenPrime()
+                else PlayRoomController.createRoomForPlay(clearRam)
             }
         },
     )

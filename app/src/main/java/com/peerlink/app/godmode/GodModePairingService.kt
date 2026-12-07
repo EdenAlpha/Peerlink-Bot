@@ -262,7 +262,7 @@ class GodModePairingService : Service() {
                     )
                 }
             }
-            start()
+            startPairingDiscovery()
         }
     }
 

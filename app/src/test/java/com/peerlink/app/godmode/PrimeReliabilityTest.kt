@@ -7,8 +7,34 @@ import java.io.IOException
 import java.io.StringReader
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import com.peerlink.app.godmode.shizuku.awaitLocalDebugPort
 
 class PrimeReliabilityTest {
+    @Test fun oneActivationAcceptsALateLocalAdvertisementAndRejectsAStaleOne() = runBlocking {
+        val ports = MutableStateFlow(39001)
+        val checked = mutableListOf<Int>()
+        val pending = async(start = CoroutineStart.UNDISPATCHED) {
+            awaitLocalDebugPort(ports, 2_000) { port -> checked.add(port); port == 39002 }
+        }
+        assertFalse(pending.isCompleted)
+        ports.value = 39002
+        assertEquals(39002, pending.await())
+        assertEquals(listOf(39001, 39002), checked)
+        assertEquals(39002, awaitLocalDebugPort(ports, 2_000) { true })
+    }
+
+    @Test fun unavailableAndCancelledDiscoveryNeverStartAConnection() = runBlocking {
+        val ports = MutableStateFlow(0)
+        assertEquals(0, awaitLocalDebugPort(ports, 50) { error("Invalid port") })
+        val pending = async(start = CoroutineStart.UNDISPATCHED) {
+            awaitLocalDebugPort(ports, 2_000) { error("Cancelled activation") }
+        }
+        pending.cancelAndJoin()
+        ports.value = 39003
+        assertTrue(pending.isCancelled)
+    }
+
     @Test fun shellFinishesAtStatusEvenIfRemoteNeverClosesPipe() {
         val source = object : StringReader("started\n__exit__0\n") {
             override fun read(): Int {

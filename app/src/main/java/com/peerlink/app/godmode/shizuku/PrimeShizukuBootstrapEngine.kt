@@ -14,6 +14,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.ConnectException
@@ -29,6 +31,7 @@ class PrimeShizukuBootstrapEngine(private val context: Context) {
         needBootstrap: Boolean,
         cachedPort: Int = 0,
         discoverTimeoutMs: Long = 12_000L,
+        advertisedPorts: StateFlow<Int>? = null,
         onStage: (String) -> Unit = {},
     ): Result = withContext(Dispatchers.IO) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
@@ -38,7 +41,7 @@ class PrimeShizukuBootstrapEngine(private val context: Context) {
         fun report(value: String) { stage = value; onStage(value) }
         if (needBootstrap) AppState.appendLog("[PRIME-ADB] first-time bootstrap start")
         try {
-            withTimeoutOrNull(45_000L) {
+            withTimeoutOrNull(maxOf(45_000L, discoverTimeoutMs + 25_000L)) {
                 if (context.checkSelfPermission(WRITE_SECURE_SETTINGS) ==
                     PackageManager.PERMISSION_GRANTED) {
                     runCatching {
@@ -49,32 +52,32 @@ class PrimeShizukuBootstrapEngine(private val context: Context) {
                     }
                 }
                 val wifiEnabled = Settings.Global.getInt(context.contentResolver, "adb_wifi_enabled", 0) == 1
-                if (!wifiEnabled && cachedPort !in 1..65535) {
+                val candidate = advertisedPorts?.value ?: cachedPort
+                if (!wifiEnabled && candidate !in 1..65535) {
                     return@withTimeoutOrNull Result.Failure(
-                        "Wireless debugging did not stay enabled (adb_wifi_enabled=0)"
+                        "Connect to Wi-Fi and turn on Wireless debugging in Developer options."
                     )
                 }
-                val candidate = if (cachedPort in 1..65535) cachedPort else 0
                 // Shizuku never trusts a cached port: wireless debugging hands
                 // out a NEW random port after every toggle/reboot, and a stale
                 // port dead-ends the whole activation. Probe the cached port
                 // first; on failure fall through to a fresh mDNS discovery.
                 val port = when {
-                    candidate > 0 && probeTcpPort(candidate) -> candidate
-                    candidate > 0 -> {
-                        AppState.appendLog("[PRIME-ADB] cached port $candidate is dead — re-discovering")
-                        discoverTlsPort(discoverTimeoutMs).takeIf { it in 1..65535 } ?: candidate
+                    advertisedPorts != null -> {
+                        report("Waiting for this phone’s Wireless debugging connection…")
+                        awaitLocalDebugPort(advertisedPorts, discoverTimeoutMs, ::probeTcpPort)
                     }
+                    candidate in 1..65535 && probeTcpPort(candidate) -> candidate
                     else -> discoverTlsPort(discoverTimeoutMs)
                 }
                 if (port !in 1..65535) {
                     return@withTimeoutOrNull Result.Failure(
-                        "No local ADB endpoint found. Keep Wireless debugging enabled."
+                        "Android hasn't announced its connection. Keep Wi-Fi and Wireless debugging on, then retry."
                     )
                 }
                 report("Starting with wireless adb in port $port")
                 startOnPort(port)
-            } ?: if (engineAlive()) Result.Success(cachedPort) else Result.Failure("Prime timed out: $stage. Check Wireless debugging and retry.")
+            } ?: if (engineAlive()) Result.Success(advertisedPorts?.value ?: cachedPort) else Result.Failure("Prime timed out: $stage. Check Wireless debugging and retry.")
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -164,3 +167,6 @@ class PrimeShizukuBootstrapEngine(private val context: Context) {
         return false
     }
 }
+
+internal suspend fun awaitLocalDebugPort(ports: StateFlow<Int>, timeoutMs: Long, listening: (Int) -> Boolean): Int =
+    withTimeoutOrNull(timeoutMs) { ports.first { it in 1..65535 && listening(it) } } ?: 0

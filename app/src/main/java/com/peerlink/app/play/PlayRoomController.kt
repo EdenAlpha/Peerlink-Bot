@@ -18,6 +18,7 @@ import com.peerlink.app.bot.EngineHost
 import com.peerlink.app.bot.PeerSlot
 import com.peerlink.app.core.AppState
 import com.peerlink.app.godmode.OffscreenRoomProtection
+import com.peerlink.app.godmode.GodModeManager
 import com.peerlink.app.service.PeerBotService
 import com.peerlink.app.service.PeerLinkVpnService
 import android.content.Intent
@@ -131,6 +132,7 @@ object PlayRoomController {
             var opened = false
             try {
                 if (cleanupId != null) {
+                    GodModeManager.connectForRoomCleanup(::preparationNote)
                     when (BotMatchDiagnostics.reclaimBeforeRoom(ctx, cleanupId)) {
                         BotMatchDiagnostics.RamCleanup.PRIME_UNAVAILABLE ->
                             error("Activate Prime in Settings, then tap Clear RAM and create room.")

@@ -107,14 +107,15 @@ class AdbNsdWatcher(context: Context) {
         private fun resolve(service: NsdServiceInfo, attempt: Int) {
             if (!active || !services.contains(service.serviceName)) return
             fun retry() {
-                if (attempt < 5 && active) resolver.schedule({ resolve(service, attempt + 1) }, 300L, TimeUnit.MILLISECONDS)
+                if (attempt < 16 && active) resolver.schedule({ resolve(service, attempt + 1) },
+                    300L shl minOf(attempt, 4), TimeUnit.MILLISECONDS)
                 else services.remove(service.serviceName)
             }
             val callback = object : NsdManager.ResolveListener {
                 override fun onResolveFailed(info: NsdServiceInfo, code: Int) { retry() }
                 override fun onServiceResolved(info: NsdServiceInfo) {
                     if (!active || !services.contains(service.serviceName)) return
-                    val host = info.host ?: return
+                    val host = info.host ?: return retry()
                     val local = runCatching {
                         NetworkInterface.getNetworkInterfaces().asSequence().any { iface ->
                             iface.inetAddresses.asSequence().any { it.address.contentEquals(host.address) }
@@ -124,7 +125,7 @@ class AdbNsdWatcher(context: Context) {
                     // if adbd actually bound it on loopback. This proves the daemon
                     // finished binding (replaces the old fixed 1.5s sleep).
                     if (!local || info.port !in 1..65535) return
-                    if (!isLoopbackPortOccupied(info.port)) return
+                    if (!isLoopbackPortOccupied(info.port)) return retry()
                     selected = service.serviceName
                     found(info.port)
                 }

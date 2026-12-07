@@ -1696,7 +1696,7 @@ fun PrimeSetupScreen(
                     Text(if (showPairingHelp) "Hide pairing help" else "Pairing help", color = PL.indigoGlow)
                 }
             }
-            if (!isPaired || isBusy || showPairingHelp) {
+            if (!isPaired || pairingBusy || showPairingHelp) {
                 SettingsSectionLabel("PAIR THIS PHONE")
                 PrimeSetupStep(
                     "1", "Start pairing",
@@ -1724,8 +1724,11 @@ fun PrimeSetupScreen(
                 ) {
                     GhostBtn("Open Developer Options", Icons.Rounded.Settings) { GodModeManager.openWirelessDebuggingSettings(ctx) }
                     Spacer(Modifier.height(7.dp))
-                    Text(if (wirelessDebugAvailable) "Wireless Debugging detected."
-                        else "Android 11 or newer is required.", fontSize = 11.sp,
+                    Text(when {
+                        wirelessDebugAvailable -> "Wireless debugging detected."
+                        android.os.Build.VERSION.SDK_INT < 30 -> "Wireless debugging requires Android 11 or later."
+                        else -> "Connect to Wi-Fi and keep Wireless debugging on during setup."
+                    }, fontSize = 11.sp,
                         color = if (wirelessDebugAvailable) PL.green else PL.muted, lineHeight = 16.sp)
                 }
             }
@@ -1758,13 +1761,19 @@ fun PrimeSetupScreen(
                                 actionId = "activate",
                                 label = when {
                                     activationBusy -> "Connecting…"
-                                    !master -> "Turn on Prime Master first"
+                                    !master -> "Enable and activate Prime"
                                     else -> "Activate Now"
                                 },
                                 icon = Icons.Rounded.FlashOn,
                                 feedback = actionFeedback,
-                                enabled = !isBusy && master,
-                            ) { GodModeManager.activateGodMode() }
+                                enabled = !isBusy,
+                            ) {
+                                if (!master) {
+                                    GodModeManager.setApexMasterEnabled(true)
+                                    master = true
+                                }
+                                GodModeManager.activateGodMode()
+                            }
                         }
                         Spacer(Modifier.height(10.dp))
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {

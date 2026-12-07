@@ -2,7 +2,6 @@ package com.peerlink.app.godmode
 
 import android.content.Context
 import android.content.Intent
-import com.peerlink.app.godmode.shizuku.PrimeShizukuAdbMdns
 import com.peerlink.app.godmode.shizuku.PrimeShizukuBootstrapEngine
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
@@ -107,7 +106,7 @@ object GodModeManager {
     private const val KEY_RESTORE_APPLIED_BANDS = "restore_applied_bands"
     private const val RESTORE_DELETE = "__DELETE__"
 
-    private const val CONNECT_NSD_WAIT_MS = 20_000L
+    private const val CONNECT_NSD_WAIT_MS = 60_000L
     private const val SERVER_WAIT_MS      = 30_000L
 
     // ─── Public state ─────────────────────────────────────────────────────
@@ -155,12 +154,10 @@ object GodModeManager {
     private lateinit var appContext: Context
 
     private var nsdWatcher: AdbNsdWatcher? = null
-    private var connectMdns: PrimeShizukuAdbMdns? = null
 
     @Volatile private var pairingHost: String? = null
     @Volatile private var pairingPort: Int     = 0
-    @Volatile private var connectHost: String? = null
-    @Volatile private var connectPort: Int     = 0   // set by NSD watcher, consumed by findAdbPort()
+    private val connectPort = MutableStateFlow(0)
 
     @Volatile private var keepGameWasActive = false
 
@@ -593,47 +590,39 @@ object GodModeManager {
 
     /**
      * Start NSD watcher. Idempotent.
-     * Caches connectPort whenever adbd advertises _adb-tls-connect._tcp.
-     * Does NOT auto-connect via ADB — port is used by findAdbPort() only.
+     * A pending activation and the settings screen observe the same local advertisement.
      */
-    fun startWatching() {
-        if (nsdWatcher != null && connectMdns != null) return
-        AppState.appendLog("[PRIME-MODE ] NSD watcher starting")
-        if (nsdWatcher == null) {
-            nsdWatcher = AdbNsdWatcher(appContext).apply {
-                onPairingPortFound = { host, port ->
-                    pairingHost = host; pairingPort = port
-                    AppState.appendLog("[PRIME-MODE ] Pairing port: $host:$port")
-                    if (_state.value == State.DISCOVERING)
-                        setState(State.DISCOVERING, "Enter the 6-digit code shown in your notification")
-                }
-                onPairingPortLost = {
-                    pairingHost = null; pairingPort = 0
-                    AppState.appendLog("[PRIME-MODE ] Pairing service lost")
-                }
-                startPairingDiscovery()
+    @Synchronized fun startWatching() {
+        val watcher = nsdWatcher ?: AdbNsdWatcher(appContext).apply {
+            onPairingPortFound = { host, port ->
+                pairingHost = host; pairingPort = port
+                AppState.appendLog("[PRIME-MODE ] Pairing port: $host:$port")
+                if (_state.value == State.DISCOVERING)
+                    setState(State.DISCOVERING, "Enter the 6-digit code shown in your notification")
             }
-        }
-        if (connectMdns == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            connectMdns = PrimeShizukuAdbMdns(appContext, PrimeShizukuAdbMdns.TLS_CONNECT) { port ->
-                if (port in 1..65535) {
-                    connectHost = "127.0.0.1"
-                    connectPort = port
-                    _wirelessDebugOn.value = true
-                    AppState.appendLog("[PRIME-MODE ] Connect port cached: 127.0.0.1:$port")
-                } else {
-                    connectHost = null
-                    connectPort = 0
-                    _wirelessDebugOn.value = false
-                    AppState.appendLog("[PRIME-MODE ] Wireless-debugging advertisement lost; PrimeServer health checked separately")
-                }
-            }.also { it.start() }
-        }
+            onPairingPortLost = {
+                pairingHost = null; pairingPort = 0
+                AppState.appendLog("[PRIME-MODE ] Pairing service lost")
+            }
+            onConnectPortFound = { _, port ->
+                connectPort.value = port
+                _wirelessDebugOn.value = true
+                AppState.appendLog("[PRIME-MODE ] Connect port cached: 127.0.0.1:$port")
+            }
+            onConnectPortLost = {
+                connectPort.value = 0
+                _wirelessDebugOn.value = false
+                AppState.appendLog("[PRIME-MODE ] Wireless-debugging advertisement lost; PrimeServer health checked separately")
+            }
+        }.also { nsdWatcher = it }
+        watcher.startPairingDiscovery()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) watcher.startConnectDiscovery()
     }
 
-    fun stopWatching() {
+    @Synchronized fun stopWatching() {
         nsdWatcher?.stop(); nsdWatcher = null
-        connectMdns?.stop(); connectMdns = null
+        connectPort.value = 0
+        _wirelessDebugOn.value = false
         stopWifiMonitor()
         _primeWifiRetryState.value = null
         // FIX-A: Only reset to PAIRED_IDLE if we are genuinely waiting for NSD
@@ -746,7 +735,7 @@ object GodModeManager {
                 sequenceRunning = false
                 activeCommands.clear()
                 pairingHost = null; pairingPort = 0
-                connectHost = null; connectPort = 0
+                connectPort.value = 0
                 stopWifiMonitor()
                 _primeWifiRetryState.value = null
                 prefs().edit()
@@ -794,7 +783,6 @@ object GodModeManager {
         AppState.appendLog("[PRIME-MODE ] WiFi retry tapped — re-running")
         stopWifiMonitor()
         _primeWifiRetryState.value = null
-        connectPort = 0
         activateGodMode()
     }
 
@@ -964,12 +952,31 @@ object GodModeManager {
 
     // ─── Launch PrimeServer via ADB (once per reboot) ─────────────────────
 
+    /** The room's explicit cleanup action can reconnect its already-paired local helper. */
+    internal suspend fun connectForRoomCleanup(onStage: (String) -> Unit) = commandGate.withPermit {
+        check(!deactivationRequested.get()) { "Prime is restoring phone settings. Try again when it finishes." }
+        if (PrimeClient.isAlive(timeoutMs = 350)) return@withPermit
+        check(isPairingTrusted()) { "Pair this phone in Prime Mode to use RAM cleanup." }
+        val active = AppState.isGodModeActive.get()
+        check(!prefs().getBoolean(KEY_RESTORE_PENDING, false) || active) {
+            "Open Prime Mode to restore the previous session’s phone settings."
+        }
+        onStage("Connecting to Prime using your saved pairing…")
+        check(ensurePrimeServerAlive(!isBootstrapped(), onStage)) { _status.value }
+        updateSetupSnapshot(primeServerAlive = true)
+        _primeLinkState.value = PrimeLinkState.CONNECTED
+        setState(if (active) State.PRIME_MODE_ACTIVE else State.PAIRED_IDLE,
+            if (active) "Prime Mode active" else "Prime connected for room cleanup")
+    }
+
     /**
      * Connects to adbd and runs app_process to start PrimeServer in background.
      * Returns true once PrimeServer is confirmed alive. Does NOT run any session
      * commands — callers decide what to do next.
      */
-    private suspend fun ensurePrimeServerAlive(needBootstrap: Boolean): Boolean {
+    private suspend fun ensurePrimeServerAlive(needBootstrap: Boolean, onStage: (String) -> Unit = {
+        publishAction("activate", PrimeActionPhase.WORKING, it)
+    }): Boolean {
         setState(if (needBootstrap) State.BOOTSTRAPPING else State.CONNECTING,
             if (needBootstrap) "Completing one-time Prime setup…" else "Restoring Prime Mode connection…")
         AppState.appendLog("[PRIME-MODE ] ensurePrimeServerAlive: starting (needBootstrap=$needBootstrap)")
@@ -981,9 +988,11 @@ object GodModeManager {
             return true
         }
 
-        val result = PrimeShizukuBootstrapEngine(appContext).start(needBootstrap, connectPort) { stage ->
+        startWatching()
+        val result = PrimeShizukuBootstrapEngine(appContext).start(needBootstrap,
+            discoverTimeoutMs = CONNECT_NSD_WAIT_MS, advertisedPorts = connectPort) { stage ->
             _status.value = stage
-            publishAction("activate", PrimeActionPhase.WORKING, stage)
+            onStage(stage)
             AppState.appendLog("[PRIME-MODE ] $stage")
         }
         when (result) {
@@ -1001,8 +1010,6 @@ object GodModeManager {
                 }
             }
             is PrimeShizukuBootstrapEngine.Result.Success -> {
-                connectPort = result.port
-                connectHost = "127.0.0.1"
                 _wirelessDebugOn.value = true
                 AppState.appendLog("[PRIME-MODE ] start sent via 127.0.0.1:${result.port}")
             }
