@@ -2,6 +2,7 @@ package com.peerlink.app.bot
 
 import java.io.Closeable
 import java.io.File
+import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -26,15 +27,17 @@ internal class BotWireCapture(
     private val elapsedNs: () -> Long = System::nanoTime,
     private val schedulerFile: (Int) -> File = { tid -> File("/proc/self/task/$tid/schedstat") },
     private val onLateForward: (Long, Long, Int) -> Unit = { _, _, _ -> },
+    val includePayload: Boolean = true,
 ) : Closeable {
     private sealed interface Item {
         class Packet(val point: PacketFlowTrace.Point, val vpn: Boolean,
-                     val wall: Long, val elapsed: Long, val bytes: ByteArray,
+                     val wall: Long, val elapsed: Long, val length: Int, val bytes: ByteArray?,
                      val receipt: FerryReceipt? = null, val sendStart: Long = 0,
                      val sent: Long = 0, val sentWall: Long = 0, val cpuDelta: Long = -1,
                      val senderTid: Int = 0) : Item {
             val rows get() = if (sent == 0L) 1L else 2L
             val lateDirect get() = !vpn && senderTid > 0 && sent != 0L && sent - elapsed > DirectSendWait.LATE_NS
+            val payloadBytes get() = bytes?.size ?: 0
         }
         class Flush(val done: CountDownLatch) : Item
     }
@@ -53,7 +56,8 @@ internal class BotWireCapture(
     private val thread: Thread
 
     init {
-        val header = "# bot_transport v2; payload_hex is the unchanged UDP payload at the named ferry boundary\n" +
+        val contents = if (includePayload) "unchanged UDP payload" else "omitted in timing-only recording"
+        val header = "# bot_transport v2; payload_hex is $contents\n" +
             "# captureStartedAtMs=${wallMs()}\n" +
             "# route: host=direct socket, vpn=fabricated-address carrier; TX means local socket acceptance\n" +
             "# RX is the return from receive; TX is the return from send. Both rows of a forward share rx_ns.\n" +
@@ -70,29 +74,32 @@ internal class BotWireCapture(
 
     fun record(point: PacketFlowTrace.Point, vpn: Boolean, payload: ByteArray) {
         if (!accepting) return
-        enqueue(Item.Packet(point, vpn, wallMs(), elapsedNs(), payload.copyOf()))
+        enqueue(Item.Packet(point, vpn, wallMs(), elapsedNs(), payload.size,
+            if (includePayload) payload.copyOf() else null))
     }
 
     // PeerSlot owns these payloads and never mutates them after handing them over.
-    fun recordTransfer(point: PacketFlowTrace.Point, vpn: Boolean, bytes: ByteArray, receipt: FerryReceipt,
-                       sendStart: Long, sent: Long, sentWall: Long, cpuDelta: Long, senderTid: Int = 0) {
-        enqueue(Item.Packet(point, vpn, receipt.wall, receipt.elapsed, bytes, receipt, sendStart, sent, sentWall, cpuDelta, senderTid))
+    fun recordTransfer(point: PacketFlowTrace.Point, vpn: Boolean, bytes: ByteArray?, receipt: FerryReceipt,
+                       sendStart: Long, sent: Long, sentWall: Long, cpuDelta: Long, senderTid: Int = 0,
+                       length: Int = bytes?.size ?: 0) {
+        enqueue(Item.Packet(point, vpn, receipt.wall, receipt.elapsed, length,
+            if (includePayload) bytes else null, receipt, sendStart, sent, sentWall, cpuDelta, senderTid))
     }
 
     private fun enqueue(packet: Item.Packet) {
         if (!accepting) return
-        if ((capped && !packet.lateDirect) || packet.bytes.size !in 1..65535 || !slots.tryAcquire()) {
+        if ((capped && !(includePayload && packet.lateDirect)) || packet.length !in 1..65535 || !slots.tryAcquire()) {
             dropped.addAndGet(packet.rows)
             return
         }
-        if (!bytesAvailable.tryAcquire(packet.bytes.size)) {
+        if (!bytesAvailable.tryAcquire(packet.payloadBytes)) {
             slots.release()
             dropped.addAndGet(packet.rows)
             if (!accepting) available.release()
             return
         }
         if (!accepting) {
-            bytesAvailable.release(packet.bytes.size)
+            bytesAvailable.release(packet.payloadBytes)
             slots.release()
             available.release()
             return
@@ -142,9 +149,9 @@ internal class BotWireCapture(
                         item.done.countDown()
                     }
                     is Item.Packet -> {
-                        bytesAvailable.release(item.bytes.size)
+                        bytesAvailable.release(item.payloadBytes)
                         slots.release()
-                        if (item.lateDirect)
+                        if (includePayload && item.lateDirect)
                             onLateForward(item.elapsed, item.sent, item.senderTid)
                         if (capped) {
                             dropped.addAndGet(item.rows)
@@ -152,9 +159,11 @@ internal class BotWireCapture(
                         }
                         line.setLength(0)
                         payloadHex.setLength(0)
-                        for (byte in item.bytes) {
-                            val v = byte.toInt() and 255
-                            payloadHex.append(HEX[v ushr 4]).append(HEX[v and 15])
+                        item.bytes?.let { bytes ->
+                            for (byte in bytes) {
+                                val v = byte.toInt() and 255
+                                payloadHex.append(HEX[v ushr 4]).append(HEX[v and 15])
+                            }
                         }
                         appendRow(line, item, item.point, item.wall, item.elapsed, false, payloadHex)
                         if (item.sent != 0L) {
@@ -163,7 +172,7 @@ internal class BotWireCapture(
                             appendRow(line, item, tx, item.sentWall, item.sent, true, payloadHex)
                         }
                         val senderTid = item.senderTid
-                        if (senderTid > 0 && item.sent != 0L) {
+                        if (includePayload && senderTid > 0 && item.sent != 0L) {
                             val probe = threadWaits[senderTid] ?: if (item.sent - item.elapsed > DirectSendWait.LATE_NS) {
                                 DirectSendWait(schedulerFile(senderTid), elapsedNs).also { threadWaits[senderTid] = it }
                             } else null
@@ -194,7 +203,7 @@ internal class BotWireCapture(
                 when (val item = queue.poll() ?: break) {
                     is Item.Flush -> item.done.countDown()
                     is Item.Packet -> {
-                        bytesAvailable.release(item.bytes.size)
+                        bytesAvailable.release(item.payloadBytes)
                         slots.release()
                         dropped.addAndGet(item.rows)
                     }
@@ -222,7 +231,7 @@ internal class BotWireCapture(
     private fun appendRow(line: StringBuilder, item: Item.Packet, point: PacketFlowTrace.Point,
                           wall: Long, elapsed: Long, tx: Boolean, payloadHex: StringBuilder) = with(line) {
         append(wall).append(',').append(elapsed).append(',').append(point.name).append(',')
-        append(if (item.vpn) "vpn" else "host").append(',').append(item.bytes.size).append(',')
+        append(if (item.vpn) "vpn" else "host").append(',').append(item.length).append(',')
         append(payloadHex)
         append(',')
         item.receipt?.let { append(it.receiveCall) }
@@ -250,7 +259,7 @@ internal object BotWireRecorder {
         capture = runCatching {
             archive(file, File(context.filesDir, "bot_transport_previous.csv"))
             val app = context.applicationContext
-            BotWireCapture(file, onLateForward = { received, sent, tid ->
+            BotWireCapture(file, includePayload = BotHeapRecording.enabledForRooms(app), onLateForward = { received, sent, tid ->
                 EngineHost.observeLateForward(app, received, sent, tid)
             })
         }.onFailure {
@@ -262,10 +271,15 @@ internal object BotWireRecorder {
         Files.move(current.toPath(), previous.toPath(), StandardCopyOption.ATOMIC_MOVE,
             StandardCopyOption.REPLACE_EXISTING)
     }
-    fun recordTransfer(point: PacketFlowTrace.Point, vpn: Boolean, payload: ByteArray, receipt: FerryReceipt,
+    fun recordTransfer(point: PacketFlowTrace.Point, vpn: Boolean, wire: ByteBuffer, receipt: FerryReceipt,
                        sendStart: Long = 0, sent: Long = 0, sentWall: Long = 0, cpuDelta: Long = -1,
-                       senderTid: Int = 0) {
-        capture?.recordTransfer(point, vpn, payload, receipt, sendStart, sent, sentWall, cpuDelta, senderTid)
+                       senderTid: Int = 0, originalPayload: ByteArray? = null) {
+        val recorder = capture ?: return
+        val length = originalPayload?.size ?: wire.remaining()
+        val payload = if (recorder.includePayload) {
+            originalPayload ?: ByteArray(length).also { wire.duplicate().get(it) }
+        } else null
+        recorder.recordTransfer(point, vpn, payload, receipt, sendStart, sent, sentWall, cpuDelta, senderTid, length)
     }
     @Synchronized fun stop() { capture?.close(); capture = null }
     @Synchronized fun snapshots(context: android.content.Context): List<File> {

@@ -31,6 +31,7 @@ internal object BotMatchDiagnostics {
     private val cpuReportName = Regex("cpu-[0-9]{13}-[0-9]+\\.txt")
     private val cpuWaitRecording = AtomicBoolean(false)
     private val lastCpuTrace = AtomicReference<Pair<Int, Long>?>(null)
+    private val lastCounterRecording = AtomicReference<Pair<Int, Long>?>(null)
 
     private class Recording(val id: String, val pid: Int, val heapVerified: Boolean, val mode: String) {
         val shortWindow get() = mode != "detailed"
@@ -237,10 +238,14 @@ internal object BotMatchDiagnostics {
             AppState.appendFileOnly("[BOT-DIAGNOSTICS] CPU recording skipped pid=$pid reason=invalid_thread")
             return
         }
-        if (trigger.endsWith(" sustained=true") && EngineHost.roundEnd(pid) == null) {
-            val engine = pid to engineStartedAt
+        val detailed = BotHeapRecording.enabledForRooms(ctx)
+        val engine = pid to engineStartedAt
+        if (detailed && trigger.endsWith(" sustained=true") && EngineHost.roundEnd(pid) == null) {
             if (lastCpuTrace.getAndSet(engine) != engine) captureShortTrace(ctx, pid, tid, "cpu_wait", trigger) {}
         }
+        // The engine journal already records each wait. A normal match needs
+        // one system-wide counter sample for context, even if waits recur.
+        if (!detailed && lastCounterRecording.get() == engine) return
         if (!cpuWaitRecording.compareAndSet(false, true)) {
             AppState.appendFileOnly("[BOT-DIAGNOSTICS] CPU recording skipped pid=$pid reason=recording_in_progress")
             return
@@ -248,6 +253,7 @@ internal object BotMatchDiagnostics {
         Thread({
             try {
                 if (EngineHost.roundEnd(pid) != null) return@Thread
+                if (!detailed && lastCounterRecording.getAndSet(engine) == engine) return@Thread
                 val dir = directory(ctx)
                 check(dir.isDirectory || dir.mkdirs())
                 val report = File(dir, "cpu-$engineStartedAt-$pid.txt")
@@ -256,14 +262,12 @@ internal object BotMatchDiagnostics {
                 AppState.appendFileOnly("[BOT-DIAGNOSTICS] CPU recording started pid=$pid tid=$tid")
                 cpuReports(dir).drop(4).forEach { it.delete() }
                 val script = ctx.assets.open("prime-room-cpu.sh").bufferedReader().use { it.readText() }
-                val detailMode = if (BotHeapRecording.enabledForRooms(ctx)) " detailed" else ""
-                // Save the first window before attempting the next one. A disconnect
-                // or an export in between still leaves its CPU activity on disk.
-                for (window in 1..2) {
+                val detailMode = if (detailed) "detailed" else "counters"
+                for (window in 1..(if (detailed) 2 else 1)) {
                     if (EngineHost.roundEnd(pid) != null) break
                     val started = SystemClock.elapsedRealtime()
-                    val detail = if (firstReport && window == 1) " topology" else ""
-                    val result = GodModeManager.readRoomCpuUsage("set -- $pid $tid$detail$detailMode\n$script")
+                    val topology = if (firstReport && window == 1) " topology" else ""
+                    val result = GodModeManager.readRoomCpuUsage("set -- $pid $tid$topology $detailMode\n$script")
                     report.appendText("${System.currentTimeMillis()} CPU_WINDOW window=$window " +
                         "requestedBootMs=$started exit=${result.exitCode}\n" +
                         result.output.ifBlank { "Prime returned no CPU samples." } + "\n")
@@ -282,6 +286,7 @@ internal object BotMatchDiagnostics {
     }
 
     fun captureLateForwards(ctx: Context, pid: Int, tid: Long, detail: String, onStartFailed: () -> Unit = {}) {
+        if (!BotHeapRecording.enabledForRooms(ctx)) return
         captureShortTrace(ctx, pid, tid, "late_forwards", detail, onStartFailed)
     }
 

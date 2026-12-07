@@ -1,6 +1,7 @@
 package com.peerlink.app.bot
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -13,6 +14,54 @@ import java.util.concurrent.TimeUnit
 /** Transport-only test with opaque bytes. It does not simulate a game handshake or prove kickoff. */
 @RunWith(AndroidJUnit4::class)
 class BotFerryTransportTest {
+    @Test fun bothRoomRecordingModesPreserveFerryBytesAndTiming() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val oldDetail = BotHeapRecording.enabledForRooms(app)
+        try {
+            for (detailed in listOf(false, true)) {
+                BotHeapRecording.setEnabledForRooms(app, detailed)
+                BotWireRecorder.start(app)
+                try {
+                    socket().use { game -> socket().use { engine ->
+                        val port = PeerSlot.reserveEndpoint()
+                        PeerSlot.arm(100, 200, "", "127.0.0.1", game.localPort)
+                        PeerSlot.engineAttached = true
+                        engine.sendTo(byteArrayOf(7), PeerSlot.ENGINE_PORT)
+                        assertArrayEquals(byteArrayOf(7), game.receiveBytes())
+
+                        val payload = ByteArray(512) { 0x42 }
+                        game.sendTo(payload, port)
+                        assertArrayEquals(payload, engine.receiveBytes())
+                        val reply = ByteArray(256) { 0x73 }
+                        engine.sendTo(reply, PeerSlot.ENGINE_PORT)
+                        assertArrayEquals(reply, game.receiveBytes())
+                        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+                        val rows = generateSequence {
+                            if (System.nanoTime() > deadline) return@generateSequence null
+                            val text = BotWireRecorder.snapshots(app).first().readLines()
+                            text.filter { it.firstOrNull()?.isDigit() == true }.map { it.split(',') }
+                        }.first { rows -> rows.any { it[2] == "GAME_TX" && it[4] == "256" } }
+                        fun checkForward(length: String, rxPoint: String, txPoint: String, hex: String) {
+                            val rx = rows.single { it[2] == rxPoint && it[4] == length }
+                            val tx = rows.single { it[2] == txPoint && it[4] == length }
+                            assertEquals(rx[7], tx[7])
+                            assertTrue(tx[1].toLong() >= rx[1].toLong())
+                            assertEquals(if (detailed) hex else "", rx[5])
+                            assertEquals(rx[5], tx[5])
+                        }
+                        checkForward("512", "GAME_RX", "ENGINE_TX", "42".repeat(512))
+                        checkForward("256", "ENGINE_RX", "GAME_TX", "73".repeat(256))
+                    } }
+                } finally {
+                    PeerSlot.disarm("test_recording_mode")
+                    BotWireRecorder.stop()
+                }
+            }
+        } finally {
+            BotHeapRecording.setEnabledForRooms(app, oldDetail)
+        }
+    }
+
     private fun socket(port: Int = 0) = DatagramSocket(InetSocketAddress("127.0.0.1", port)).apply { soTimeout = 3000 }
     private fun DatagramSocket.sendTo(bytes: ByteArray, port: Int, ip: String = "127.0.0.1") =
         send(DatagramPacket(bytes, bytes.size, InetSocketAddress(ip, port)))

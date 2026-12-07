@@ -53,12 +53,17 @@ object PassthroughRecorder {
     private var writerThread: Thread? = null
 
     /** Fresh file per VPN session; safe to call repeatedly. */
-    fun init(context: Context) {
+    fun init(context: Context, enabled: Boolean = true) {
         if (!started.compareAndSet(false, true)) return
         stopping.set(false)
         capped = false
         written.set(0)
         dropped.set(0)
+        if (!enabled) {
+            outputFile = null
+            started.set(false)
+            return
+        }
         val folder = File(context.applicationContext.getExternalFilesDir(null) ?: context.filesDir, "passthrough")
         if (!folder.exists()) folder.mkdirs()
         val file = File(folder, "passthrough_capture.csv")

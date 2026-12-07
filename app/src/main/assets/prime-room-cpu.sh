@@ -19,10 +19,14 @@ if [ "${3:-}" = topology ]; then
   done
   printf 'CPU_SET readableMasks=%d\n' "$masks"
 fi
-# On a phone this short on memory, scanning hundreds of processes twice can
-# add work precisely when the kernel is already struggling to free pages.
+# In a normal match, read CPU and VM counters without enumerating processes.
+# Keep the pressure fallback for existing callers that omit a recording mode.
 mode=processes
-if [ "${4:-}" != detailed ] && [ "${3:-}" != detailed ] && awk '
+counter_reason=low_memory_and_swap
+if [ "${4:-}" = counters ] || [ "${3:-}" = counters ]; then
+  mode=counters
+  counter_reason=normal_room
+elif [ "${4:-}" != detailed ] && [ "${3:-}" != detailed ] && awk '
   /^MemAvailable:/ { available=$2; seen_available=1 }
   /^SwapFree:/ { free=$2; seen_free=1 }
   /^SwapTotal:/ { total=$2 }
@@ -33,7 +37,7 @@ if [ "${4:-}" != detailed ] && [ "${3:-}" != detailed ] && awk '
 fi
 
 read_cpu_counters() {
-    nice -n 10 awk -v mode="$mode" -v task="/proc/$bot_pid/task/$game_tid" '
+    nice -n 10 awk -v mode="$mode" -v reason="$counter_reason" -v task="/proc/$bot_pid/task/$game_tid" '
       function sample(label,    line, path, count, fields, boot, wall, run, wait) {
         if ((getline line < "/proc/uptime") > 0) {
           split(line, fields)
@@ -95,7 +99,7 @@ read_cpu_counters() {
 
       BEGIN {
         if (mode == "counters") {
-          print "CPU_SAMPLE_MODE counters reason=low_memory_and_swap"
+          print "CPU_SAMPLE_MODE counters reason=" reason
           sample("opening")
           if (system("sleep 2") == 0) sample("interval")
           exit (counters == 2 ? 0 : 1)

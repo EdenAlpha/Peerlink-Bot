@@ -135,18 +135,19 @@ object PeerSlot {
         if (count == 1L || count % 1000 == 0L)
             AppState.appendLog("[BOT-FLOW] DROP reason=$reason count=$count observedAtMs=${SystemClock.elapsedRealtime()}")
     }
-    private fun recordUnsent(point: Point, reflexive: Boolean, payload: ByteArray, receipt: FerryReceipt) {
-        flowTrace.record(point, reflexive, payload.size)
-        BotWireRecorder.recordTransfer(point, reflexive, payload, receipt)
+    private fun recordUnsent(point: Point, reflexive: Boolean, wire: ByteBuffer, receipt: FerryReceipt,
+                             originalPayload: ByteArray? = null) {
+        flowTrace.record(point, reflexive, originalPayload?.size ?: wire.remaining())
+        BotWireRecorder.recordTransfer(point, reflexive, wire, receipt, originalPayload = originalPayload)
     }
 
     private fun ByteBuffer.captureBytes(): ByteArray = ByteArray(remaining()).also { get(it) }
 
-    // A direct host datagram goes from the receive buffer to the socket before
-    // allocating its diagnostic copy. Each receiver owns its buffer until this returns.
+    // Send from the receive buffer before recording. The detailed recorder
+    // can copy bytes here, while the normal recorder only retains timings.
     private fun forward(socket: FerrySocket, destination: InetSocketAddress, wire: ByteBuffer,
                         point: Point, reflexive: Boolean, receipt: FerryReceipt, errorPrefix: String,
-                        capturedPayload: ByteArray? = null, senderTid: Int = 0): ByteArray {
+                        capturedPayload: ByteArray? = null, senderTid: Int = 0) {
         val start = wire.position()
         val length = wire.remaining()
         val sendStart = System.nanoTime()
@@ -155,21 +156,19 @@ object PeerSlot {
             if (count != length) throw IOException("Incomplete UDP send")
         } catch (error: Exception) {
             wire.position(start)
-            val payload = capturedPayload ?: wire.captureBytes()
-            recordUnsent(point, reflexive, payload, receipt)
+            recordUnsent(point, reflexive, wire, receipt, capturedPayload)
             noteDrop(errorPrefix + error.javaClass.simpleName)
-            return payload
+            return
         }
         val sent = System.nanoTime()
         val sentWall = System.currentTimeMillis()
         val cpu = android.os.Debug.threadCpuTimeNanos()
         val cpuDelta = if (cpu >= receipt.cpu && receipt.cpu >= 0) cpu - receipt.cpu else -1
         wire.position(start)
-        val payload = capturedPayload ?: wire.captureBytes()
-        flowTrace.record(point, reflexive, payload.size)
-        flowTrace.record(if (point == Point.GAME_RX) Point.ENGINE_TX else Point.GAME_TX, reflexive, payload.size)
-        BotWireRecorder.recordTransfer(point, reflexive, payload, receipt, sendStart, sent, sentWall, cpuDelta, senderTid)
-        return payload
+        val payloadLength = capturedPayload?.size ?: length
+        flowTrace.record(point, reflexive, payloadLength)
+        flowTrace.record(if (point == Point.GAME_RX) Point.ENGINE_TX else Point.GAME_TX, reflexive, payloadLength)
+        BotWireRecorder.recordTransfer(point, reflexive, wire, receipt, sendStart, sent, sentWall, cpuDelta, senderTid, capturedPayload)
     }
 
     /** Reserve before the gate advertises a port; do not collide with the game's own UDP socket. */
@@ -323,9 +322,10 @@ object PeerSlot {
                     directGamePeer = source
                 }
                 if (engineAttached) {
-                    noteGameFrame(sendToEngine(buf, false, receipt, senderTid = senderTid))
+                    sendToEngine(buf, false, receipt, senderTid = senderTid)
+                    noteGameFrame(buf)
                 } else {
-                    recordUnsent(Point.GAME_RX, false, buf.captureBytes(), receipt)
+                    recordUnsent(Point.GAME_RX, false, buf, receipt)
                     noteDrop("game_to_engine_not_attached")
                 }
                 continue
@@ -372,8 +372,9 @@ object PeerSlot {
             // socket unchanged; nothing is answered from here. If the engine
             // is not attached there is no answer at all -- that is the
             // honest state, not a fabricated one.
+            val wire = ByteBuffer.wrap(inner.udpPayload)
             if (!engineAttached) {
-                recordUnsent(Point.GAME_RX, true, inner.udpPayload, receipt)
+                recordUnsent(Point.GAME_RX, true, wire, receipt, inner.udpPayload)
                 noteDrop("game_to_engine_not_attached")
                 if (loggedClasses.add(-1)) {
                     AppState.appendLog("[BOT-SLOT  ] the engine is not attached -- " +
@@ -381,7 +382,8 @@ object PeerSlot {
                 }
                 continue
             }
-            noteGameFrame(sendToEngine(ByteBuffer.wrap(inner.udpPayload), true, receipt, inner.udpPayload))
+            sendToEngine(wire, true, receipt, inner.udpPayload)
+            noteGameFrame(wire)
         }
     }
 
@@ -464,19 +466,18 @@ object PeerSlot {
      * [enginePeer4]). Until the engine has spoken there is nowhere to send.
      */
     private fun sendToEngine(wire: ByteBuffer, reflexive: Boolean, receipt: FerryReceipt,
-                             capturedPayload: ByteArray? = null, senderTid: Int = 0): ByteArray {
+                             capturedPayload: ByteArray? = null, senderTid: Int = 0) {
         val v4Peer = if (reflexive) engineReflexivePeer4 ?: enginePeer4 else enginePeer4 ?: engineReflexivePeer4
         val v4Socket = if (reflexive) engineReflexiveSock4 else engineSock4
         val useV4 = v4Peer != null && v4Socket != null
         val peer = if (useV4) v4Peer else enginePeer6
         val sender = if (useV4) v4Socket else engineSock6
         if (peer == null || sender == null) {
-            val payload = capturedPayload ?: wire.captureBytes()
-            recordUnsent(Point.GAME_RX, reflexive, payload, receipt)
+            recordUnsent(Point.GAME_RX, reflexive, wire, receipt, capturedPayload)
             noteDrop("game_to_engine_no_socket")
-            return payload
+            return
         }
-        return forward(sender, peer, wire, Point.GAME_RX, reflexive, receipt, "engine_send_", capturedPayload, senderTid)
+        forward(sender, peer, wire, Point.GAME_RX, reflexive, receipt, "engine_send_", capturedPayload, senderTid)
     }
 
     /**
@@ -534,7 +535,7 @@ object PeerSlot {
                 InetSocketAddress(gameHostIp, gameHostPort) else null
             val sender = socket
             if (direct == null || sender == null) {
-                recordUnsent(Point.ENGINE_RX, false, wire.captureBytes(), receipt)
+                recordUnsent(Point.ENGINE_RX, false, wire, receipt)
                 noteDrop("engine_to_game_no_host_route")
             } else {
                 forward(sender, direct, wire, Point.ENGINE_RX, false, receipt, "game_host_send_", senderTid = senderTid)
@@ -543,7 +544,7 @@ object PeerSlot {
         }
         val payload = wire.captureBytes()
         if (gameIp.isBlank() || gamePort <= 0) {
-            recordUnsent(Point.ENGINE_RX, true, payload, receipt)
+            recordUnsent(Point.ENGINE_RX, true, wire, receipt, payload)
             noteDrop("engine_to_game_no_vpn_route")
             return
         }
@@ -556,7 +557,7 @@ object PeerSlot {
         )
         val to = socket
         if (to == null) {
-            recordUnsent(Point.ENGINE_RX, true, payload, receipt)
+            recordUnsent(Point.ENGINE_RX, true, wire, receipt, payload)
             noteDrop("engine_to_game_no_ferry_socket")
             return
         }
@@ -674,18 +675,20 @@ object PeerSlot {
     }
 
     /** Log every distinct non-STUN class once (c0 = the key box). */
-    private fun noteGameFrame(payload: ByteArray) {
-        if (payload.size < 8) return
-        val cls = payload[4].toInt() and 0xFF
+    private fun noteGameFrame(payload: ByteBuffer) {
+        val length = payload.remaining()
+        if (length < 8) return
+        val start = payload.position()
+        val cls = payload.get(start + 4).toInt() and 0xFF
         if (!loggedClasses.add(cls)) return
-        val head = payload.copyOfRange(0, minOf(24, payload.size))
+        val head = ByteArray(minOf(24, length)) { payload.get(start + it) }
             .joinToString("") { "%02x".format(it.toInt() and 0xFF) }
         if (cls == 0xC0) {
-            AppState.appendLog("[BOT-SLOT  ] KEY BOX (c0) received len=${payload.size} " +
+            AppState.appendLog("[BOT-SLOT  ] KEY BOX (c0) received len=$length " +
                 "head=$head -- the live key exchange frame")
         } else {
             AppState.appendLog("[BOT-SLOT  ] game frame class=0x%02x len=%d head=%s"
-                .format(cls, payload.size, head))
+                .format(cls, length, head))
         }
     }
 
@@ -702,12 +705,13 @@ object PeerSlot {
         gameIp = p.srcIp
         gamePort = p.srcPort
         gameTargetPort = p.dstPort
+        val wire = ByteBuffer.wrap(p.payload)
         if (!engineAttached) {
-            recordUnsent(Point.GAME_RX, true, p.payload, receipt)
+            recordUnsent(Point.GAME_RX, true, wire, receipt, p.payload)
             noteDrop("game_to_engine_not_attached")
             return false
         }
-        sendToEngine(ByteBuffer.wrap(p.payload), true, receipt, p.payload)
+        sendToEngine(wire, true, receipt, p.payload)
         return true
     }
 

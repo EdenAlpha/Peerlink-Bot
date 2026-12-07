@@ -47,7 +47,8 @@ class TunnelEngine(
     private val vpnInterface: ParcelFileDescriptor,
     private val protectDatagramSocket: (DatagramSocket) -> Boolean,
     private val protectTcpSocket: (Socket) -> Boolean,
-    private val bridgeMode: Boolean = false
+    private val bridgeMode: Boolean = false,
+    private val recordPassthrough: Boolean = true,
 ) {
 
     // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
@@ -1361,7 +1362,7 @@ class TunnelEngine(
         JitterDiag.resetInterval()
         JitterDiag.tunnelActive.set(false)
         JitterDiag.totalGcEvents.set(0)
-        PassthroughRecorder.init(context)
+        PassthroughRecorder.init(context, enabled = recordPassthrough)
         seenStunServers.clear()
         seenTunnelDestinations.clear()
         seenGamePorts.clear()

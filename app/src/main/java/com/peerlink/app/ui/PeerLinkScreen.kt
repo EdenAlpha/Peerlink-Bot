@@ -1907,7 +1907,7 @@ fun PrimeSetupScreen(
                     }
                     Spacer(Modifier.height(11.dp))
                     if (BuildConfig.DEBUG) {
-                        PrimeSwitchRow("Detailed room recording", "Collect allocation and CPU traces when you use Clear RAM and create room. Rooms can take longer to open.", detailedRoomRecording) {
+                        PrimeSwitchRow("Detailed room recording", "Save packet contents and CPU traces for the next room. Clear RAM and create room also records allocations.", detailedRoomRecording) {
                             detailedRoomRecording = it
                             BotHeapRecording.setEnabledForRooms(ctx, it)
                         }

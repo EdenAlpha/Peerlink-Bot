@@ -14,6 +14,7 @@ class PassthroughBridgeEngine(
     private val vpnInterface: ParcelFileDescriptor,
     protectDatagramSocket: (DatagramSocket) -> Boolean,
     protectTcpSocket: (Socket) -> Boolean,
+    recordPassthrough: Boolean = true,
 ) {
     private val engine = TunnelEngine(
         context = context,
@@ -21,6 +22,7 @@ class PassthroughBridgeEngine(
         protectDatagramSocket = protectDatagramSocket,
         protectTcpSocket = protectTcpSocket,
         bridgeMode = true,
+        recordPassthrough = recordPassthrough,
     )
 
     fun start() {

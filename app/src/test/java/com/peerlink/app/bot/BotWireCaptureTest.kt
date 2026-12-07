@@ -116,6 +116,29 @@ class BotWireCaptureTest {
         } finally { folder.deleteRecursively() }
     }
 
+    @Test fun normalRoomRetainsForwardTimingWithoutCopyingPayloadsOrStartingAProbe() {
+        val folder = Files.createTempDirectory("bot-wire-timing").toFile()
+        try {
+            BotWireCapture(File(folder, "live.csv"), includePayload = false,
+                schedulerFile = { error("Normal room read a per-thread counter") },
+                onLateForward = { _, _, _ -> error("Normal room requested a scheduler trace") },
+            ).use { capture ->
+                val receipt = FerryReceipt(10, 20, 1000, 2)
+                capture.recordTransfer(PacketFlowTrace.Point.GAME_RX, false, null, receipt,
+                    30, 80_000_040, 1080, 700, 17, length = 256)
+                capture.recordTransfer(PacketFlowTrace.Point.ENGINE_RX, true, byteArrayOf(66), receipt,
+                    0, 0, 0, -1)
+                val text = capture.snapshot(File(folder, "export.csv")).readText()
+                assertTrue(text.contains("payload_hex is omitted in timing-only recording"))
+                assertEquals(listOf(
+                    "1000,20,GAME_RX,host,256,,10,20,,", "1080,80000040,ENGINE_TX,host,256,,10,20,30,700",
+                    "1000,20,ENGINE_RX,vpn,1,,10,20,,",
+                ), text.lineSequence().filter { it.firstOrNull()?.isDigit() == true }.toList())
+                assertTrue(text.contains("queueOrCapDrops=0 writeErrors=0"))
+            }
+        } finally { folder.deleteRecursively() }
+    }
+
     @Test fun aBlockedCounterReaderLeavesTheProducerFreeAndPreservesPacketRows() {
         val folder = Files.createTempDirectory("bot-wire-scheduler").toFile()
         val captureFile = File(folder, "live.csv")

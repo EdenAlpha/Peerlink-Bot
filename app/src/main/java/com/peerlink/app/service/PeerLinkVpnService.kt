@@ -14,6 +14,7 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import com.peerlink.app.bot.BotHeapRecording
 import com.peerlink.app.bot.BotMode
 import com.peerlink.app.bot.EngineBridge
 import com.peerlink.app.bot.PeerSlot
@@ -825,6 +826,7 @@ class PeerLinkVpnService : VpnService() {
                 vpnInterface = bridgePfd,
                 protectDatagramSocket = { socket -> protect(socket) },
                 protectTcpSocket = { socket -> protect(socket) },
+                recordPassthrough = BotHeapRecording.enabledForRooms(this),
             )
             passthroughBridgeEngine?.start()
 
