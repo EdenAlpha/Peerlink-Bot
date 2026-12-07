@@ -282,6 +282,35 @@ class GameResourcePacksTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun importedSetCanShareWhenTheFilesystemRefusesHardLinks() {
+        val ramDisk = File("/dev/shm")
+        val systemTemp = File(System.getProperty("java.io.tmpdir"))
+        org.junit.Assume.assumeTrue(ramDisk.isDirectory && ramDisk.canWrite() &&
+            java.nio.file.Files.getFileStore(ramDisk.toPath()) != java.nio.file.Files.getFileStore(systemTemp.toPath()))
+        val cache = java.nio.file.Files.createTempDirectory(ramDisk.toPath(), "match-cache").toFile()
+        val root = kotlin.io.path.createTempDirectory("match-targets").toFile()
+        try {
+            val pack = packs.first()
+            File(cache, pack.name).writeBytes(contents)
+            val project = File(root, "project")
+            val native = File(root, "native")
+            val lines = mutableListOf<String>()
+            repeat(2) {
+                assertEquals(0, GameResourcePacks.linkCurrentLabSet(cache, project, native, listOf(pack), lines::add,
+                    { error("Unexpected extra source") }, GameFileIntegrity({}), ::matches))
+                for (directory in listOf(project, native)) {
+                    val alias = File(directory, pack.name)
+                    assertTrue(java.nio.file.Files.isSymbolicLink(alias.toPath()))
+                    assertArrayEquals(contents, alias.readBytes())
+                }
+            }
+            assertEquals(2, lines.count { "via=symbolic_link" in it })
+        } finally {
+            root.deleteRecursively()
+            cache.deleteRecursively()
+        }
+    }
+
     private fun matches(file: File, pack: GameResourcePacks.Pack): Boolean =
         file.isFile && !java.nio.file.Files.isSymbolicLink(file.toPath()) &&
             GameFileIntegrity.fingerprintFile(file) == pack.fingerprint

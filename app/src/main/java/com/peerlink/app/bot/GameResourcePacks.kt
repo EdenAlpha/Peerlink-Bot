@@ -330,9 +330,14 @@ internal object GameResourcePacks {
                 relativeSource != null && tryLink { Files.createSymbolicLink(temp, relativeSource) } -> "symbolic_link"
                 else -> null
             }
-            if (mode != null) {
-                check(Files.isSameFile(temp, from)) { "Match resource link did not resolve to its verified file" }
+            val readableLink = mode != null && try {
+                Files.isSameFile(temp, from) && Files.isReadable(temp)
+            } catch (_: IOException) {
+                false
+            }
+            if (readableLink) {
                 check(temporary.renameTo(destination)) { "Cannot install match resource link" }
+                if (importedCopyIsValid != null) report("[BOT-FILES] MATCH_FILE_SHARED file=${source.name} via=$mode")
             } else {
                 val validCopy = Files.isRegularFile(to, LinkOption.NOFOLLOW_LINKS) && (importedCopyIsValid?.invoke()
                     ?: (runCatching { GameFileIntegrity.fingerprintFile(destination) }.getOrNull() == fingerprint))
@@ -340,7 +345,6 @@ internal object GameResourcePacks {
                 if (importedCopyIsValid != null) report("[BOT-FILES] MATCH_FILE_COPY_FALLBACK file=${source.name} bytes=${fingerprint.bytes}")
                 source.inputStream().use { GameFileIntegrity(report).replace(it, destination, "native/${source.name}", fingerprint) }
             }
-            if (importedCopyIsValid != null && mode != null) report("[BOT-FILES] MATCH_FILE_SHARED file=${source.name} via=$mode")
         } finally { temporary.delete() }
     }
 
