@@ -251,6 +251,37 @@ class GameResourcePacksTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun importedSetReusesOneVerifiedFileAtBothPathsAndReportsProgress() {
+        val root = kotlin.io.path.createTempDirectory("imported-match-files").toFile()
+        try {
+            val cache = File(root, "saved").apply { mkdirs() }
+            val project = File(root, "project").apply { mkdirs() }
+            val native = File(root, "native").apply { mkdirs() }
+            assertFalse(GameResourcePacks.hasSavedArchive(cache, packs))
+            for (pack in packs) {
+                File(cache, pack.name).writeBytes(contents)
+                File(project, pack.name).writeBytes(contents) // A previous version copied the bytes.
+            }
+            assertTrue(GameResourcePacks.hasSavedArchive(cache, packs))
+            val outside = File(root, "unrelated").apply { writeText("keep") }
+            java.nio.file.Files.createSymbolicLink(File(native, packs.first().name).toPath(), outside.toPath())
+            repeat(2) {
+                val steps = mutableListOf<Pair<Int, Int>>()
+                assertEquals(0, GameResourcePacks.linkCurrentLabSet(cache, project, native, packs, {},
+                    { error("Unexpected extra source") }, GameFileIntegrity({}), ::matches) { index, count ->
+                    steps.add(index to count)
+                })
+                assertEquals(listOf(1 to 3, 2 to 3, 3 to 3), steps)
+                for (pack in packs) for (dir in listOf(project, native)) {
+                    val alias = File(dir, pack.name)
+                    assertTrue(java.nio.file.Files.isSameFile(File(cache, pack.name).toPath(), alias.toPath()))
+                    assertArrayEquals(contents, alias.readBytes())
+                }
+                assertEquals("keep", outside.readText())
+            }
+        } finally { root.deleteRecursively() }
+    }
+
     private fun matches(file: File, pack: GameResourcePacks.Pack): Boolean =
         file.isFile && !java.nio.file.Files.isSymbolicLink(file.toPath()) &&
             GameFileIntegrity.fingerprintFile(file) == pack.fingerprint

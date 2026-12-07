@@ -5,8 +5,10 @@ import com.peerlink.app.core.AppState
 import com.peerlink.app.service.PeerBotService
 import java.io.File
 import java.io.FilterInputStream
+import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
+import java.nio.file.LinkOption
 
 /** Original downloaded match packs used by the retained 11.1.1 host.
  * Installed APK assets alone contain the title screen, not EnvironmentPreview.
@@ -44,6 +46,12 @@ internal object GameResourcePacks {
     internal fun currentLabPacks(context: Context): List<Pack> =
         testedUpdatedLabPacks(context.assets.open(CURRENT_LAB_MANIFEST).bufferedReader().use { parse(it.readText()) })
     internal fun currentLabCache(context: Context): File = File(context.filesDir, "bot-game-11.2.0/match-resource-cache")
+
+    // This is a fast UI presence check. Room preparation verifies the pinned digests.
+    internal fun hasSavedArchive(cache: File, packs: List<Pack>): Boolean = packs.isNotEmpty() && packs.all {
+        val file = File(cache, it.name)
+        Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) && file.length() == it.bytes
+    }
 
     // This is the exact set used in the 11.2 laboratory matches, not a claim
     // that it is complete for every team or match. Never replace newer packs
@@ -107,19 +115,27 @@ internal object GameResourcePacks {
     internal fun linkCurrentLabSet(cache: File, project: File, native: File,
         packs: List<Pack>, report: (String) -> Unit,
         local: (Pack) -> Sequence<InputStream>, integrity: GameFileIntegrity,
-        verified: (File, Pack) -> Boolean): Int {
+        verified: (File, Pack) -> Boolean,
+        progress: (Int, Int) -> Unit = { _, _ -> }): Int {
         var unavailable = 0
-        for (pack in packs) {
+        for ((index, pack) in packs.withIndex()) {
+            progress(index + 1, packs.size)
             val cached = File(cache, pack.name)
             val targets = listOf(File(project, pack.name), File(native, pack.name))
-            val input = (targets + cached).firstOrNull { verified(it, pack) }
+            val input = (listOf(cached) + targets).firstOrNull { verified(it, pack) }
                 ?: cached.takeIf { copyLocalPack(it, pack, local, integrity, report) }
             if (input == null) {
                 unavailable++
                 report("[BOT-FILES] CURRENT_LAB_RESOURCE file=${pack.name} result=NOT_AVAILABLE")
                 continue
             }
-            for (target in targets) if (!verified(target, pack)) link(input, target, pack.fingerprint, report)
+            for (target in targets) {
+                if (input == cached) {
+                    link(input, target, pack.fingerprint, report, importedCopyIsValid = { verified(target, pack) })
+                } else if (!verified(target, pack)) {
+                    link(input, target, pack.fingerprint, report)
+                }
+            }
         }
         report("[BOT-FILES] CURRENT_LAB_RESOURCE_SET known=${packs.size - unavailable}/${packs.size} " +
             "completeness=NOT_VERIFIED_FOR_ALL_MATCHES")
@@ -128,11 +144,12 @@ internal object GameResourcePacks {
 
     internal fun linkCurrentLab(context: Context, project: File, native: File,
         report: (String) -> Unit, integrity: GameFileIntegrity,
+        progress: (Int, Int) -> Unit,
         verified: (File, Pack) -> Boolean): Int {
         val packs = currentLabPacks(context)
         val local by lazy { GameResourceLocalCopies(context, packs.map { it.name }.toSet(), report) }
         val cache = currentLabCache(context)
-        return linkCurrentLabSet(cache, project, native, packs, report, { local.open(it) }, integrity, verified)
+        return linkCurrentLabSet(cache, project, native, packs, report, { local.open(it) }, integrity, verified, progress)
     }
 
     /** Run before the bounded engine startup IPC and before opening a room. */
@@ -289,26 +306,50 @@ internal object GameResourcePacks {
     }
 
     fun link(source: File, destination: File, fingerprint: GameFileIntegrity.Fingerprint, report: (String) -> Unit) {
+        link(source, destination, fingerprint, report, importedCopyIsValid = null)
+    }
+
+    // Only the pinned, regular file in our persistent private import directory may
+    // back a symbolic alias. Other callers can supply transient sources and still
+    // require the original hard-link or independent-copy behaviour.
+    private fun link(source: File, destination: File, fingerprint: GameFileIntegrity.Fingerprint,
+                     report: (String) -> Unit, importedCopyIsValid: (() -> Boolean)?) {
         destination.parentFile!!.mkdirs()
-        if (destination.isFile && Files.isSameFile(source.toPath(), destination.toPath())) return
+        val from = source.toPath().toAbsolutePath()
+        val to = destination.toPath().toAbsolutePath()
+        val relativeSource = if (importedCopyIsValid == null) null else to.parent.relativize(from)
+        if (Files.isSymbolicLink(to)) {
+            if (importedCopyIsValid != null && Files.readSymbolicLink(to) == relativeSource && Files.isSameFile(to, from)) return
+        } else if (destination.isFile && Files.isSameFile(from, to)) return
         val temporary = File.createTempFile(".resource-", ".link", destination.parentFile)
         try {
             check(temporary.delete())
-            val linked = try {
-                Files.createLink(temporary.toPath(), source.toPath())
-                true
-            } catch (_: java.io.IOException) {
-                false
-            } catch (_: UnsupportedOperationException) {
-                false
+            val temp = temporary.toPath()
+            val mode = when {
+                tryLink { Files.createLink(temp, from) } -> "hard_link"
+                relativeSource != null && tryLink { Files.createSymbolicLink(temp, relativeSource) } -> "symbolic_link"
+                else -> null
             }
-            if (linked) {
+            if (mode != null) {
+                check(Files.isSameFile(temp, from)) { "Match resource link did not resolve to its verified file" }
                 check(temporary.renameTo(destination)) { "Cannot install match resource link" }
-            } else if (!destination.isFile || runCatching {
-                    destination.inputStream().use(GameFileIntegrity::fingerprint)
-                }.getOrNull() != fingerprint) {
+            } else {
+                val validCopy = Files.isRegularFile(to, LinkOption.NOFOLLOW_LINKS) && (importedCopyIsValid?.invoke()
+                    ?: (runCatching { GameFileIntegrity.fingerprintFile(destination) }.getOrNull() == fingerprint))
+                if (validCopy) return
+                if (importedCopyIsValid != null) report("[BOT-FILES] MATCH_FILE_COPY_FALLBACK file=${source.name} bytes=${fingerprint.bytes}")
                 source.inputStream().use { GameFileIntegrity(report).replace(it, destination, "native/${source.name}", fingerprint) }
             }
+            if (importedCopyIsValid != null && mode != null) report("[BOT-FILES] MATCH_FILE_SHARED file=${source.name} via=$mode")
         } finally { temporary.delete() }
+    }
+
+    private inline fun tryLink(create: () -> Unit): Boolean = try {
+        create()
+        true
+    } catch (_: IOException) {
+        false
+    } catch (_: UnsupportedOperationException) {
+        false
     }
 }

@@ -231,7 +231,9 @@ internal object GameAssets {
         } else if (EngineBridge.updatedRoomLab(owner)) {
             val verifiedInThisRun = mutableMapOf<Pair<String, GameFileIntegrity.Fingerprint>, Boolean>()
             val unavailable = GameResourcePacks.linkCurrentLab(owner, File(prepared.project, "Content/Paks"),
-                nativePaks, audit, integrity) { file, pack ->
+                nativePaks, audit, integrity, progress = { current, total ->
+                    status("Preparing match file $current of $total")
+                }) { file, pack ->
                 if (!file.isFile || Files.isSymbolicLink(file.toPath())) false else {
                     val before = privateResourceStamp(file)
                     val memoKey = before?.let { it to pack.fingerprint }

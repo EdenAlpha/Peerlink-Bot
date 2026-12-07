@@ -34,6 +34,7 @@ internal object BotDataSelection {
     private val selection = MutableStateFlow(BotDataState(busy = "Checking saved data…"))
     val state = selection.asStateFlow()
     private var started = false
+    private const val MATCH_FILES_SAVED = "Match files saved for eFootball 11.2.0."
 
     @Synchronized fun load(context: Context) {
         if (started) return
@@ -41,7 +42,11 @@ internal object BotDataSelection {
         val app = context.applicationContext
         io.launch {
             selection.value = try {
-                BotDataState(pack = GameDatabaseUpdate.selectedPack(app, GameDatabaseUpdate.installedVersion(app)))
+                val version = GameDatabaseUpdate.installedVersion(app)
+                val saved = BuildConfig.UPDATED_ENGINE_ROOM_LAB && version == GameDatabaseSchema.CURRENT_VERSION &&
+                    GameResourcePacks.hasSavedArchive(GameResourcePacks.currentLabCache(app), GameResourcePacks.currentLabPacks(app))
+                BotDataState(pack = GameDatabaseUpdate.selectedPack(app, version),
+                    matchFilesStatus = if (saved) MATCH_FILES_SAVED else null)
             } catch (error: Exception) {
                 AppState.appendLog("[BOT-FILES] SAVED_DATABASE_SELECTION unreadable=${error.javaClass.simpleName}")
                 BotDataState(invalid = true, error = "PeerLink couldn't verify its saved update.")
@@ -82,7 +87,7 @@ internal object BotDataSelection {
                     GameResourcePacks.currentLabPacks(app), { AppState.appendLog(it) }) { done, total ->
                     selection.value = selection.value.copy(busy = "Checking match files $done/$total…")
                 }
-                before.copy(busy = null, error = null, matchFilesStatus = "Match files saved for eFootball 11.2.0.")
+                before.copy(busy = null, error = null, matchFilesStatus = MATCH_FILES_SAVED)
             } catch (error: Exception) {
                 AppState.appendLog("[BOT-FILES] CURRENT_LAB_ARCHIVE rejected=${error.javaClass.simpleName}")
                 before.copy(busy = null, error = "Couldn't import match files. Check the selected file and free storage.")
@@ -96,11 +101,13 @@ internal object BotDataSelection {
         selection.value = before.copy(busy = message, error = null)
         io.launch {
             selection.value = try {
-                change()
+                change().copy(matchFilesStatus = before.matchFilesStatus)
             } catch (error: Exception) {
                 AppState.appendLog("[BOT-FILES] SAVED_DATABASE_SELECTION rejected=${error.javaClass.simpleName}")
                 before.copy(error = when (error) {
-                    is GameDatabaseUpdate.UnsupportedArchive -> "This file doesn't match a supported eFootball update."
+                    is GameDatabaseUpdate.UnsupportedArchive -> if (BuildConfig.UPDATED_ENGINE_ROOM_LAB)
+                        "This field takes the small data update. For the 2 GB ZIP, choose Import match files."
+                        else "This file doesn't match a supported eFootball update."
                     is IOException, is SecurityException -> "Android couldn't read or save the selected file."
                     else -> "PeerLink couldn't change the saved data."
                 })
