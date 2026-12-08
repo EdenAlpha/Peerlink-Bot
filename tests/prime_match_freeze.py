@@ -147,6 +147,28 @@ esac''')
         self.assertFalse((self.store / "voice").exists())
         self.assertEqual(self.calls.read_text(), "")
 
+    def test_restores_background_modes_recorded_by_previous_versions(self):
+        self.store.mkdir()
+        (self.store / "background.0.test.default").write_text("0 10400 test.default\n")
+        self.cmd("pm", '''case "$*" in
+  'list packages -U --user 0') echo 'package:test.default uid:10400' ;;
+  *) exit 1 ;;
+esac''')
+        self.cmd("cmd", '''case "$*" in
+  'appops get --user 0 test.default RUN_ANY_IN_BACKGROUND') echo 'RUN_ANY_IN_BACKGROUND: ignore; time=+1s' ;;
+  'appops set --user 0 test.default RUN_ANY_IN_BACKGROUND allow') echo "$*" >> calls ;;
+  *) exit 1 ;;
+esac''')
+        # The second read confirms the mode after the restore request.
+        cmd = self.root / "cmd"
+        cmd.write_text(cmd.read_text().replace(
+            "echo 'RUN_ANY_IN_BACKGROUND: ignore; time=+1s'",
+            "if [ -s calls ]; then echo 'RUN_ANY_IN_BACKGROUND: allow; time=+1s'; "
+            "else echo 'RUN_ANY_IN_BACKGROUND: ignore; time=+1s'; fi"))
+        self.call("recover")
+        self.assertFalse((self.store / "background.0.test.default").exists())
+        self.assertIn("RUN_ANY_IN_BACKGROUND allow", self.calls.read_text())
+
     def test_native_batch_jobs_use_boot_and_start_identity_for_release(self):
         proc = self.root / "proc"
         boot = proc / "sys/kernel/random/boot_id"

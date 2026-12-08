@@ -1,4 +1,4 @@
-# Pause live processes only. Package states and launcher entries stay intact.
+# Hold eligible background work while the room owns the match lease.
 [ ! -f "${0%/*}/selection.sh" ] || . "${0%/*}/selection.sh" || exit 1
 [ ! -f "${0%/*}/package-freeze.sh" ] || . "${0%/*}/package-freeze.sh" || exit 1
 mode=$1
@@ -48,7 +48,8 @@ remove_files() {
     "$work/worker" "$work/engine-start" "$work/hold.sh"
   rm -f "$work/selection.sh" "$work/package-freeze.sh" "$work/prepared" \
     "$work/live" "$work/native-jobs" "$work/pending" "$work/shared-states" \
-    "$work/playing" "$work/aggressive" "$work/system-candidates" "$work/system-eligible" "$work"/check.*
+    "$work/playing" "$work/aggressive" "$work/system-candidates" \
+    "$work/launchers" "$work/launchers.new" "$work"/check.*
   rmdir "$work"
 }
 
@@ -75,8 +76,18 @@ providers_idle() {
   local providers
   providers=$(dumpsys -t 2 activity providers "$1" 2>&1) || return 1
   case "$providers" in
-    *"DUMP TIMEOUT"*|*"Permission Denial"*|*"->"*|*"externals:"*|*"externals="*) return 1 ;;
-    *"ACTIVITY MANAGER CONTENT PROVIDERS"*) return 0 ;;
+    *"DUMP TIMEOUT"*|*"Permission Denial"*) return 1 ;;
+    *"ACTIVITY MANAGER CONTENT PROVIDERS"*)
+      # Android includes unrelated single-user providers in filtered dumps.
+      # Only the requested package's provider records can block its hold.
+      printf '%s\n' "$providers" | awk -v pkg="$1" '
+        target && /->|externals:|externals=/ { busy = 1 }
+        /ContentProviderRecord\{/ {
+          target = index($0, " " pkg "/") > 0
+          next
+        }
+        END { exit busy }
+      ' ;;
     *) return 1 ;;
   esac
 }
@@ -209,7 +220,7 @@ confirm_owned_pause() {
 }
 
 may_pause() {
-  local kind=$1 uid=$2 pid=$3 name=$4 state=$5 adj=$6 pkg=${4%%:*}
+  local kind=$1 uid=$2 pid=$3 name=$4 state=$5 adj=$6 pkg=${7:-${4%%:*}}
   if [ "$state" = unknown ]; then
     # Siblings can have different jobs. The UID state only describes the
     # most important sibling. Read Android's PID states once per sweep.
@@ -266,7 +277,7 @@ may_pause() {
 }
 
 freeze_processes() {
-  local uid pid name ticks group frozen state kind key identity tier adj pin retry_delay request_state google=''
+  local uid pid name ticks group frozen state kind pkg key identity tier adj pin retry_delay request_state google=''
   local checked_shared_states=0 playing=0 strict now rest previous_ticks old_decision previous_try last_try
   local previous_seen="$seen"
   active || return 0
@@ -297,16 +308,23 @@ freeze_processes() {
   else
     awk '$1 ~ /^[0-9]+$/ {print $1,$2,$4,"unknown"}' "$work/live"
   fi | awk '
-      FILENAME != "-" { eligible[$1, $2] = $3; next }
+      FILENAME != "-" {
+        eligible[$1, $2] = $3
+        owners[$1]++
+        sole[$1] = $2
+        next
+      }
       $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ {
         pkg = $3
         sub(/:.*/, "", pkg)
-        if (eligible[$1, pkg]) print $1, $2, $3, $4, eligible[$1, pkg]
+        if (!eligible[$1, pkg] && owners[$1] == 1 &&
+            eligible[$1, sole[$1]] !~ /^(shared|google-shared)$/) pkg = sole[$1]
+        if (eligible[$1, pkg]) print $1, $2, $3, $4, eligible[$1, pkg], pkg
       }
     ' "$work/plan" - > "$work/candidates" || return 1
   seen=''
   : > "$work/pending" || return 1
-  while read -r uid pid name state kind; do
+  while read -r uid pid name state kind pkg; do
     active || break
     start_ticks "$pid" || continue
     ticks=$process_start
@@ -390,7 +408,7 @@ freeze_processes() {
         record_decision ownership_unverified
         continue
       fi
-    elif ! may_pause "$kind" "$uid" "$pid" "$name" "$state" "$adj"; then
+    elif ! may_pause "$kind" "$uid" "$pid" "$name" "$state" "$adj" "$pkg"; then
       record_decision ineligible_state_or_dependency
       continue
     fi

@@ -260,6 +260,24 @@ esac
         self.run_hold("stop")
         self.assertIn("unfreeze 208", self.calls.read_text().splitlines())
 
+    def test_finds_an_independently_owned_process_with_a_different_name(self):
+        (self.root / "extra-plan").write_text("10815 com.vendor.package system\n")
+        self.new_process(10815, 208, "com.other.runtime")
+        self.start_hold()
+        self.wait_for(lambda: "pause confirmed for com.other.runtime (PID 208)" in
+                      (self.work / "report").read_text())
+        self.run_hold("stop")
+        self.assertIn("unfreeze 208", self.calls.read_text().splitlines())
+
+    def test_does_not_assign_an_unknown_system_uid_process_to_one_package(self):
+        (self.root / "extra-plan").write_text("1000 com.vendor.shared shared\n")
+        self.new_process(1000, 208, "com.other.system", adj=950)
+        self.start_hold()
+        self.wait_for((self.work / "prepared").exists)
+        time.sleep(0.1)
+        self.run_hold("stop")
+        self.assertNotIn("freeze 208", self.calls.read_text().splitlines())
+
     def test_retries_an_unconfirmed_request_after_backoff(self):
         self.start_hold()
         self.wait_for((self.work / "prepared").exists)
@@ -428,7 +446,9 @@ esac''')
                     f"    packageList={{{pkg}{previous}}}\n")
         (self.root / "bindings-com.vendor.dependency").write_text("ConnectionRecord{abc}\n")
         (self.root / "bindings-com.vendor.bound").write_text("ConnectionRecord{abc}\n")
-        (self.root / "providers-com.vendor.provider").write_text("  -> ProcessRecord{a}\n")
+        (self.root / "providers-com.vendor.provider").write_text(
+            "  * ContentProviderRecord{abc u0 com.vendor.provider/.Provider}\n"
+            "    Connections:\n      -> ProcessRecord{a}\n")
         self.command("am", """printf '%s\\n' "$*" >> calls
 case "$1" in
   freeze|unfreeze)
@@ -486,11 +506,20 @@ esac
         (self.root / "package-freeze.sh").write_text(package_script)
         (self.root / "selection.sh").write_text('''room_packages() {
   printf '%s\\n' '10400 com.example.late app' '10401 com.example.visible app' \\
-    '10402 com.example.helper app' '10403 com.example.ordinary app' \\
+    '10402 com.example.helper app' '10406 com.vendor.newhelper system' \\
+    '10407 com.vendor.privileged system' '10408 com.vendor.connected system' \\
+    '10409 com.vendor.off system' \\
     '10404 com.example.bound app' '10405 com.android.core system' \\
     '10111 com.google.android.gms google' '1000 com.transsion.aivoiceassistant shared'
 }''')
         (self.root / "helper-state").write_text("1\n")
+        (self.root / "vendor-state").write_text("0\n")
+        (self.root / "providers-com.vendor.newhelper").write_text(
+            "  * ContentProviderRecord{abc u0 com.android.settings/.Settings}\n"
+            "    Connections:\n      -> ProcessRecord{system}\n")
+        (self.root / "providers-com.vendor.connected").write_text(
+            "  * ContentProviderRecord{abc u0 com.vendor.connected/.Provider}\n"
+            "    Connections:\n      -> ProcessRecord{game}\n")
         (self.root / "bindings-com.example.bound").write_text("ConnectionRecord{bound}\n")
         (self.root / "assistant-service").write_text("com.transsion.aivoiceassistant/.Voice\n")
         (self.root / "assistant-choice").write_text("com.transsion.aivoiceassistant/.Choose\n")
@@ -504,6 +533,10 @@ esac
   *) exit 1 ;;
 esac''')
         self.command("cmd", '''if [ "$1 $2" = 'package query-activities' ]; then
+  case "$*" in
+    *' -p '*) ;;
+    *) printf '%s\\n' 'com.example.visible/.Home' 'com.android.core/.Settings'; exit 0 ;;
+  esac
   for pkg; do :; done
   if [ "$pkg" = com.example.visible ]; then echo 'com.example.visible/.Home'
   else echo 'No activities found'; fi
@@ -528,6 +561,12 @@ esac''')
   'enable --user 0 com.example.helper')
     echo 1 > helper-state
     echo 'Package com.example.helper new state: enabled' ;;
+  'disable-user --user 0 com.vendor.newhelper')
+    echo 3 > vendor-state
+    echo 'Package com.vendor.newhelper new state: disabled-user' ;;
+  'default-state --user 0 com.vendor.newhelper')
+    echo 0 > vendor-state
+    echo 'Package com.vendor.newhelper new state: default' ;;
   'disable-user --user 0 com.example.late') exit 1 ;;
   *) echo "unexpected pm $*" >> calls; exit 1 ;;
 esac''')
@@ -539,7 +578,16 @@ esac''')
     echo '    User 0: installed=true enabled=0'
     echo '  Package [com.example.helper] (0):'
     echo "    User 0: installed=true enabled=$(cat helper-state)"
-    for app in late visible bound ordinary; do
+    echo '  Package [com.vendor.newhelper] (0):'
+    echo "    User 0: installed=true enabled=$(cat vendor-state)"
+    echo '  Package [com.vendor.privileged] (0):'
+    echo '    privatePkgFlags=[ PRIVILEGED ]'
+    echo '    User 0: installed=true enabled=0'
+    echo '  Package [com.vendor.connected] (0):'
+    echo '    User 0: installed=true enabled=0'
+    echo '  Package [com.vendor.off] (0):'
+    echo '    User 0: installed=true enabled=3'
+    for app in late visible bound; do
       echo "  Package [com.example.$app] (0):"
       echo '    User 0: installed=true enabled=0'
     done
@@ -552,9 +600,11 @@ esac''')
 esac''')
         self.run_hold("start-aggressive")
         self.wait_for((self.work / "prepared").exists)
-        self.assertIn("system software disabled=1 backgroundRestricted=1 unverified=0", (self.work / "report").read_text())
+        self.assertIn("system software disabled=2 backgroundRestricted=1 unverified=0", (self.work / "report").read_text())
+        self.assertIn("launchers=1 dependencies=2 privileged=1", (self.work / "report").read_text())
         self.assertEqual((self.root / "late").read_text().strip(), "ignore")
         self.assertEqual((self.root / "helper-state").read_text().strip(), "3")
+        self.assertEqual((self.root / "vendor-state").read_text().strip(), "3")
         self.assertTrue((self.root / "assistant-service").read_text().strip())
         self.run_hold("playing")
         self.wait_for(lambda: "binding cleared" in (self.work / "report").read_text())
@@ -563,15 +613,16 @@ esac''')
         self.assertEqual((self.root / "late").read_text().strip(), "ignore")
         (self.root / "proc/110/stat").unlink()
         self.wait_for(lambda: not self.work.exists())
-        self.assertEqual((self.root / "late").read_text().strip(), "allow")
+        self.assertEqual((self.root / "late").read_text().strip(), "default")
         self.assertEqual((self.root / "helper-state").read_text().strip(), "1")
+        self.assertEqual((self.root / "vendor-state").read_text().strip(), "0")
         self.assertEqual((self.root / "assistant-service").read_text().strip(), "com.transsion.aivoiceassistant/.Voice")
         self.assertFalse(list(store.glob("background.*")))
         self.assertFalse((store / "voice").exists())
         calls = self.calls.read_text()
         self.assertNotIn("unexpected pm ", calls)
         self.assertEqual([line for line in calls.splitlines() if line.startswith("appops ")],
-                         ["appops com.example.late ignore", "appops com.example.late allow"])
+                         ["appops com.example.late ignore", "appops com.example.late default"])
 
     def test_start_acknowledges_even_while_android_package_lookup_is_blocked(self):
         self.env["WAIT_FOR_PLAN"] = "1"

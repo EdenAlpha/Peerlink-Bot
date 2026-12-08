@@ -38,10 +38,12 @@ package_states() {
     /^Packages:$/ { section=1; next }
     /^[^[:space:]]/ { section=0 }
     section && $1 == "Package" && $2 ~ /^\[/ {
-      pkg=$2; sub(/^\[/,"",pkg); sub(/\]$/,"",pkg); protected=0
+      pkg=$2; sub(/^\[/,"",pkg); sub(/\]$/,"",pkg); protected=0; privileged=0
     }
-    section && ($1 ~ /^(pkgFlags|flags|privateFlags)=/) &&
+    section && ($1 ~ /^(pkgFlags|flags|privateFlags|privatePkgFlags)=/) &&
       /[[:space:]](PERSISTENT|REQUIRED_FOR_SYSTEM_USER)([[:space:]]|\])/ { protected=1 }
+    section && ($1 ~ /^(privateFlags|privatePkgFlags)=/) &&
+      /[[:space:]]PRIVILEGED([[:space:]]|\])/ { privileged=1 }
     section && pkg && $1 == "User" && $2 == user {
       state=""; installed=0; excluded=protected
       for (i=3;i<=NF;i++) {
@@ -51,7 +53,7 @@ package_states() {
       }
       if ((pkg == "com.peerlink.app" || pkg == "com.peerlink.app.enginetest" ||
            pkg == "com.peerlink.app.preview.enginetest") && installed) seen=1
-      if (installed && state != "") print pkg, state, excluded
+      if (installed && state != "") print pkg, state, excluded, privileged
     }
     END { if (!seen) exit 1 }
   ' "$dump"
@@ -127,7 +129,7 @@ background_mode() {
     END {
       if (invalid || found > 1 || (uid && !restoring)) exit 1
       if (found && mode ~ /^(allow|ignore|deny|default|foreground|errored)$/) print mode
-      else if (!found && (missing || uid)) print "allow"
+      else if (!found && (missing || uid)) print "default"
       else exit 1
     }
   '
@@ -138,39 +140,74 @@ set_background_mode() {
     [ "$(background_mode "$1" "$2" "$4")" = "$3" ]
 }
 
-# Combine Android's system-package inventory with the existing optional app
-# plan. This also finds installed helpers without a PID or launcher entry.
+# Hold independently owned headless apps and vendor helpers. The plan already
+# excludes the match, Android roles, and UIDs shared with protected packages.
 hold_optional_system_work() {
-  local user uid pkg modes state launcher selected voice installed mode disabled=0 limited=0 declined=0
+  local user uid pkg kind modes state launcher selected voice mode disabled=0 limited=0 declined=0
+  local checked=0 interrupted=0 launchers=0 dependencies=0 privileged=0
   user=$(timeout 2 am get-current-user) || return 1
   case "$user" in ''|*[!0-9]*) return 1 ;; esac
-  installed=$(timeout 5 pm list packages -s -U --user "$user") || return 1
-  printf '%s\n' "$installed" | awk '
-    FILENAME != "-" { if ($3 == "app") optional[$1, $2] = 1; next }
-    /^package:/ && $2 ~ /^uid:[0-9]+$/ {
-      pkg = substr($1, 9); uid = substr($2, 5)
-      if (optional[uid, pkg]) print uid, pkg
+  # Check running UIDs first, including a process with a different name from
+  # its owning package, then process the remaining installed candidates.
+  cat "$work/plan" | awk '
+    FILENAME != "-" { if ($1 ~ /^[0-9]+$/) running[$1]=1; next }
+    $3 ~ /^(app|system|google)$/ {
+      if ($1 in running) print
+      else queued[++n]=$0
     }
-  ' "$work/plan" - > "$work/system-candidates" || return 1
+    END { for (i=1; i<=n; i++) print queued[i] }
+  ' "$work/live" - > "$work/system-candidates" || return 1
   [ -s "$work/system-candidates" ] || return 0
   selected=$(secure_voice_setting "$user" assistant) || return 1
   voice=$(secure_voice_setting "$user" voice_interaction_service) || return 1
-  : > "$work/system-eligible" || return 1
-  while read -r uid pkg; do
-    active && [ ! -e "$work/playing" ] || break
+  modes=$(package_states "$user" "$freeze_store/dump") || return 1
+  # Most Android builds can list all launcher components in one query.
+  # Fall back to a per-package check if the output is incomplete or unknown.
+  if timeout 5 cmd package query-activities --components --user "$user" \
+      -a android.intent.action.MAIN -c android.intent.category.LAUNCHER > "$work/launchers.new" &&
+      awk -F/ '
+        /^[A-Za-z][A-Za-z0-9_.]*\/[^[:space:]]+$/ { print $1; count++; next }
+        NF { invalid=1 }
+        END { if (!count || invalid) exit 1 }
+      ' "$work/launchers.new" > "$work/launchers"; then
+    :
+  else
+    rm -f "$work/launchers"
+  fi
+  rm -f "$work/launchers.new"
+  while read -r uid pkg kind; do
+    active || break
+    if [ -e "$work/playing" ]; then interrupted=1; break; fi
+    checked=$((checked+1))
     case "$pkg" in ''|*[!A-Za-z0-9_.]*) continue ;; esac
     case "$pkg" in "${selected%%/*}"|"${voice%%/*}"|com.transsion.aivoiceassistant) continue ;; esac
-    launcher=$(timeout 2 cmd package query-activities --components --user "$user" -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$pkg") || continue
-    [ "$launcher" = 'No activities found' ] || continue
-    [ "$(service_clients "$pkg")" = background ] && providers_idle "$pkg" || continue
-    printf '%s %s\n' "$uid" "$pkg" >> "$work/system-eligible" || return 1
-  done < "$work/system-candidates"
-  [ -s "$work/system-eligible" ] || return 0
-  modes=$(package_states "$user" "$freeze_store/dump") || return 1
-  while read -r uid pkg; do
-    active && [ ! -e "$work/playing" ] || break
-    state=$(printf '%s\n' "$modes" | awk -v pkg="$pkg" '$1 == pkg && !$3 { print $2; exit }')
+    # Stock platform modules can carry roles that are absent from the package
+    # queries above. Keep their existing Android-managed process behavior.
+    case "$kind:$pkg" in
+      system:android.*|system:com.android.*|system:com.google.android.*|system:com.google.mainline.*) continue ;;
+    esac
+    state=$(printf '%s\n' "$modes" | awk -v pkg="$pkg" '
+      $1 == pkg && !$3 { print $2, $4; exit }
+    ')
+    set -- $state
+    state=${1:-}
     case "$state" in 0|1) ;; *) continue ;; esac
+    if [ "${2:-0}" = 1 ] && [ "$kind" != google ]; then
+      privileged=$((privileged+1))
+      continue
+    fi
+    if [ -f "$work/launchers" ]; then
+      if grep -Fxq "$pkg" "$work/launchers"; then launchers=$((launchers+1)); continue; fi
+    else
+      launcher=$(timeout 2 cmd package query-activities --components --user "$user" -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$pkg") || continue
+      if [ "$launcher" != 'No activities found' ]; then launchers=$((launchers+1)); continue; fi
+    fi
+    if [ "$(service_clients "$pkg")" != background ] || ! providers_idle "$pkg"; then
+      dependencies=$((dependencies+1))
+      continue
+    fi
+    active || break
+    if [ -e "$work/playing" ]; then interrupted=1; break; fi
     printf '%s %s %s\n' "$user" "$pkg" "$state" > "$freeze_store/new" &&
       mv -f "$freeze_store/new" "$freeze_store/pkg.$user.$pkg" || return 1
     if set_package_state "$user" "$pkg" disable-user; then
@@ -181,27 +218,30 @@ hold_optional_system_work() {
     # Some vendor builds reject package disable. Apply the background policy
     # only to this same validated optional helper.
     mode=$(background_mode "$user" "$pkg") || { declined=$((declined+1)); continue; }
-    [ "$mode" = allow ] || { declined=$((declined+1)); continue; }
-    active && [ ! -e "$work/playing" ] || break
-    printf '%s %s %s\n' "$user" "$uid" "$pkg" > "$freeze_store/new" &&
+    case "$mode" in allow|default) ;; *) declined=$((declined+1)); continue ;; esac
+    active || break
+    if [ -e "$work/playing" ]; then interrupted=1; break; fi
+    printf '%s %s %s %s\n' "$user" "$uid" "$pkg" "$mode" > "$freeze_store/new" &&
       mv -f "$freeze_store/new" "$freeze_store/background.$user.$pkg" || return 1
     if set_background_mode "$user" "$pkg" ignore 0; then
       limited=$((limited+1))
     else
       declined=$((declined+1))
     fi
-  done < "$work/system-eligible"
-  printf 'Match optional system software disabled=%s backgroundRestricted=%s unverified=%s\n' "$disabled" "$limited" "$declined"
+  done < "$work/system-candidates"
+  printf 'Match optional system software disabled=%s backgroundRestricted=%s unverified=%s checked=%s interruptedByPlay=%s launchers=%s dependencies=%s privileged=%s\n' \
+    "$disabled" "$limited" "$declined" "$checked" "$interrupted" "$launchers" "$dependencies" "$privileged"
 }
 
 restore_background_work() {
-  local rec user uid pkg current installed seen_user='' restored=0 failed=0
+  local rec user uid pkg prior current installed seen_user='' restored=0 failed=0
   for rec in "$freeze_store"/background.*; do
     [ -f "$rec" ] || break
-    read -r user uid pkg < "$rec" || { failed=1; continue; }
+    read -r user uid pkg prior < "$rec" || { failed=1; continue; }
     case "$user" in ''|*[!0-9]*) failed=1; continue ;; esac
     case "$uid" in ''|*[!0-9]*) failed=1; continue ;; esac
     case "$pkg" in ''|*[!A-Za-z0-9_.]*) failed=1; continue ;; esac
+    case "$prior" in '') prior=allow ;; allow|default) ;; *) failed=1; continue ;; esac
     if [ "$seen_user" != "$user" ]; then
       installed=$(timeout 4 pm list packages -U --user "$user") || { failed=1; continue; }
       seen_user=$user
@@ -209,7 +249,7 @@ restore_background_work() {
     if printf '%s\n' "$installed" | grep -Fxq "package:$pkg uid:$uid"; then
       current=$(background_mode "$user" "$pkg" 1) || { failed=1; continue; }
       if [ "$current" = ignore ]; then
-        if ! set_background_mode "$user" "$pkg" allow 1; then
+        if ! set_background_mode "$user" "$pkg" "$prior" 1; then
           printf 'Background restriction restore pending for %s\n' "$pkg"
           failed=1; continue
         fi
