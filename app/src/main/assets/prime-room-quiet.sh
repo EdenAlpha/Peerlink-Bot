@@ -48,13 +48,13 @@ remove_files() {
     "$work/worker" "$work/engine-start" "$work/hold.sh"
   rm -f "$work/selection.sh" "$work/package-freeze.sh" "$work/prepared" \
     "$work/live" "$work/native-jobs" "$work/pending" "$work/shared-states" \
-    "$work/playing" "$work/aggressive" "$work/system-candidates" \
+    "$work/playing" "$work/aggressive" "$work/system-candidates" "$work/held-packages" \
     "$work/launchers" "$work/launchers.new" "$work"/check.*
   rmdir "$work"
 }
 
 live_processes() {
-  timeout -k 1 2 nice -n 10 ps -A -n -o UID,PID,PPID,NAME > "$work/live"
+  timeout -k 1 2 nice -n 10 ps -A -n -o UID,PID,PPID,NAME,RSS > "$work/live"
 }
 
 service_clients() {
@@ -63,13 +63,52 @@ service_clients() {
     echo unavailable
     return
   }
-  case "$services" in
-    *"DUMP TIMEOUT"*|*"Permission Denial"*) echo unavailable ;;
-    *"jp.konami.pesam"*|*"com.peerlink.app"*) echo match_connected ;;
-    *"ConnectionRecord{"*) echo bound ;;
-    *"ACTIVITY MANAGER SERVICES"*) echo background ;;
-    *) echo unavailable ;;
-  esac
+  # An old service ANR can appear at the top of an otherwise empty dump. For a
+  # package hold, a client on that package's dedicated UID can close with it.
+  printf '%s\n' "$services" | awk -v owner="${2:-}" '
+    function finish_service() {
+      if (connections && !clients) bound=1
+      connections=clients=0
+    }
+    /DUMP TIMEOUT|Permission Denial|TimeoutException/ { failed=1 }
+    /^ACTIVITY MANAGER SERVICES / { header=1; next }
+    /^  Last ANR service:/ { history=1; next }
+    /^  Connection bindings to services:/ { history=0; finish_service(); summary=1; next }
+    /^  (User [0-9]+ .*services:|Pending services:|Restarting services:|Destroying services:)/ {
+      history=summary=0; finish_service(); next
+    }
+    history { next }
+    /^  \* .*ServiceRecord\{/ { finish_service() }
+    /ConnectionRecord\{/ {
+      # The system also repeats the bindings at the end, without client UIDs.
+      if (match($0, /ConnectionRecord\{[0-9a-f]+[[:space:]]/)) {
+        id=substr($0, RSTART, RLENGTH)
+        if (summary && (id in detailed)) next
+        if (!summary) detailed[id]=1
+      }
+      connections=1
+    }
+    /connections=[1-9][0-9]*/ { connections=1 }
+    /Client AppBindRecord\{| -> ProcessRecord\{/ {
+      if ($0 ~ /jp[.]konami[.]pesam|com[.]peerlink[.]app/) matchClient=1
+      clients++
+      uid=""
+      for (i=1; i<=NF; i++) {
+        if ($i !~ /^[0-9]+:.+\/u[0-9]+a[0-9]+[}]*$/) continue
+        uid=$i; sub(/^.*\/u/, "", uid); sub(/[}]+$/, "", uid)
+        split(uid, parts, "a"); uid=parts[1]*100000+10000+parts[2]
+        break
+      }
+      if (owner == "" || uid == "" || uid != owner) bound=1
+    }
+    END {
+      finish_service()
+      if (!header || failed) print "unavailable"
+      else if (matchClient) print "match_connected"
+      else if (bound) print "bound"
+      else print "background"
+    }
+  '
 }
 
 providers_idle() {
@@ -92,6 +131,21 @@ providers_idle() {
   esac
 }
 
+google_clients_idle() {
+  local pkg=$1
+  if [ -z "$google" ]; then
+    google=$(service_clients "$pkg")
+    if [ "$google" = background ] && ! providers_idle "$pkg"; then
+      google=provider_in_use_or_unknown
+    fi
+    if [ "$google" != "$previous_google" ]; then
+      printf 'Google Play services pause check: %s\n' "$google"
+      previous_google=$google
+    fi
+  fi
+  [ "$google" = background ]
+}
+
 # Android vendors can mount the per-process freezer under an intermediate group.
 # Only inspect a leaf that belongs to this exact UID and PID.
 freezer_group() {
@@ -107,6 +161,9 @@ freezer_group() {
 record_decision() {
   if [ "$old_decision" != "$1" ]; then
     printf 'Match hold decision %s pid=%s oomAdj=%s result=%s bootSeconds=%s\n' "$name" "$pid" "$adj" "$1" "$now"
+    if [ -n "$pkg" ] && [ "$pkg" != "${name%%:*}" ]; then
+      printf 'Match hold owner pid=%s package=%s\n' "$pid" "$pkg"
+    fi
   fi
   if [ "$old_decision" != "$1" ] || [ "$previous_try" != "$last_try" ]; then
     printf '%s %s %s\n' "$ticks" "$1" "$last_try" > "$work/check.$pid"
@@ -257,16 +314,9 @@ may_pause() {
     app) return 0 ;;
     google|google-shared)
       if [ "$kind" = google-shared ]; then private_app_process "$pkg" "$uid" "$pid" "$name" || return 1; fi
-      if [ -z "$google" ]; then
-        google=$(service_clients "$pkg")
-        if [ "$google" != "$previous_google" ]; then
-          printf 'Google Play services pause check: %s\n' "$google"
-          previous_google=$google
-        fi
-      fi
       # Play services may be needed by the game or a system client at any point.
       # Only pause an unbound process, with Android free to wake it again.
-      [ "$google" = background ] && providers_idle "$pkg" ;;
+      google_clients_idle "$pkg" ;;
     system)
       [ "$adj" -ge 500 ] || return 1
       [ "$adj" -lt 900 ] || return 0
@@ -402,6 +452,10 @@ freeze_processes() {
     if [ "$last_try" != 0 ] && [ $((now - last_try)) -lt "$retry_delay" ]; then continue; fi
     if [ "$strict" = 1 ]; then
       if [ "$owns_store" != 1 ] || [ -z "$boot_id" ]; then record_decision recovery_unavailable; continue; fi
+      case "$kind" in
+        google|google-shared)
+          if ! google_clients_idle "$pkg"; then record_decision google_dependency; continue; fi ;;
+      esac
       # The plan already proves a dedicated Google UID. For the assistant or
       # a shared Google UID, also verify the exact nonpersistent app process.
       if [ "$kind" != google ] && ! private_app_process "${name%%:*}" "$uid" "$pid" "$name"; then
@@ -421,7 +475,7 @@ freeze_processes() {
     if ! grep -Fxq "$key" "$work/ledger"; then printf '%s\n' "$key" >> "$work/ledger" || continue; fi
     last_try=$now
     if timeout 2 am freeze "$pid"; then
-      printf '%s %s %s %s %s %s\n' "$uid" "$key" "$adj" "$strict" "$pin" "$request_state" >> "$work/pending"
+      printf '%s %s %s %s %s %s %s\n' "$uid" "$key" "$adj" "$strict" "$pin" "$request_state" "$pkg" >> "$work/pending"
       printf 'Match pause requested for %s (PID %s) gameplayOverride=%s\n' "$name" "$pid" "$strict"
       record_decision "$request_state"
     else
@@ -432,11 +486,15 @@ freeze_processes() {
   [ -s "$work/pending" ] || return 0
   # Freeze requests are asynchronous. Confirm only the processes just requested.
   sleep 0.2
-  while read -r uid pid ticks name adj strict pin request_state; do
+  while read -r uid pid ticks name adj strict pin request_state pkg; do
     start_ticks "$pid" && [ "$process_start" = "$ticks" ] || continue
     key="$pid $ticks $name"
     previous_try=$now; last_try=$now; old_decision=$request_state
+    frozen=''
     if read_freezer "$uid" "$pid" "$name" "$strict" && confirm_owned_pause; then continue; fi
+    if [ "$strict" = 1 ] && [ "$request_state" = requested ]; then
+      printf 'Match pause readback pid=%s freezer=%s\n' "$pid" "${frozen:-unreadable}"
+    fi
     if [ "$request_state" = retried ]; then record_decision still_unconfirmed; else record_decision unconfirmed; fi
   done < "$work/pending"
 }
@@ -516,12 +574,21 @@ case "$mode" in
     if active; then
       if room_packages quiet-plan > "$work/plan"; then
         awk 'NF == 3 {n[$3]++} END {printf "Match app checks cover apps=%d system=%d shared=%d google=%d\n", n["app"], n["system"], n["shared"], n["google"]+n["google-shared"]}' "$work/plan"
-        live_processes || :
+        if live_processes && [ -f "$work/aggressive" ] && [ -n "$boot_id" ]; then
+          hold_optional_system_work || echo 'Match optional system software setup incomplete'
+          if [ -s "$work/held-packages" ]; then
+            if live_processes; then
+              awk '
+                FILENAME == ARGV[1] { if ($1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/) live[$1]++; next }
+                { printf "Match package hold readback: %s processesRemaining=%d\n", $2, live[$1] }
+              ' "$work/live" "$work/held-packages"
+            else
+              echo 'Match package hold process readback unavailable'
+            fi
+          fi
+        fi
         freeze_processes initial
         if [ -n "$boot_id" ]; then hold_native_jobs || echo 'Native job controls unavailable'; fi
-        if [ -f "$work/aggressive" ] && [ -n "$boot_id" ]; then
-          hold_optional_system_work || echo 'Match optional system software setup incomplete'
-        fi
       else
         : > "$work/plan"
         echo 'Match app hold could not read the Android package plan'

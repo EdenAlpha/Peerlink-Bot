@@ -31,8 +31,8 @@ freeze_boot_id() {
 # Read all package states in one pass. Ignore historical settings from system
 # app updates; a disabled-by-default or previously disabled app must stay so.
 package_states() {
-  local android_user=$1 dump=$2
-  dumpsys -t 12 package packages > "$dump" || return 1
+  local android_user=$1 dump=$2 seconds=${3:-12}
+  dumpsys -t "$seconds" package packages > "$dump" || return 1
   if grep -Eq "DUMP TIMEOUT|Permission Denial|TimeoutException" "$dump"; then return 1; fi
   awk -v user="$android_user:" '
     /^Packages:$/ { section=1; next }
@@ -140,30 +140,40 @@ set_background_mode() {
     [ "$(background_mode "$1" "$2" "$4")" = "$3" ]
 }
 
-# Hold independently owned headless apps and vendor helpers. The plan already
-# excludes the match, Android roles, and UIDs shared with protected packages.
+# Package changes can make Android reload resources and restart clients. Limit
+# the pre-match pass and stop issuing them as soon as gameplay starts.
+package_hold_open() {
+  local up rest
+  active && [ ! -e "$work/playing" ] && read -r up rest < /proc/uptime &&
+    [ "${up%.*}" -lt "$1" ]
+}
+
+# Focus first on running packages with a larger resident footprint. Changing
+# dormant packages and resource overlays cannot free a running process.
 hold_optional_system_work() {
-  local user uid pkg kind modes state launcher selected voice mode disabled=0 limited=0 declined=0
-  local checked=0 interrupted=0 launchers=0 dependencies=0 privileged=0
+  local user uid pkg kind rss modes state launcher selected voice mode clients up rest cutoff
+  local disabled=0 limited=0 declined=0 checked=0 interrupted=0 eligible=0
+  read -r up rest < /proc/uptime || return 1
+  cutoff=$((${up%.*} + 10))
   user=$(timeout 2 am get-current-user) || return 1
   case "$user" in ''|*[!0-9]*) return 1 ;; esac
-  # Check running UIDs first, including a process with a different name from
-  # its owning package, then process the remaining installed candidates.
-  cat "$work/plan" | awk '
-    FILENAME != "-" { if ($1 ~ /^[0-9]+$/) running[$1]=1; next }
-    $3 ~ /^(app|system|google)$/ {
-      if ($1 in running) print
-      else queued[++n]=$0
+  awk '
+    FILENAME == ARGV[1] {
+      if ($1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/) rss[$1] += $5
+      next
     }
-    END { for (i=1; i<=n; i++) print queued[i] }
-  ' "$work/live" - > "$work/system-candidates" || return 1
+    $1 in rss && $3 ~ /^(app|system|google)$/ { print $0, rss[$1] }
+  ' "$work/live" "$work/plan" | sort -k4,4nr > "$work/system-candidates" || return 1
   [ -s "$work/system-candidates" ] || return 0
+  eligible=$(awk 'END {print NR}' "$work/system-candidates") || return 1
+  package_hold_open "$cutoff" || { echo 'Match package hold window ended before Android state checks'; return 0; }
   selected=$(secure_voice_setting "$user" assistant) || return 1
   voice=$(secure_voice_setting "$user" voice_interaction_service) || return 1
-  modes=$(package_states "$user" "$freeze_store/dump") || return 1
+  package_hold_open "$cutoff" || { echo 'Match package hold window ended before Android state checks'; return 0; }
+  modes=$(package_states "$user" "$freeze_store/dump" 3) || return 1
   # Most Android builds can list all launcher components in one query.
   # Fall back to a per-package check if the output is incomplete or unknown.
-  if timeout 5 cmd package query-activities --components --user "$user" \
+  if package_hold_open "$cutoff" && timeout 2 cmd package query-activities --components --user "$user" \
       -a android.intent.action.MAIN -c android.intent.category.LAUNCHER > "$work/launchers.new" &&
       awk -F/ '
         /^[A-Za-z][A-Za-z0-9_.]*\/[^[:space:]]+$/ { print $1; count++; next }
@@ -175,62 +185,80 @@ hold_optional_system_work() {
     rm -f "$work/launchers"
   fi
   rm -f "$work/launchers.new"
-  while read -r uid pkg kind; do
-    active || break
-    if [ -e "$work/playing" ]; then interrupted=1; break; fi
+  while read -r uid pkg kind rss; do
+    if ! package_hold_open "$cutoff"; then interrupted=1; break; fi
     checked=$((checked+1))
     case "$pkg" in ''|*[!A-Za-z0-9_.]*) continue ;; esac
-    case "$pkg" in "${selected%%/*}"|"${voice%%/*}"|com.transsion.aivoiceassistant) continue ;; esac
+    case "$pkg" in
+      "${selected%%/*}"|"${voice%%/*}")
+        printf 'Match package kept active: %s reason=voice_assistant\n' "$pkg"; continue ;;
+    esac
     # Stock platform modules can carry roles that are absent from the package
     # queries above. Keep their existing Android-managed process behavior.
     case "$kind:$pkg" in
-      system:android.*|system:com.android.*|system:com.google.android.*|system:com.google.mainline.*) continue ;;
+      system:android.*|system:com.android.*|system:com.google.android.*|system:com.google.mainline.*)
+        printf 'Match package kept active: %s reason=platform_package\n' "$pkg"; continue ;;
     esac
     state=$(printf '%s\n' "$modes" | awk -v pkg="$pkg" '
       $1 == pkg && !$3 { print $2, $4; exit }
     ')
     set -- $state
     state=${1:-}
-    case "$state" in 0|1) ;; *) continue ;; esac
+    case "$state" in
+      0|1) ;;
+      *) printf 'Match package kept active: %s reason=package_state_protected_or_unknown\n' "$pkg"; continue ;;
+    esac
     if [ "${2:-0}" = 1 ] && [ "$kind" != google ]; then
-      privileged=$((privileged+1))
+      printf 'Match package kept active: %s reason=privileged\n' "$pkg"
       continue
     fi
     if [ -f "$work/launchers" ]; then
-      if grep -Fxq "$pkg" "$work/launchers"; then launchers=$((launchers+1)); continue; fi
+      launcher=$(grep -Fx "$pkg" "$work/launchers")
     else
-      launcher=$(timeout 2 cmd package query-activities --components --user "$user" -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$pkg") || continue
-      if [ "$launcher" != 'No activities found' ]; then launchers=$((launchers+1)); continue; fi
+      launcher=$(timeout 2 cmd package query-activities --components --user "$user" -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$pkg") || launcher=unknown
+      [ "$launcher" != 'No activities found' ] || launcher=''
     fi
-    if [ "$(service_clients "$pkg")" != background ] || ! providers_idle "$pkg"; then
-      dependencies=$((dependencies+1))
+    if [ -n "$launcher" ]; then
+      printf 'Match package kept active: %s reason=launcher_or_unknown\n' "$pkg"
       continue
     fi
-    active || break
-    if [ -e "$work/playing" ]; then interrupted=1; break; fi
+    if ! package_hold_open "$cutoff"; then interrupted=1; break; fi
+    clients=$(service_clients "$pkg" "$uid")
+    if [ "$clients" != background ]; then
+      printf 'Match package kept active: %s reason=services_%s\n' "$pkg" "$clients"
+      continue
+    fi
+    if ! package_hold_open "$cutoff"; then interrupted=1; break; fi
+    if ! providers_idle "$pkg"; then
+      printf 'Match package kept active: %s reason=provider_in_use_or_unknown\n' "$pkg"
+      continue
+    fi
+    if ! package_hold_open "$cutoff"; then interrupted=1; break; fi
     printf '%s %s %s\n' "$user" "$pkg" "$state" > "$freeze_store/new" &&
       mv -f "$freeze_store/new" "$freeze_store/pkg.$user.$pkg" || return 1
     if set_package_state "$user" "$pkg" disable-user; then
       disabled=$((disabled+1))
       printf 'Match optional system package disabled: %s\n' "$pkg"
+      printf '%s %s\n' "$uid" "$pkg" >> "$work/held-packages"
       continue
     fi
+    printf 'Package disable unconfirmed: %s\n' "$pkg"
     # Some vendor builds reject package disable. Apply the background policy
     # only to this same validated optional helper.
     mode=$(background_mode "$user" "$pkg") || { declined=$((declined+1)); continue; }
     case "$mode" in allow|default) ;; *) declined=$((declined+1)); continue ;; esac
-    active || break
-    if [ -e "$work/playing" ]; then interrupted=1; break; fi
+    if ! package_hold_open "$cutoff"; then interrupted=1; break; fi
     printf '%s %s %s %s\n' "$user" "$uid" "$pkg" "$mode" > "$freeze_store/new" &&
       mv -f "$freeze_store/new" "$freeze_store/background.$user.$pkg" || return 1
     if set_background_mode "$user" "$pkg" ignore 0; then
       limited=$((limited+1))
+      printf 'Match background policy restricted: %s\n' "$pkg"
     else
       declined=$((declined+1))
     fi
   done < "$work/system-candidates"
-  printf 'Match optional system software disabled=%s backgroundRestricted=%s unverified=%s checked=%s interruptedByPlay=%s launchers=%s dependencies=%s privileged=%s\n' \
-    "$disabled" "$limited" "$declined" "$checked" "$interrupted" "$launchers" "$dependencies" "$privileged"
+  printf 'Match optional system software disabled=%s backgroundRestricted=%s unverified=%s checked=%s runningCandidates=%s windowEnded=%s\n' \
+    "$disabled" "$limited" "$declined" "$checked" "$eligible" "$interrupted"
 }
 
 restore_background_work() {

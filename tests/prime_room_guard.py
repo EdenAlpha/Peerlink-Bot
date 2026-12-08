@@ -297,6 +297,9 @@ esac
         self.assertEqual(self.calls.read_text().splitlines().count("unfreeze 208"), 1)
 
     def test_aggressive_play_holds_the_observed_processes_and_releases_on_engine_exit(self):
+        self.env["GOOGLE_CLIENT"] = ""
+        google_clients = self.root / "bindings-com.google.android.gms"
+        google_clients.write_text("      -> ProcessRecord{abc 110:jp.konami.pesam/u0a69}\n")
         pkg = "com.transsion.aivoiceassistant"
         (self.root / "extra-plan").write_text(f"1000 {pkg} shared\n1000 com.vendor.other shared\n")
         store = self.root / "package-store"
@@ -360,6 +363,10 @@ esac''')
         self.wait_for((self.work / "prepared").exists)
         self.assertFalse(any(line.startswith("freeze") for line in self.calls.read_text().splitlines()))
         self.run_hold("playing")
+        self.wait_for(lambda: "pid=204 oomAdj=100 result=google_dependency" in
+                      (self.work / "report").read_text())
+        self.assertNotIn("freeze 204", self.calls.read_text().splitlines())
+        google_clients.unlink()
         self.wait_for(lambda: "com.google.android.gms pid=204 oomAdj=100 result=unconfirmed" in
                       (self.work / "report").read_text())
         self.assertNotIn("freeze --sticky 204", self.calls.read_text().splitlines())
@@ -514,6 +521,14 @@ esac
 }''')
         (self.root / "helper-state").write_text("1\n")
         (self.root / "vendor-state").write_text("0\n")
+        for uid, pid, name in (
+            (10402, 220, "com.example.helper"),
+            (10404, 221, "com.example.bound"),
+            (10406, 222, "com.vendor.newhelper.runtime"),
+            (10407, 223, "com.vendor.privileged"),
+            (10408, 224, "com.vendor.connected"),
+        ):
+            self.new_process(uid, pid, name, adj=100)
         (self.root / "providers-com.vendor.newhelper").write_text(
             "  * ContentProviderRecord{abc u0 com.android.settings/.Settings}\n"
             "    Connections:\n      -> ProcessRecord{system}\n")
@@ -521,6 +536,16 @@ esac
             "  * ContentProviderRecord{abc u0 com.vendor.connected/.Provider}\n"
             "    Connections:\n      -> ProcessRecord{game}\n")
         (self.root / "bindings-com.example.bound").write_text("ConnectionRecord{bound}\n")
+        (self.root / "bindings-com.vendor.newhelper").write_text(
+            "  Last ANR service:\n"
+            "ServiceRecord{dead u0 jp.konami.pesam/.OldService}\n"
+            "      ConnectionRecord{old}\n\n"
+            "  User 0 active services:\n"
+            "  * ServiceRecord{live u0 com.vendor.newhelper/.Worker}\n"
+            "      * Client AppBindRecord{abc ProcessRecord{abc 222:com.vendor.newhelper.runtime/u0a406}}\n"
+            "        ConnectionRecord{a1b2 u0 CR com.vendor.newhelper/.Worker:@aabb}\n"
+            "  Connection bindings to services:\n"
+            "  * ConnectionRecord{a1b2 u0 CR com.vendor.newhelper/.Worker:@aabb}\n")
         (self.root / "assistant-service").write_text("com.transsion.aivoiceassistant/.Voice\n")
         (self.root / "assistant-choice").write_text("com.transsion.aivoiceassistant/.Choose\n")
         self.command("settings", '''case "$*" in
@@ -586,7 +611,7 @@ esac''')
     echo '  Package [com.vendor.connected] (0):'
     echo '    User 0: installed=true enabled=0'
     echo '  Package [com.vendor.off] (0):'
-    echo '    User 0: installed=true enabled=3'
+    echo '    User 0: installed=true enabled=0'
     for app in late visible bound; do
       echo "  Package [com.example.$app] (0):"
       echo '    User 0: installed=true enabled=0'
@@ -600,8 +625,13 @@ esac''')
 esac''')
         self.run_hold("start-aggressive")
         self.wait_for((self.work / "prepared").exists)
-        self.assertIn("system software disabled=2 backgroundRestricted=1 unverified=0", (self.work / "report").read_text())
-        self.assertIn("launchers=1 dependencies=2 privileged=1", (self.work / "report").read_text())
+        report = (self.work / "report").read_text()
+        self.assertIn("system software disabled=2 backgroundRestricted=1 unverified=0", report)
+        self.assertIn("com.example.visible reason=launcher_or_unknown", report)
+        self.assertIn("com.example.bound reason=services_bound", report)
+        self.assertIn("com.vendor.connected reason=provider_in_use_or_unknown", report)
+        self.assertIn("com.vendor.privileged reason=privileged", report)
+        self.assertNotIn("com.vendor.off", report)
         self.assertEqual((self.root / "late").read_text().strip(), "ignore")
         self.assertEqual((self.root / "helper-state").read_text().strip(), "3")
         self.assertEqual((self.root / "vendor-state").read_text().strip(), "3")
@@ -623,6 +653,41 @@ esac''')
         self.assertNotIn("unexpected pm ", calls)
         self.assertEqual([line for line in calls.splitlines() if line.startswith("appops ")],
                          ["appops com.example.late ignore", "appops com.example.late default"])
+
+    def test_package_hold_leaves_state_alone_if_setup_window_ends_during_dependency_check(self):
+        self.work.mkdir()
+        (self.work / "live").write_text("10406 222 1 com.vendor.helper.runtime 120000\n")
+        (self.work / "plan").write_text("10406 com.vendor.helper system\n")
+        self.command("am", "echo 0")
+        self.command("cmd", "echo 'com.example.visible/.Home'")
+        asset = ASSET.with_name("prime-match-freeze.sh").read_text().replace("/proc/", str(self.root / "proc") + "/")
+        script = self.root / "setup-window.sh"
+        script.write_text(asset + """
+active() { return 0; }
+secure_voice_setting() { echo null; }
+package_states() { echo 'com.vendor.helper 0 0 0'; }
+service_clients() {
+  case "$1:$2" in 'com.vendor.helper:10406') ;; *) return 1 ;; esac
+  if [ "$WINDOW" = kickoff ]; then : > "$work/playing"
+  else echo '111.00 0' > proc/uptime; fi
+  echo background
+}
+providers_idle() { echo 'provider queried' >> calls; }
+set_package_state() { echo 'package changed' >> calls; }
+work="$1"
+freeze_store=store
+mkdir -p "$freeze_store"
+hold_optional_system_work
+""")
+        for state in ("deadline", "kickoff"):
+            with self.subTest(state=state):
+                (self.root / "proc/uptime").write_text("100.00 0\n")
+                result = subprocess.run([SHELL, str(script), str(self.work)], cwd=self.root,
+                                        env=dict(self.env, WINDOW=state), capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("checked=1 runningCandidates=1 windowEnded=1", result.stdout)
+                self.assertEqual(self.calls.read_text(), "")
+                self.assertFalse(list((self.root / "store").glob("pkg.*")))
 
     def test_start_acknowledges_even_while_android_package_lookup_is_blocked(self):
         self.env["WAIT_FOR_PLAN"] = "1"
