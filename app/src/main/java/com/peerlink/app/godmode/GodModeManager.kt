@@ -206,6 +206,9 @@ object GodModeManager {
     }.getOrDefault(PrimeMemoryAggression.AGGRESSIVE)
     fun setMemoryAggression(v: PrimeMemoryAggression) { prefs().edit().putString(KEY_MEMORY_AGGRESSION, v.name).apply() }
 
+    fun isMatchInternetHoldEnabled(): Boolean = Build.VERSION.SDK_INT >= 33 && prefs().getBoolean("prime_match_internet_hold", false)
+    fun setMatchInternetHoldEnabled(enabled: Boolean) { prefs().edit().putBoolean("prime_match_internet_hold", enabled).apply() }
+
     fun getGraphicsMode(): PrimeGraphicsMode = runCatching {
         PrimeGraphicsMode.valueOf(prefs().getString(KEY_GRAPHICS_MODE, PrimeGraphicsMode.AUTO.name)!!)
     }.getOrDefault(PrimeGraphicsMode.AUTO)
@@ -955,11 +958,25 @@ object GodModeManager {
     /** The room's explicit cleanup action can reconnect its already-paired local helper. */
     internal suspend fun connectForRoomCleanup(onStage: (String) -> Unit) = commandGate.withPermit {
         check(!deactivationRequested.get()) { "Prime is restoring phone settings. Try again when it finishes." }
-        if (PrimeClient.isAlive(timeoutMs = 350)) return@withPermit
+        val alive = PrimeClient.isAlive(timeoutMs = 350)
+        if (alive && (!isMatchInternetHoldEnabled() || PrimeClient.protocolVersion >= 7)) return@withPermit
         check(isPairingTrusted()) { "Pair this phone in Prime Mode to use RAM cleanup." }
         val active = AppState.isGodModeActive.get()
         check(!prefs().getBoolean(KEY_RESTORE_PENDING, false) || active) {
             "Open Prime Mode to restore the previous session’s phone settings."
+        }
+        if (alive) {
+            check(!PrimeGameplayTracker.isMatchProtected()) { "Finish the match before updating Prime network controls." }
+            onStage("Updating Prime network controls…")
+            check(PrimeClient.shutdown()) { "Prime could not restart its network controls." }
+            var stopped = false
+            repeat(10) {
+                if (!stopped) {
+                    delay(175)
+                    stopped = !PrimeClient.isAlive(timeoutMs = 250)
+                }
+            }
+            check(stopped) { "Prime is still shutting down. Try opening the room again." }
         }
         onStage("Connecting to Prime using your saved pairing…")
         check(ensurePrimeServerAlive(!isBootstrapped(), configureDebugging = false, onStage = onStage)) { _status.value }

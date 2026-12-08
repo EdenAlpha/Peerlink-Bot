@@ -74,6 +74,7 @@ long peerlink_reference_intro_drive(uintptr_t, bool);
 long peerlink_preview_probe(uintptr_t);
 void peerlink_preview_stop();
 void peerlink_preview_diagnostics(char *, size_t);
+bool peerlink_preview_ready_sent();
 int peerlink_game_thread_tid();
 int peerlink_halftime_menu_state(uintptr_t);
 bool peerlink_install_null_client_rhi(uintptr_t, bool);
@@ -1401,6 +1402,12 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeAdvanceMatc
         }
     }
     return peerlink_match_check_failed() ? -214 : g_match_stage;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeBeforeKickoff(
+        JNIEnv *, jobject, jlong base) {
+    return valid(base) && g_match_stage == 2 && g_user_sync_complete &&
+        peerlink_preview_ready_sent() ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnapshot(

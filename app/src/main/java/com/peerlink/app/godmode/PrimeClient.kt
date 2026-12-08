@@ -50,7 +50,7 @@ object PrimeClient {
         val response = request("__health__", timeoutMs) ?: return false
         val output = response.optString("output", "")
         val version = output.removePrefix("prime_ok_v").toIntOrNull() ?: 0
-        val alive = response.optBoolean("ok", false) && version in 2..6
+        val alive = response.optBoolean("ok", false) && version in 2..7
         protocolVersion = if (alive) version else 0
         return alive
     }

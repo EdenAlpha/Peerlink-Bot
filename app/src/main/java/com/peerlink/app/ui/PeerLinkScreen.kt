@@ -1596,6 +1596,7 @@ fun PrimeSetupScreen(
     var detailedRoomRecording by remember { mutableStateOf(BotHeapRecording.enabledForRooms(ctx)) }
     var instantVault by remember { mutableStateOf(GodModeManager.isInstantVaultEnabled()) }
     var memoryAggression by remember { mutableStateOf(GodModeManager.getMemoryAggression()) }
+    var matchInternetHold by remember { mutableStateOf(GodModeManager.isMatchInternetHoldEnabled()) }
     var graphicsMode by remember { mutableStateOf(GodModeManager.getGraphicsMode()) }
     var renderScale by remember { mutableStateOf(GodModeManager.getRenderScale()) }
     var targetFps by remember { mutableIntStateOf(GodModeManager.getTargetFps()) }
@@ -1910,6 +1911,12 @@ fun PrimeSetupScreen(
                         PrimeSwitchRow("Detailed room recording", "Save packet contents and CPU traces for the next room. Clear RAM and create room also records allocations.", detailedRoomRecording) {
                             detailedRoomRecording = it
                             BotHeapRecording.setEnabledForRooms(ctx, it)
+                        }
+                    }
+                    if (android.os.Build.VERSION.SDK_INT >= 33) {
+                        PrimeSwitchRow("Match-only internet", "Pause other apps’ internet after the bot confirms Ready in team setup.", matchInternetHold) {
+                            matchInternetHold = it
+                            GodModeManager.setMatchInternetHoldEnabled(it)
                         }
                     }
                     if (capabilities.processFreeze) {

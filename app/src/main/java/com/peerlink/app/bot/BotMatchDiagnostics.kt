@@ -8,6 +8,7 @@ import com.peerlink.app.core.PrimeGameplayTracker
 import com.peerlink.app.godmode.GodModeManager
 import com.peerlink.app.godmode.PrimeClient
 import com.peerlink.app.godmode.PrimeExecResult
+import com.peerlink.app.godmode.PrimeMatchNetwork
 import com.peerlink.app.godmode.PrimeMemoryAggression
 import java.io.File
 import java.nio.file.Files
@@ -149,6 +150,7 @@ internal object BotMatchDiagnostics {
             fun shell(cmd: String) = GodModeManager.runRoomAppHold(cmd)
             fun command(mode: String) = shell("[ -f '$path' ] && exec sh '$path' $mode $id $pid")
             var staged = false
+            var internetStarted = false
             try {
                 if (!shell("umask 077 && mkdir '$work'").ok) return@launch
                 for ((asset, name) in listOf("prime-room-packages.sh" to "selection.sh",
@@ -164,29 +166,63 @@ internal object BotMatchDiagnostics {
                     }
                 }
                 staged = true
+                if (!shell(": > '$work/kickoff-controls'").ok) return@launch
                 val aggressive = GodModeManager.getMemoryAggression() == PrimeMemoryAggression.AGGRESSIVE
+                val gameUid = if (GodModeManager.isMatchInternetHoldEnabled()) {
+                    runCatching { ctx.packageManager.getApplicationInfo("jp.konami.pesam", 0).uid }.getOrNull()
+                } else null
+                val internetReady = if (gameUid != null && PrimeClient.protocolVersion >= 7) {
+                    val apk = "'" + ctx.applicationInfo.sourceDir.replace("'", "'\\''") + "'"
+                    shell("printf '%s\\n' $apk > '$work/network-apk'").ok
+                } else false
+                if (GodModeManager.isMatchInternetHoldEnabled() && !internetReady) {
+                    record(ctx, room.reportId, "Match internet unavailable: Prime network controls were not ready")
+                }
                 val started = command(if (aggressive) "start-aggressive" else "start")
                 record(ctx, room.reportId, "Match app hold start pid=$pid exit=${started.exitCode} ${started.output.take(1000)}")
                 if (!started.ok && !command("renew").ok) return@launch
                 var prepared = false
+                var transitionStarted = false
                 var gameplayHoldStarted = false
                 while (isActive && cleanupRoom === room && EngineHost.roundEnd(pid) == null) {
                     val interval = if (prepared) 8_000L else 1_000L
-                    val startGameplayHold = if (aggressive && !gameplayHoldStarted) {
-                        withTimeoutOrNull(interval) { EngineHost.awaitGameplay(pid); true } == true
-                    } else {
-                        delay(interval)
-                        false
+                    val observeTransition = when {
+                        (aggressive || internetReady) && !transitionStarted ->
+                            withTimeoutOrNull(interval) { EngineHost.awaitKickoffTransition(pid); true } == true
+                        (aggressive || internetReady) && !gameplayHoldStarted -> {
+                            withTimeoutOrNull(interval) { EngineHost.awaitGameplay(pid) }
+                            false
+                        }
+                        else -> { delay(interval); false }
                     }
                     if (cleanupRoom !== room || EngineHost.roundEnd(pid) != null) break
-                    val lease = command(if (startGameplayHold) "playing" else "renew")
+                    val beforeKickoff = observeTransition && !EngineHost.isPitchLoaded(pid)
+                    val startGameplayHold = (aggressive || internetReady) && !gameplayHoldStarted && EngineHost.isPlaying(pid)
+                    if (observeTransition || startGameplayHold) transitionStarted = true
+                    val lease = command(when {
+                        startGameplayHold -> "playing"
+                        beforeKickoff -> "pre-kickoff"
+                        else -> "renew"
+                    })
                     if (!lease.ok) {
                         record(ctx, room.reportId, "Match app hold lease renewal failed pid=$pid")
                         break
                     }
                     if (startGameplayHold) {
                         gameplayHoldStarted = true
-                        record(ctx, room.reportId, "Aggressive process hold activated for playable match pid=$pid")
+                        if (aggressive) record(ctx, room.reportId, "Aggressive process hold activated for playable match pid=$pid")
+                        if (internetReady && !internetStarted)
+                            record(ctx, room.reportId, "Match internet hold skipped: the pitch loaded before Prime received the Ready signal")
+                    }
+                    if (beforeKickoff && !startGameplayHold) {
+                        record(ctx, room.reportId, "Team setup Ready accepted before kickoff pid=$pid")
+                        if (internetReady) {
+                            internetStarted = true
+                            val result = PrimeClient.executeQuiet(
+                                "${PrimeMatchNetwork.COMMAND}start $id $gameUid ${android.os.Process.myUid()}", 7_000,
+                            ) ?: "Match internet unavailable: Prime did not confirm the change"
+                            record(ctx, room.reportId, result)
+                        }
                     }
                     if (!prepared && lease.output.lineSequence().any { it == "prepared" }) {
                         record(ctx, room.reportId, "Initial match process pause finished pid=$pid")
@@ -196,6 +232,11 @@ internal object BotMatchDiagnostics {
             } finally {
                 withContext(NonCancellable) {
                     if (staged) {
+                        if (internetStarted) {
+                            val result = PrimeClient.executeQuiet("${PrimeMatchNetwork.COMMAND}stop $id", 7_000)
+                                ?: "Match internet restoration handed to the Prime watchdog"
+                            record(ctx, room.reportId, result)
+                        }
                         val finished = command("stop")
                         record(ctx, room.reportId, "Match app hold stop pid=$pid exit=${finished.exitCode}\n${finished.output}")
                         recoveryChecked.set(false)

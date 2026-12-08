@@ -86,6 +86,7 @@ object PrimeServer {
         })
 
         grantManagerSecureSettings()
+        PrimeMatchNetwork.onServerStart()
         log("PrimeServer listening (PID=${android.os.Process.myPid()})")
 
         while (!server.isClosed) {
@@ -376,9 +377,10 @@ object PrimeServer {
                 return
             }
 
-            val output = when (cmd) {
-                HEALTH_CMD -> "prime_ok_v6"
-                SHUTDOWN_CMD -> "prime_stopping"
+            val output = when {
+                cmd == HEALTH_CMD -> "prime_ok_v7"
+                cmd == SHUTDOWN_CMD -> "prime_stopping"
+                cmd.startsWith(PrimeMatchNetwork.COMMAND) -> PrimeMatchNetwork.command(cmd.removePrefix(PrimeMatchNetwork.COMMAND))
                 else -> runShell(cmd, req.optLong("timeoutMs", DEFAULT_CMD_TIMEOUT_MS).coerceIn(250L, 120_000L))
             }
             writer.println(JSONObject().apply {

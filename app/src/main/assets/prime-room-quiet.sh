@@ -48,8 +48,8 @@ remove_files() {
     "$work/worker" "$work/engine-start" "$work/hold.sh"
   rm -f "$work/selection.sh" "$work/package-freeze.sh" "$work/prepared" \
     "$work/live" "$work/native-jobs" "$work/pending" "$work/shared-states" \
-    "$work/playing" "$work/aggressive" "$work/system-candidates" "$work/held-packages" \
-    "$work/launchers" "$work/launchers.new" "$work"/check.*
+    "$work/playing" "$work/pre-kickoff" "$work/aggressive" "$work/system-candidates" "$work/held-packages" \
+    "$work/launchers" "$work/launchers.new" "$work/kickoff-controls" "$work/network-apk" "$work"/check.*
   rmdir "$work"
 }
 
@@ -333,7 +333,7 @@ freeze_processes() {
   active || return 0
   read -r now rest < /proc/uptime || return 1
   now=${now%.*}
-  if [ -f "$work/playing" ]; then
+  if [ -f "$work/playing" ] && { [ -f "$work/aggressive" ] || [ ! -f "$work/kickoff-controls" ]; }; then
     playing=1
     if [ "$assistant_checked" = 0 ]; then
       assistant_checked=1
@@ -376,6 +376,9 @@ freeze_processes() {
   : > "$work/pending" || return 1
   while read -r uid pid name state kind pkg; do
     active || break
+    if [ -f "$work/kickoff-controls" ] && [ ! -f "$work/playing" ]; then
+      case "$kind" in google|google-shared) continue ;; esac
+    fi
     start_ticks "$pid" || continue
     ticks=$process_start
     strict=0
@@ -500,7 +503,16 @@ freeze_processes() {
 }
 
 release() {
-  local pid ticks name second failed=0
+  local pid ticks name second failed=0 apk network_owner rest output
+  if [ -s "$work/network-apk" ] &&
+     read -r network_owner rest 2>/dev/null < /data/local/tmp/peerlink-match-network-v1/hold &&
+     [ "$network_owner" = "$lease_id" ]; then
+    IFS= read -r apk < "$work/network-apk"
+    output=$(CLASSPATH="$apk" timeout -k 1 6 app_process /system/bin \
+      com.peerlink.app.godmode.PrimeMatchNetwork stop "$lease_id" 2>&1)
+    printf '%s\n' "$output"
+    case "$output" in 'Match internet restored'*|'Match internet already restored') ;; *) failed=1 ;; esac
+  fi
   if [ "${owns_store:-0}" != 1 ] || [ -z "${boot_id:-}" ]; then
     while read -r pid ticks name; do
       start_ticks "$pid" && [ "$process_start" = "$ticks" ] || continue
@@ -596,19 +608,27 @@ case "$mode" in
     fi
     : > "$work/prepared"
     echo 'Initial match process pause complete'
+    google_kickoff_checked=0
     while active; do
       sleep 3
       active || break
       if [ -s "$work/plan" ] && live_processes; then
+        if [ "$google_kickoff_checked" = 0 ] && [ -n "$boot_id" ] &&
+           [ -f "$work/aggressive" ] && [ -f "$work/kickoff-controls" ] && [ -f "$work/pre-kickoff" ] &&
+           [ ! -e "$work/playing" ]; then
+          google_kickoff_checked=1
+          hold_optional_system_work google || echo 'Play services package hold unavailable at kickoff'
+        fi
         freeze_processes updated
         if [ -n "$boot_id" ]; then hold_native_jobs || echo 'Native job controls unavailable'; fi
       fi
     done
     ;;
-  renew|playing)
+  renew|pre-kickoff|playing)
     IFS= read -r engine_start 2>/dev/null < "$work/engine-start" &&
       worker_alive && active && renew || exit 1
     if [ "$mode" = playing ]; then : > "$work/playing" || exit 1; fi
+    if [ "$mode" = pre-kickoff ]; then : > "$work/pre-kickoff" || exit 1; fi
     if [ -f "$work/prepared" ]; then echo prepared; fi
     ;;
   stop)

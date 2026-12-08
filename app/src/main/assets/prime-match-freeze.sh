@@ -31,10 +31,10 @@ freeze_boot_id() {
 # Read all package states in one pass. Ignore historical settings from system
 # app updates; a disabled-by-default or previously disabled app must stay so.
 package_states() {
-  local android_user=$1 dump=$2 seconds=${3:-12}
-  dumpsys -t "$seconds" package packages > "$dump" || return 1
+  local android_user=$1 dump=$2 seconds=${3:-12} target=${4:-packages}
+  dumpsys -t "$seconds" package "$target" > "$dump" || return 1
   if grep -Eq "DUMP TIMEOUT|Permission Denial|TimeoutException" "$dump"; then return 1; fi
-  awk -v user="$android_user:" '
+  awk -v user="$android_user:" -v target="$target" '
     /^Packages:$/ { section=1; next }
     /^[^[:space:]]/ { section=0 }
     section && $1 == "Package" && $2 ~ /^\[/ {
@@ -51,8 +51,8 @@ package_states() {
         if ($i ~ /^(hidden|suspended|instant|quarantined)=true$/) excluded=1
         if ($i ~ /^enabled=[0-4]$/) state=substr($i,9)
       }
-      if ((pkg == "com.peerlink.app" || pkg == "com.peerlink.app.enginetest" ||
-           pkg == "com.peerlink.app.preview.enginetest") && installed) seen=1
+      if ((pkg == target || (target == "packages" && (pkg == "com.peerlink.app" ||
+           pkg == "com.peerlink.app.enginetest" || pkg == "com.peerlink.app.preview.enginetest"))) && installed) seen=1
       if (installed && state != "") print pkg, state, excluded, privileged
     }
     END { if (!seen) exit 1 }
@@ -144,36 +144,44 @@ set_background_mode() {
 # the pre-match pass and stop issuing them as soon as gameplay starts.
 package_hold_open() {
   local up rest
-  active && [ ! -e "$work/playing" ] && read -r up rest < /proc/uptime &&
-    [ "${up%.*}" -lt "$1" ]
+  active && read -r up rest < /proc/uptime && [ "${up%.*}" -lt "$1" ] || return 1
+  [ ! -e "$work/playing" ] || return 1
+  if [ "$2" = google ]; then [ -f "$work/pre-kickoff" ]; else [ ! -e "$work/pre-kickoff" ]; fi
 }
 
 # Focus first on running packages with a larger resident footprint. Changing
 # dormant packages and resource overlays cannot free a running process.
 hold_optional_system_work() {
   local user uid pkg kind rss modes state launcher selected voice mode clients up rest cutoff
+  local phase=${1:-setup} keep_google=0
   local disabled=0 limited=0 declined=0 checked=0 interrupted=0 eligible=0
+  if [ -f "$work/kickoff-controls" ]; then keep_google=1; fi
   read -r up rest < /proc/uptime || return 1
   cutoff=$((${up%.*} + 10))
   user=$(timeout 2 am get-current-user) || return 1
   case "$user" in ''|*[!0-9]*) return 1 ;; esac
-  awk '
+  awk -v phase="$phase" -v keep_google="$keep_google" '
     FILENAME == ARGV[1] {
       if ($1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/) rss[$1] += $5
       next
     }
-    $1 in rss && $3 ~ /^(app|system|google)$/ { print $0, rss[$1] }
+    phase == "google" { if ($3 == "google") print $0, rss[$1]+0; next }
+    $1 in rss && ($3 ~ /^(app|system)$/ || ($3 == "google" && !keep_google)) { print $0, rss[$1] }
   ' "$work/live" "$work/plan" | sort -k4,4nr > "$work/system-candidates" || return 1
   [ -s "$work/system-candidates" ] || return 0
   eligible=$(awk 'END {print NR}' "$work/system-candidates") || return 1
-  package_hold_open "$cutoff" || { echo 'Match package hold window ended before Android state checks'; return 0; }
+  package_hold_open "$cutoff" "$phase" || { echo 'Match package hold window ended before Android state checks'; return 0; }
   selected=$(secure_voice_setting "$user" assistant) || return 1
   voice=$(secure_voice_setting "$user" voice_interaction_service) || return 1
-  package_hold_open "$cutoff" || { echo 'Match package hold window ended before Android state checks'; return 0; }
-  modes=$(package_states "$user" "$freeze_store/dump" 3) || return 1
+  package_hold_open "$cutoff" "$phase" || { echo 'Match package hold window ended before Android state checks'; return 0; }
+  if [ "$phase" = google ]; then
+    modes=$(package_states "$user" "$freeze_store/dump" 3 com.google.android.gms) || return 1
+  else
+    modes=$(package_states "$user" "$freeze_store/dump" 3) || return 1
+  fi
   # Most Android builds can list all launcher components in one query.
   # Fall back to a per-package check if the output is incomplete or unknown.
-  if package_hold_open "$cutoff" && timeout 2 cmd package query-activities --components --user "$user" \
+  if [ "$phase" != google ] && package_hold_open "$cutoff" "$phase" && timeout 2 cmd package query-activities --components --user "$user" \
       -a android.intent.action.MAIN -c android.intent.category.LAUNCHER > "$work/launchers.new" &&
       awk -F/ '
         /^[A-Za-z][A-Za-z0-9_.]*\/[^[:space:]]+$/ { print $1; count++; next }
@@ -186,7 +194,7 @@ hold_optional_system_work() {
   fi
   rm -f "$work/launchers.new"
   while read -r uid pkg kind rss; do
-    if ! package_hold_open "$cutoff"; then interrupted=1; break; fi
+    if ! package_hold_open "$cutoff" "$phase"; then interrupted=1; break; fi
     checked=$((checked+1))
     case "$pkg" in ''|*[!A-Za-z0-9_.]*) continue ;; esac
     case "$pkg" in
@@ -222,18 +230,18 @@ hold_optional_system_work() {
       printf 'Match package kept active: %s reason=launcher_or_unknown\n' "$pkg"
       continue
     fi
-    if ! package_hold_open "$cutoff"; then interrupted=1; break; fi
+    if ! package_hold_open "$cutoff" "$phase"; then interrupted=1; break; fi
     clients=$(service_clients "$pkg" "$uid")
     if [ "$clients" != background ]; then
       printf 'Match package kept active: %s reason=services_%s\n' "$pkg" "$clients"
       continue
     fi
-    if ! package_hold_open "$cutoff"; then interrupted=1; break; fi
+    if ! package_hold_open "$cutoff" "$phase"; then interrupted=1; break; fi
     if ! providers_idle "$pkg"; then
       printf 'Match package kept active: %s reason=provider_in_use_or_unknown\n' "$pkg"
       continue
     fi
-    if ! package_hold_open "$cutoff"; then interrupted=1; break; fi
+    if ! package_hold_open "$cutoff" "$phase"; then interrupted=1; break; fi
     printf '%s %s %s\n' "$user" "$pkg" "$state" > "$freeze_store/new" &&
       mv -f "$freeze_store/new" "$freeze_store/pkg.$user.$pkg" || return 1
     if set_package_state "$user" "$pkg" disable-user; then
@@ -247,7 +255,7 @@ hold_optional_system_work() {
     # only to this same validated optional helper.
     mode=$(background_mode "$user" "$pkg") || { declined=$((declined+1)); continue; }
     case "$mode" in allow|default) ;; *) declined=$((declined+1)); continue ;; esac
-    if ! package_hold_open "$cutoff"; then interrupted=1; break; fi
+    if ! package_hold_open "$cutoff" "$phase"; then interrupted=1; break; fi
     printf '%s %s %s %s\n' "$user" "$uid" "$pkg" "$mode" > "$freeze_store/new" &&
       mv -f "$freeze_store/new" "$freeze_store/background.$user.$pkg" || return 1
     if set_background_mode "$user" "$pkg" ignore 0; then

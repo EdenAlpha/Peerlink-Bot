@@ -79,6 +79,7 @@ class BotEngineService : Service() {
     private var nextMemoryReclaim = 0L
     private var nextHostStall = 0L
     @Volatile private var enteredGameplay = false
+    private var kickoffTransitionReported = false
     private var diagnosticTask: ScheduledFuture<*>? = null
     private val connectionTrace = NativeConnectionTrace()
     private val messenger = Messenger(object : Handler(Looper.getMainLooper()) {
@@ -566,6 +567,14 @@ class BotEngineService : Service() {
                 "$reason (native stage $advance)"
             }
             val state = livePoll?.values?.let { observeSnapshot(it, SystemClock.elapsedRealtime()) } ?: snapshot()
+            if (!kickoffTransitionReported && !enteredGameplay && !state.matchConstructed &&
+                state.roundEnd == null && advance >= 2 && EngineRuntime.beforeKickoff()) {
+                observer?.let { recipient ->
+                    runCatching { recipient.send(Message.obtain(null, EngineProtocol.PRE_KICKOFF).apply {
+                        data = Bundle().apply { putInt("pid", Process.myPid()) }
+                    }) }.onSuccess { kickoffTransitionReported = true }
+                }
+            }
             if (!enteredGameplay && state.matchConstructed && state.simulationInputReady) {
                 if (reportedRoundEnd == null) {
                     val reserve = memoryReserveKiB

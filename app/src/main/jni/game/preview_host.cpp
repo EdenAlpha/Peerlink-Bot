@@ -641,6 +641,10 @@ extern "C" void peerlink_preview_stop() {
     if (!lock.manager) return;
     if (active.load() == 1) { restore(); active.store(0); }
 }
+extern "C" bool peerlink_preview_ready_sent() {
+    return sent.load(std::memory_order_acquire) != 0;
+}
+
 extern "C" void peerlink_preview_diagnostics(char *text, size_t size) {
     snprintf(text, size, "previewMenuState=%d previewMenuFlow=%d previewRequested=%d previewCurrentNil=%d previewManagerBusy=%u previewMenuRetries=%d previewContinueQueued=%d headlessPreviewInputsReady=%d headlessPreviewContinueQueued=%d previewProceedResult=%d headlessPreviewFinished=%d previewFinishResult=%d introProceedQueued=%d introFinished=%d visualStartEventQueued=%d referenceVisualStopRequested=%d referenceVisualStartQueued=%d previewCallbackActive=%d previewCallbackRestored=%d previewProbeDone=%d previewRequestTid=%d previewCallbackTid=%d",
         last_menu.load(), last_flow.load(), last_requested.load(), last_current.load(), last_busy.load(),

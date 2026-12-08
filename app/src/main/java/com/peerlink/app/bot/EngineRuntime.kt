@@ -531,6 +531,7 @@ internal object EngineRuntime {
     fun advanceMatch(controllerAllowed: Boolean): Int = onRuntime {
         if (base == 0L) -1 else nativeAdvanceMatch(base, controllerAllowed)
     }
+    fun beforeKickoff(): Boolean = onRuntime { base != 0L && nativeBeforeKickoff(base) }
     data class PlayingPoll(val stage: Int, val values: LongArray?)
     fun pollPlayingMatch(controllerAllowed: Boolean): PlayingPoll = onRuntime {
         val stage = advanceMatch(controllerAllowed)
@@ -656,6 +657,7 @@ internal object EngineRuntime {
     private external fun nativeSetupMatch(base: Long, peer: Long, squad: String, context: String, roomRules: String): Boolean
     private external fun nativeSnapshot(base: Long, passive: Boolean): LongArray
     private external fun nativeAdvanceMatch(base: Long, controllerAllowed: Boolean): Int
+    private external fun nativeBeforeKickoff(base: Long): Boolean
     private external fun nativeReleaseUnusedMemory(): Int
     private external fun nativeSetEagerMemoryRelease(eager: Boolean): Boolean
     private external fun nativeSetupMemoryGroups(baseline: Boolean, last: Boolean): String

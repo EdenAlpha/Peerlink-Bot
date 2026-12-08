@@ -26,6 +26,7 @@ object EngineHost {
     @Volatile private var lastRoundEnd: Pair<Int, RoomRoundEnd>? = null
     @Volatile private var pitchLoadedPid = 0
     private val playingEngine = MutableStateFlow(0)
+    private val kickoffTransitionEngine = MutableStateFlow(0)
     @Volatile private var checkResultPid = 0
     private var context: Context? = null
     @Volatile var enginePid = 0
@@ -51,6 +52,11 @@ object EngineHost {
                         lastRoundEnd = pid to it
                         lateForwards.clear()
                     }
+            } else if (message.what == EngineProtocol.PRE_KICKOFF) {
+                val pid = data.getInt("pid")
+                if (pid > 0 && pid == enginePid && stopRequestedAt == 0L && lastRoundEnd == null) {
+                    kickoffTransitionEngine.value = pid
+                }
             } else if (message.what == EngineProtocol.STATUS) {
                 if (data.getInt("pid") != enginePid || stopRequestedAt != 0L) return
                 val line = data.getString("status").orEmpty()
@@ -243,6 +249,7 @@ object EngineHost {
             lastRoundEnd = null
             pitchLoadedPid = 0
             playingEngine.value = 0
+            kickoffTransitionEngine.value = 0
             checkResultPid = 0
             engineStartedAt = System.currentTimeMillis()
             bind(owner)
@@ -373,6 +380,8 @@ object EngineHost {
 
     internal fun needsResultCheck(pid: Int) = pid > 0 && checkResultPid == pid
     internal fun isPitchLoaded(pid: Int) = pid > 0 && pitchLoadedPid == pid
+    internal fun isPlaying(pid: Int) = pid > 0 && playingEngine.value == pid
+    internal suspend fun awaitKickoffTransition(pid: Int) { kickoffTransitionEngine.first { it == pid && pid > 0 } }
     internal suspend fun awaitGameplay(pid: Int) { playingEngine.first { it == pid && pid > 0 } }
 
     internal fun roundEnd(pid: Int): RoomRoundEnd? = when {
@@ -456,6 +465,7 @@ internal object EngineProtocol {
     const val DIAGNOSTIC = 102
     const val ROUND_ENDED = 103
     const val CPU_WAIT = 104
+    const val PRE_KICKOFF = 105
 }
 
 data class EngineSnapshot(val values: LongArray) {
