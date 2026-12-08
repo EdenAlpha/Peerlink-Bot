@@ -49,7 +49,7 @@ remove_files() {
   rm -f "$work/selection.sh" "$work/package-freeze.sh" "$work/prepared" \
     "$work/live" "$work/native-jobs" "$work/pending" "$work/shared-states" \
     "$work/playing" "$work/pre-kickoff" "$work/aggressive" "$work/system-candidates" "$work/held-packages" \
-    "$work/launchers" "$work/launchers.new" "$work/kickoff-controls" "$work/network-apk" "$work"/check.*
+    "$work/activity-dump" "$work/kickoff-controls" "$work/network-apk" "$work"/check.*
   rmdir "$work"
 }
 
@@ -57,20 +57,29 @@ live_processes() {
   timeout -k 1 2 nice -n 10 ps -A -n -o UID,PID,PPID,NAME,RSS > "$work/live"
 }
 
+read_activity_dump() {
+  # Android's printf is an executable. A Play services dump can be larger
+  # than the kernel limit on one argument to it or any other executable.
+  dumpsys -t 2 activity "$@" > "$work/activity-dump" 2>&1 &&
+    ! grep -Eq 'DUMP TIMEOUT|Permission Denial|TimeoutException' "$work/activity-dump"
+}
+
 service_clients() {
-  local services
-  services=$(dumpsys -t 2 activity services "$1" 2>&1) || {
+  read_activity_dump services "$1" || {
     echo unavailable
     return
   }
   # An old service ANR can appear at the top of an otherwise empty dump. For a
   # package hold, a client on that package's dedicated UID can close with it.
-  printf '%s\n' "$services" | awk -v owner="${2:-}" -v game="${3:-}" '
+  awk -v owner="${2:-}" -v game="${3:-}" -v sharedPids="${4:-}" '
+    BEGIN {
+      n=split(sharedPids, ids, /[[:space:]]+/)
+      for (i=1; i<=n; i++) if (ids[i] ~ /^[0-9]+$/) owned[ids[i]]=1
+    }
     function finish_service() {
       if (connections && !clients) bound=1
       connections=clients=0
     }
-    /DUMP TIMEOUT|Permission Denial|TimeoutException/ { failed=1 }
     /^ACTIVITY MANAGER SERVICES / { header=1; next }
     /^  Last ANR service:/ { history=1; next }
     /^  Connection bindings to services:/ { history=0; finish_service(); summary=1; next }
@@ -91,9 +100,10 @@ service_clients() {
     /connections=[1-9][0-9]*/ { connections=1 }
     /Client AppBindRecord\{| -> ProcessRecord\{/ {
       clients++
-      uid=""
+      uid=pid=""
       for (i=1; i<=NF; i++) {
         if ($i !~ /^[0-9]+:.+\/u[0-9]+a[0-9]+[}]*$/) continue
+        pid=$i; sub(/:.*/, "", pid)
         uid=$i; sub(/^.*\/u/, "", uid); sub(/[}]+$/, "", uid)
         split(uid, parts, "a"); uid=parts[1]*100000+10000+parts[2]
         break
@@ -103,27 +113,26 @@ service_clients() {
         next
       }
       if ($0 ~ /jp[.]konami[.]pesam|com[.]peerlink[.]app/) matchClient=1
-      if (owner == "" || uid == "" || uid != owner) bound=1
+      if (owner == "" || uid == "" || uid != owner || (sharedPids != "" && !(pid in owned))) bound=1
     }
     END {
       finish_service()
-      if (!header || failed) print "unavailable"
+      if (!header) print "unavailable"
       else if (matchClient) print "match_connected"
       else if (bound) print "bound"
       else if (gameClient) print "game_service_connected"
       else print "background"
     }
-  '
+  ' "$work/activity-dump"
 }
 
 # A service binding can disconnect without killing its client. A registered
 # package dependency is different: Android may kill the dependent process
 # when the target package is disabled.
 match_package_dependency() {
-  local game_pid=$1 game_uid=$2 target=$3 processes
-  processes=$(dumpsys -t 2 activity processes jp.konami.pesam 2>&1) || return 2
-  printf '%s\n' "$processes" | awk -v pid="$game_pid" -v uid="$game_uid" -v pkg="$target" '
-    /DUMP TIMEOUT|Permission Denial|TimeoutException/ { failed=1 }
+  local game_pid=$1 game_uid=$2 target=$3
+  read_activity_dump processes jp.konami.pesam || return 2
+  awk -v pid="$game_pid" -v uid="$game_uid" -v pkg="$target" '
     $1 == "*APP*" || $1 == "*PERS*" {
       belongs=($2 == "UID" && $3 == uid)
       if (belongs && index($0, " " pid ":jp.konami.pesam/") > 0) game=1
@@ -134,17 +143,68 @@ match_package_dependency() {
       gsub(/[,}]/, " ")
       for (i=1; i<=NF; i++) if ($i == pkg) dependency=1
     }
-    END { if (!game || failed) exit 2; exit (dependency ? 1 : 0) }
-  '
+    END { if (!game) exit 2; exit (dependency ? 1 : 0) }
+  ' "$work/activity-dump"
+}
+
+# A package can be disabled independently of its shared UID. Only permit it
+# when no process hosts the target together with another package, and verify
+# Google processes by their package list rather than counting the entire UID.
+shared_package_processes() {
+  local pkg=$1 uid=$2
+  read_activity_dump processes "$pkg" || return 2
+  awk -v pkg="$pkg" -v uid="$uid" '
+    FILENAME == ARGV[1] {
+      if ($1 == uid && $2 ~ /^[0-9]+$/) {
+        live[$2]=1
+        if ($4 == pkg || index($4, pkg ":") == 1) expected[$2]=1
+      }
+      next
+    }
+    /^ACTIVITY MANAGER RUNNING PROCESSES / { header=1 }
+    $1 == "*APP*" || $1 == "*PERS*" {
+      pid=""
+      if ($2 == "UID" && $3 == uid) {
+        for (i=4; i<=NF; i++) if ($i ~ /^[1-9][0-9]*:/) { pid=$i; sub(/:.*/, "", pid); break }
+      }
+    }
+    pid != "" && $1 ~ /^packageList=\{/ {
+      sub(/^[[:space:]]*packageList=\{/, "")
+      if ($0 !~ /\}$/) { invalid=1; next }
+      gsub(/[,}]/, " ")
+      for (i=1; i<=NF; i++) if ($i == pkg) {
+        if (!(pid in live)) invalid=1
+        seen[pid]=1
+        if (NF != 1) cohosted=1
+        break
+      }
+    }
+    END {
+      if (!header || invalid) exit 2
+      for (pid in expected) if (!(pid in seen)) exit 2
+      if (cohosted) exit 1
+      for (pid in seen) print pid
+    }
+  ' "$work/live" "$work/activity-dump"
 }
 
 report_package_hold() {
+  local uid pkg kind pids count
   [ -s "$work/held-packages" ] || return 0
   if live_processes; then
     awk '
       FILENAME == ARGV[1] { if ($1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/) live[$1]++; next }
-      { printf "Match package hold readback: %s processesRemaining=%d\n", $2, live[$1] }
+      $3 != "google-shared" { printf "Match package hold readback: %s processesRemaining=%d\n", $2, live[$1] }
     ' "$work/live" "$work/held-packages"
+    while read -r uid pkg kind; do
+      [ "$kind" = google-shared ] || continue
+      if pids=$(shared_package_processes "$pkg" "$uid"); then
+        count=$(printf '%s\n' "$pids" | awk '/^[0-9]+$/ {count++} END {print count+0}')
+        printf 'Match package hold readback: %s processesRemaining=%s\n' "$pkg" "$count"
+      else
+        printf 'Match package hold readback unavailable: %s on a shared UID\n' "$pkg"
+      fi
+    done < "$work/held-packages"
   else
     echo 'Match package hold process readback unavailable'
   fi
@@ -152,23 +212,14 @@ report_package_hold() {
 }
 
 providers_idle() {
-  local providers
-  providers=$(dumpsys -t 2 activity providers "$1" 2>&1) || return 1
-  case "$providers" in
-    *"DUMP TIMEOUT"*|*"Permission Denial"*) return 1 ;;
-    *"ACTIVITY MANAGER CONTENT PROVIDERS"*)
-      # Android includes unrelated single-user providers in filtered dumps.
-      # Only the requested package's provider records can block its hold.
-      printf '%s\n' "$providers" | awk -v pkg="$1" '
-        target && /->|externals:|externals=/ { busy = 1 }
-        /ContentProviderRecord\{/ {
-          target = index($0, " " pkg "/") > 0
-          next
-        }
-        END { exit busy }
-      ' ;;
-    *) return 1 ;;
-  esac
+  read_activity_dump providers "$1" || return 1
+  # Android includes unrelated single-user providers in filtered dumps.
+  awk -v pkg="$1" '
+    /^ACTIVITY MANAGER CONTENT PROVIDERS/ { header=1 }
+    target && /->|externals:|externals=/ { busy=1 }
+    /ContentProviderRecord\{/ { target=index($0, " " pkg "/") > 0 }
+    END { exit (!header || busy) }
+  ' "$work/activity-dump"
 }
 
 google_clients_idle() {
@@ -241,10 +292,8 @@ managed_processes() {
 }
 
 private_app_process() {
-  local details
-  details=$(dumpsys -t 2 activity processes "$1" 2>/dev/null) || return 1
-  case "$details" in *"DUMP TIMEOUT"*|*"Permission Denial"*) return 1 ;; esac
-  printf '%s\n' "$details" | awk -v uid="$2" -v thread="$3:$4/" -v pkg="$1" -v query="${5:-owner}" '
+  read_activity_dump processes "$1" || return 1
+  awk -v uid="$2" -v thread="$3:$4/" -v pkg="$1" -v query="${5:-owner}" '
     $1 == "*APP*" || $1 == "*PERS*" {
       selected = ($1 == "*APP*" && $2 == "UID" && $3 == uid && index($0, " " thread) > 0)
     }
@@ -262,7 +311,7 @@ private_app_process() {
         print (frozen == "isFrozen=true" ? "1" : (pending ? "pending" : "0"))
       }
     }
-  '
+  ' "$work/activity-dump"
 }
 
 read_freezer() {
@@ -625,7 +674,7 @@ case "$mode" in
     fi
     if active; then
       if room_packages quiet-plan > "$work/plan"; then
-        awk 'NF == 3 {n[$3]++} END {printf "Match app checks cover apps=%d system=%d shared=%d google=%d\n", n["app"], n["system"], n["shared"], n["google"]+n["google-shared"]}' "$work/plan"
+        awk 'NF == 3 {n[$3]++} END {printf "Match app checks cover apps=%d system=%d shared=%d google=%d googleShared=%d\n", n["app"], n["system"], n["shared"], n["google"], n["google-shared"]}' "$work/plan"
         if live_processes && [ -f "$work/aggressive" ] && [ -n "$boot_id" ]; then
           hold_optional_system_work || echo 'Match optional system software setup incomplete'
           report_package_hold

@@ -153,7 +153,7 @@ package_hold_open() {
 # dormant packages and resource overlays cannot free a running process.
 hold_optional_system_work() {
   local user uid pkg kind rss modes state launcher selected voice mode clients up rest cutoff
-  local game_uid='' game_pid game_ticks dependency
+  local game_uid='' game_pid game_ticks dependency shared_pids
   local phase=${1:-setup} keep_google=0
   local disabled=0 limited=0 declined=0 checked=0 interrupted=0 eligible=0
   if [ -f "$work/kickoff-controls" ]; then keep_google=1; fi
@@ -166,34 +166,19 @@ hold_optional_system_work() {
       if ($1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/) rss[$1] += $5
       next
     }
-    phase == "google" { if ($3 == "google") print $0, rss[$1]+0; next }
+    phase == "google" { if ($3 ~ /^(google|google-shared)$/) print $0, rss[$1]+0; next }
     $1 in rss && ($3 ~ /^(app|system)$/ || ($3 == "google" && !keep_google)) { print $0, rss[$1] }
   ' "$work/live" "$work/plan" | sort -k4,4nr > "$work/system-candidates" || return 1
-  [ -s "$work/system-candidates" ] || return 0
+  if [ ! -s "$work/system-candidates" ]; then
+    [ "$phase" != google ] || echo 'Play services kept active: no eligible package for the match user'
+    return 0
+  fi
   eligible=$(awk 'END {print NR}' "$work/system-candidates") || return 1
   package_hold_open "$cutoff" "$phase" || { echo 'Match package hold window ended before Android state checks'; return 0; }
   selected=$(secure_voice_setting "$user" assistant) || return 1
   voice=$(secure_voice_setting "$user" voice_interaction_service) || return 1
-  package_hold_open "$cutoff" "$phase" || { echo 'Match package hold window ended before Android state checks'; return 0; }
-  if [ "$phase" = google ]; then
-    modes=$(package_states "$user" "$freeze_store/dump" 3 com.google.android.gms) || return 1
-  else
-    modes=$(package_states "$user" "$freeze_store/dump" 3) || return 1
-  fi
-  # Most Android builds can list all launcher components in one query.
-  # Fall back to a per-package check if the output is incomplete or unknown.
-  if [ "$phase" != google ] && package_hold_open "$cutoff" "$phase" && timeout 2 cmd package query-activities --components --user "$user" \
-      -a android.intent.action.MAIN -c android.intent.category.LAUNCHER > "$work/launchers.new" &&
-      awk -F/ '
-        /^[A-Za-z][A-Za-z0-9_.]*\/[^[:space:]]+$/ { print $1; count++; next }
-        NF { invalid=1 }
-        END { if (!count || invalid) exit 1 }
-      ' "$work/launchers.new" > "$work/launchers"; then
-    :
-  else
-    rm -f "$work/launchers"
-  fi
-  rm -f "$work/launchers.new"
+  # Inspect only the small set of live candidates. Full package and launcher
+  # dumps can exhaust the pre-kickoff budget before the first check begins.
   while read -r uid pkg kind rss; do
     if ! package_hold_open "$cutoff" "$phase"; then interrupted=1; break; fi
     checked=$((checked+1))
@@ -208,6 +193,10 @@ hold_optional_system_work() {
       system:android.*|system:com.android.*|system:com.google.android.*|system:com.google.mainline.*)
         printf 'Match package kept active: %s reason=platform_package\n' "$pkg"; continue ;;
     esac
+    if ! modes=$(package_states "$user" "$freeze_store/dump" 2 "$pkg"); then
+      printf 'Match package kept active: %s reason=package_state_unavailable\n' "$pkg"
+      continue
+    fi
     state=$(printf '%s\n' "$modes" | awk -v pkg="$pkg" '
       $1 == pkg && !$3 { print $2, $4; exit }
     ')
@@ -217,17 +206,13 @@ hold_optional_system_work() {
       0|1) ;;
       *) printf 'Match package kept active: %s reason=package_state_protected_or_unknown\n' "$pkg"; continue ;;
     esac
-    if [ "${2:-0}" = 1 ] && [ "$kind" != google ]; then
+    if [ "${2:-0}" = 1 ] && [ "$phase" != google ]; then
       printf 'Match package kept active: %s reason=privileged\n' "$pkg"
       continue
     fi
-    if [ -f "$work/launchers" ]; then
-      launcher=$(grep -Fx "$pkg" "$work/launchers")
-    else
-      launcher=$(timeout 2 cmd package query-activities --components --user "$user" -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$pkg") || launcher=unknown
-      [ "$launcher" != 'No activities found' ] || launcher=''
-    fi
-    if [ -n "$launcher" ]; then
+    if ! package_hold_open "$cutoff" "$phase"; then interrupted=1; break; fi
+    launcher=$(timeout 2 cmd package query-activities --components --user "$user" -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$pkg") || launcher=unknown
+    if [ "$launcher" != 'No activities found' ]; then
       printf 'Match package kept active: %s reason=launcher_or_unknown\n' "$pkg"
       continue
     fi
@@ -253,7 +238,18 @@ hold_optional_system_work() {
       esac
     fi
     if ! package_hold_open "$cutoff" "$phase"; then interrupted=1; break; fi
-    clients=$(service_clients "$pkg" "$uid" "$game_uid")
+    shared_pids=''
+    if [ "$kind" = google-shared ]; then
+      dependency=0
+      shared_pids=$(shared_package_processes "$pkg" "$uid") || dependency=$?
+      case "$dependency" in
+        0) shared_pids=" $shared_pids" ;;
+        1) echo 'Play services kept active: it hosts another package in the same process'; continue ;;
+        *) echo 'Play services kept active: shared UID process ownership could not be verified'; continue ;;
+      esac
+    fi
+    if ! package_hold_open "$cutoff" "$phase"; then interrupted=1; break; fi
+    clients=$(service_clients "$pkg" "$uid" "$game_uid" "$shared_pids")
     case "$clients" in
       background|game_service_connected) ;;
       *) printf 'Match package kept active: %s reason=services_%s\n' "$pkg" "$clients"; continue ;;
@@ -276,7 +272,7 @@ hold_optional_system_work() {
       if [ "$phase" = google ]; then held_game_pid=$game_pid; held_game_ticks=$game_ticks; fi
       disabled=$((disabled+1))
       printf 'Match optional system package disabled: %s\n' "$pkg"
-      printf '%s %s\n' "$uid" "$pkg" >> "$work/held-packages"
+      printf '%s %s %s\n' "$uid" "$pkg" "$kind" >> "$work/held-packages"
       continue
     fi
     printf 'Package disable unconfirmed: %s\n' "$pkg"

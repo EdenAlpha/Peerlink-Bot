@@ -598,7 +598,8 @@ esac''')
 esac''')
         dumpsys = self.root / "dumpsys"
         dumpsys.write_text(dumpsys.read_text().replace('case "$4" in', '''case "$4" in
-  packages)
+  packages|com.example.*|com.vendor.*|com.google.android.gms)
+    echo "$4" >> package-queries
     echo Packages:
     echo '  Package [com.peerlink.app] (0):'
     echo '    User 0: installed=true enabled=0'
@@ -627,6 +628,7 @@ esac''')
         self.run_hold("start-aggressive")
         self.wait_for((self.work / "prepared").exists)
         report = (self.work / "report").read_text()
+        self.assertNotIn("packages", (self.root / "package-queries").read_text().splitlines())
         self.assertIn("system software disabled=2 backgroundRestricted=1 unverified=0", report)
         self.assertIn("com.example.visible reason=launcher_or_unknown", report)
         self.assertIn("com.example.bound reason=services_bound", report)
@@ -660,7 +662,7 @@ esac''')
         (self.work / "live").write_text("10406 222 1 com.vendor.helper.runtime 120000\n")
         (self.work / "plan").write_text("10406 com.vendor.helper system\n")
         self.command("am", "echo 0")
-        self.command("cmd", "echo 'com.example.visible/.Home'")
+        self.command("cmd", "echo 'No activities found'")
         asset = ASSET.with_name("prime-match-freeze.sh").read_text().replace("/proc/", str(self.root / "proc") + "/")
         script = self.root / "setup-window.sh"
         script.write_text(asset + """
@@ -695,10 +697,19 @@ hold_optional_system_work
         package_script = ASSET.with_name("prime-match-freeze.sh").read_text().replace(
             "/data/local/tmp/peerlink-match-freeze-v1", str(store)).replace("/proc/", str(self.root / "proc") + "/")
         (self.root / "package-freeze.sh").write_text(package_script)
-        (self.root / "selection.sh").write_text('room_packages() { echo "10111 com.google.android.gms google"; }\n')
+        (self.root / "selection.sh").write_text('''room_packages() {
+  echo "10111 com.google.android.gms $(cat google-kind)"
+}
+''')
         (self.root / "kickoff-controls").touch()
         self.new_process(10569, 230, "jp.konami.pesam", adj=0)
         (self.root / "google-state").write_text("0\n")
+        (self.root / "service-details").write_text("    service details\n" * 10000)
+        self.command("ps", '''echo 'UID PID PPID NAME RSS'
+if [ "$(cat google-kind)" = google-shared ]; then echo '10111 231 1 com.example.sibling 4096'; fi
+if [ "$(cat google-state)" = 0 ]; then echo '10111 204 1 com.google.android.gms.runtime 4096'; fi
+cat new-processes
+''')
         self.command("am", 'case "$1" in get-current-user) echo 0 ;; *) exit 1 ;; esac')
         self.command("cmd", "[ \"$1 $2\" = 'package query-activities' ] || exit 1\necho 'No activities found'")
         self.command("settings", 'case "$*" in "get global boot_count") echo 17 ;; *) echo null ;; esac')
@@ -724,28 +735,50 @@ esac''')
     echo 'ACTIVITY MANAGER SERVICES (dumpsys activity services)'
     echo '  User 0 active services:'
     echo '  * ServiceRecord{a2 u0 com.google.android.gms/.Worker}'
+    cat service-details
+    echo '      * Client AppBindRecord{a3 ProcessRecord{b1 204:com.google.android.gms.runtime/u0a111}}'
+    echo '        ConnectionRecord{a4 u0 CR com.google.android.gms/.Worker:@a6}'
+    [ ! -f sibling-binding ] || cat sibling-binding
     echo '      * Client AppBindRecord{a3 ProcessRecord{a1 230:jp.konami.pesam/u0a569}}'
     echo '        ConnectionRecord{a4 u0 CR com.google.android.gms/.Worker:@a5}' ;;
+  'activity processes com.google.android.gms')
+    echo 'ACTIVITY MANAGER RUNNING PROCESSES (dumpsys activity processes)'
+    if [ "$(cat google-state)" = 0 ]; then
+      echo '  *APP* UID 10111 ProcessRecord{b1 204:com.google.android.gms.runtime/u0a111}'
+      echo "    packageList={$(cat google-packages)}"
+    fi ;;
   'activity providers com.google.android.gms')
     echo 'ACTIVITY MANAGER CONTENT PROVIDERS (dumpsys activity providers)'
     [ ! -f providers ] || cat providers ;;
   *) exit 1 ;;
 esac''')
         scenarios = (
-            ("package", "Android lists eFootball as a package dependent"),
-            ("provider", "reason=provider_in_use_or_unknown"),
-            ("service", "Match optional system package disabled: com.google.android.gms"),
+            ("package", "google", "Android lists eFootball as a package dependent"),
+            ("provider", "google-shared", "reason=provider_in_use_or_unknown"),
+            ("cohosted", "google-shared", "it hosts another package in the same process"),
+            ("sibling", "google-shared", "reason=services_bound"),
+            ("service", "google", "Match package hold readback: com.google.android.gms processesRemaining=0"),
+            ("service", "google-shared", "Match package hold readback: com.google.android.gms processesRemaining=0"),
         )
-        for index, (case, expected) in enumerate(scenarios):
-            with self.subTest(case=case):
+        for index, (case, kind, expected) in enumerate(scenarios):
+            with self.subTest(case=case, kind=kind):
                 self.id = f"1795981361637-0123456789{index:02x}"
                 self.work = self.root / f"peerlink-room-quiet-{self.id}"
+                (self.root / "google-kind").write_text(kind + "\n")
+                packages = "com.google.android.gms"
+                if case == "cohosted":
+                    packages += ", com.example.sibling"
+                (self.root / "google-packages").write_text(packages + "\n")
                 if case == "package":
                     (self.root / "package-dependencies").write_text("    packageDependencies={other, com.google.android.gms}\n")
                 if case == "provider":
                     (self.root / "providers").write_text(
                         "  * ContentProviderRecord{abc u0 com.google.android.gms/.Provider}\n"
                         "    Connections:\n      -> 230:jp.konami.pesam/u0a569 s1/1 u0/0\n")
+                if case == "sibling":
+                    (self.root / "sibling-binding").write_text(
+                        "      * Client AppBindRecord{a3 ProcessRecord{b2 231:com.example.sibling/u0a111}}\n"
+                        "        ConnectionRecord{a4 u0 CR com.google.android.gms/.Worker:@a7}\n")
                 self.run_hold("start-aggressive")
                 self.wait_for((self.work / "prepared").exists)
                 self.assertEqual((self.root / "google-state").read_text().strip(), "0")
@@ -753,14 +786,18 @@ esac''')
                 self.wait_for(lambda: expected in (self.work / "report").read_text())
                 if case == "service":
                     self.assertEqual((self.root / "google-state").read_text().strip(), "3")
-                    (self.root / "proc/230/stat").unlink()
-                    self.wait_for(lambda: not self.work.exists())
+                    if kind == "google-shared":
+                        (self.root / "proc/230/stat").unlink()
+                        self.wait_for(lambda: not self.work.exists())
+                    else:
+                        self.run_hold("stop")
                 else:
                     self.run_hold("stop")
                     self.wait_for(lambda: not self.work.exists())
                 self.assertEqual((self.root / "google-state").read_text().strip(), "0")
                 (self.root / "package-dependencies").unlink(missing_ok=True)
                 (self.root / "providers").unlink(missing_ok=True)
+                (self.root / "sibling-binding").unlink(missing_ok=True)
 
     def test_start_acknowledges_even_while_android_package_lookup_is_blocked(self):
         self.env["WAIT_FOR_PLAN"] = "1"
