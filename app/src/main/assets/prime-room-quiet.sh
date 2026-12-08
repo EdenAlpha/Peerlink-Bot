@@ -65,7 +65,7 @@ service_clients() {
   }
   # An old service ANR can appear at the top of an otherwise empty dump. For a
   # package hold, a client on that package's dedicated UID can close with it.
-  printf '%s\n' "$services" | awk -v owner="${2:-}" '
+  printf '%s\n' "$services" | awk -v owner="${2:-}" -v game="${3:-}" '
     function finish_service() {
       if (connections && !clients) bound=1
       connections=clients=0
@@ -90,7 +90,6 @@ service_clients() {
     }
     /connections=[1-9][0-9]*/ { connections=1 }
     /Client AppBindRecord\{| -> ProcessRecord\{/ {
-      if ($0 ~ /jp[.]konami[.]pesam|com[.]peerlink[.]app/) matchClient=1
       clients++
       uid=""
       for (i=1; i<=NF; i++) {
@@ -99,6 +98,11 @@ service_clients() {
         split(uid, parts, "a"); uid=parts[1]*100000+10000+parts[2]
         break
       }
+      if (game != "" && uid == game && $0 ~ /:jp[.]konami[.]pesam[:\/]/) {
+        gameClient=1
+        next
+      }
+      if ($0 ~ /jp[.]konami[.]pesam|com[.]peerlink[.]app/) matchClient=1
       if (owner == "" || uid == "" || uid != owner) bound=1
     }
     END {
@@ -106,9 +110,45 @@ service_clients() {
       if (!header || failed) print "unavailable"
       else if (matchClient) print "match_connected"
       else if (bound) print "bound"
+      else if (gameClient) print "game_service_connected"
       else print "background"
     }
   '
+}
+
+# A service binding can disconnect without killing its client. A registered
+# package dependency is different: Android may kill the dependent process
+# when the target package is disabled.
+match_package_dependency() {
+  local game_pid=$1 game_uid=$2 target=$3 processes
+  processes=$(dumpsys -t 2 activity processes jp.konami.pesam 2>&1) || return 2
+  printf '%s\n' "$processes" | awk -v pid="$game_pid" -v uid="$game_uid" -v pkg="$target" '
+    /DUMP TIMEOUT|Permission Denial|TimeoutException/ { failed=1 }
+    $1 == "*APP*" || $1 == "*PERS*" {
+      belongs=($2 == "UID" && $3 == uid)
+      if (belongs && index($0, " " pid ":jp.konami.pesam/") > 0) game=1
+    }
+    belongs && $1 ~ /^packageDependencies=\{/ {
+      sub(/^[[:space:]]*packageDependencies=\{/, "")
+      if ($0 !~ /\}$/) failed=1
+      gsub(/[,}]/, " ")
+      for (i=1; i<=NF; i++) if ($i == pkg) dependency=1
+    }
+    END { if (!game || failed) exit 2; exit (dependency ? 1 : 0) }
+  '
+}
+
+report_package_hold() {
+  [ -s "$work/held-packages" ] || return 0
+  if live_processes; then
+    awk '
+      FILENAME == ARGV[1] { if ($1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/) live[$1]++; next }
+      { printf "Match package hold readback: %s processesRemaining=%d\n", $2, live[$1] }
+    ' "$work/live" "$work/held-packages"
+  else
+    echo 'Match package hold process readback unavailable'
+  fi
+  : > "$work/held-packages"
 }
 
 providers_idle() {
@@ -588,16 +628,7 @@ case "$mode" in
         awk 'NF == 3 {n[$3]++} END {printf "Match app checks cover apps=%d system=%d shared=%d google=%d\n", n["app"], n["system"], n["shared"], n["google"]+n["google-shared"]}' "$work/plan"
         if live_processes && [ -f "$work/aggressive" ] && [ -n "$boot_id" ]; then
           hold_optional_system_work || echo 'Match optional system software setup incomplete'
-          if [ -s "$work/held-packages" ]; then
-            if live_processes; then
-              awk '
-                FILENAME == ARGV[1] { if ($1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/) live[$1]++; next }
-                { printf "Match package hold readback: %s processesRemaining=%d\n", $2, live[$1] }
-              ' "$work/live" "$work/held-packages"
-            else
-              echo 'Match package hold process readback unavailable'
-            fi
-          fi
+          report_package_hold
         fi
         freeze_processes initial
         if [ -n "$boot_id" ]; then hold_native_jobs || echo 'Native job controls unavailable'; fi
@@ -612,12 +643,18 @@ case "$mode" in
     while active; do
       sleep 3
       active || break
+      if [ -n "${held_game_pid:-}" ] &&
+         { ! start_ticks "$held_game_pid" || [ "$process_start" != "$held_game_ticks" ]; }; then
+        echo 'eFootball process ended while Play services was held; releasing match holds'
+        break
+      fi
       if [ -s "$work/plan" ] && live_processes; then
         if [ "$google_kickoff_checked" = 0 ] && [ -n "$boot_id" ] &&
            [ -f "$work/aggressive" ] && [ -f "$work/kickoff-controls" ] && [ -f "$work/pre-kickoff" ] &&
            [ ! -e "$work/playing" ]; then
           google_kickoff_checked=1
           hold_optional_system_work google || echo 'Play services package hold unavailable at kickoff'
+          report_package_hold
         fi
         freeze_processes updated
         if [ -n "$boot_id" ]; then hold_native_jobs || echo 'Native job controls unavailable'; fi

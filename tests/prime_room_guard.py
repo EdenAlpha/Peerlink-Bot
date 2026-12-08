@@ -165,7 +165,7 @@ esac
             stage = (f"umask 077\nmkdir '{self.work}' || exit 1\n"
                      f"cat > '{path}' <<'PEERLINK_ROOM_HOLD'\n" + self.script.read_text() +
                      "\nPEERLINK_ROOM_HOLD\n")
-            for name in ("package-freeze.sh", "selection.sh"):
+            for name in ("package-freeze.sh", "selection.sh", "kickoff-controls"):
                 if (self.root / name).exists():
                     stage += f"cp '{self.root/name}' '{self.work/name}' || exit 1\n"
             command = stage + run
@@ -186,7 +186,8 @@ esac
         deadline = time.monotonic() + 4
         while not condition():
             if time.monotonic() >= deadline:
-                self.fail(self.calls.read_text())
+                report = self.work / "report"
+                self.fail(self.calls.read_text() + (report.read_text() if report.exists() else ""))
             time.sleep(0.03)
 
     def start_hold(self):
@@ -688,6 +689,78 @@ hold_optional_system_work
                 self.assertIn("checked=1 runningCandidates=1 windowEnded=1", result.stdout)
                 self.assertEqual(self.calls.read_text(), "")
                 self.assertFalse(list((self.root / "store").glob("pkg.*")))
+
+    def test_play_services_hold_allows_game_service_binding_and_checks_hard_dependencies(self):
+        store = self.root / "package-store"
+        package_script = ASSET.with_name("prime-match-freeze.sh").read_text().replace(
+            "/data/local/tmp/peerlink-match-freeze-v1", str(store)).replace("/proc/", str(self.root / "proc") + "/")
+        (self.root / "package-freeze.sh").write_text(package_script)
+        (self.root / "selection.sh").write_text('room_packages() { echo "10111 com.google.android.gms google"; }\n')
+        (self.root / "kickoff-controls").touch()
+        self.new_process(10569, 230, "jp.konami.pesam", adj=0)
+        (self.root / "google-state").write_text("0\n")
+        self.command("am", 'case "$1" in get-current-user) echo 0 ;; *) exit 1 ;; esac')
+        self.command("cmd", "[ \"$1 $2\" = 'package query-activities' ] || exit 1\necho 'No activities found'")
+        self.command("settings", 'case "$*" in "get global boot_count") echo 17 ;; *) echo null ;; esac')
+        self.command("pm", '''case "$*" in
+  'list packages -U --user 0 jp.konami.pesam') echo 'package:jp.konami.pesam uid:10569' ;;
+  'disable-user --user 0 com.google.android.gms')
+    echo 3 > google-state; echo 'Package com.google.android.gms new state: disabled-user' ;;
+  'default-state --user 0 com.google.android.gms')
+    echo 0 > google-state; echo 'Package com.google.android.gms new state: default' ;;
+  *) exit 1 ;;
+esac''')
+        self.command("dumpsys", '''case "$3 $4 $5" in
+  'package packages '|'package com.google.android.gms ')
+    echo 'Packages:'
+    echo '  Package [com.peerlink.app] (0):'
+    echo '    User 0: installed=true enabled=0'
+    echo '  Package [com.google.android.gms] (0):'
+    echo "    User 0: installed=true enabled=$(cat google-state)" ;;
+  'activity processes jp.konami.pesam')
+    echo '  *APP* UID 10569 ProcessRecord{a1 230:jp.konami.pesam/u0a569}'
+    [ ! -f package-dependencies ] || cat package-dependencies ;;
+  'activity services com.google.android.gms')
+    echo 'ACTIVITY MANAGER SERVICES (dumpsys activity services)'
+    echo '  User 0 active services:'
+    echo '  * ServiceRecord{a2 u0 com.google.android.gms/.Worker}'
+    echo '      * Client AppBindRecord{a3 ProcessRecord{a1 230:jp.konami.pesam/u0a569}}'
+    echo '        ConnectionRecord{a4 u0 CR com.google.android.gms/.Worker:@a5}' ;;
+  'activity providers com.google.android.gms')
+    echo 'ACTIVITY MANAGER CONTENT PROVIDERS (dumpsys activity providers)'
+    [ ! -f providers ] || cat providers ;;
+  *) exit 1 ;;
+esac''')
+        scenarios = (
+            ("package", "Android lists eFootball as a package dependent"),
+            ("provider", "reason=provider_in_use_or_unknown"),
+            ("service", "Match optional system package disabled: com.google.android.gms"),
+        )
+        for index, (case, expected) in enumerate(scenarios):
+            with self.subTest(case=case):
+                self.id = f"1795981361637-0123456789{index:02x}"
+                self.work = self.root / f"peerlink-room-quiet-{self.id}"
+                if case == "package":
+                    (self.root / "package-dependencies").write_text("    packageDependencies={other, com.google.android.gms}\n")
+                if case == "provider":
+                    (self.root / "providers").write_text(
+                        "  * ContentProviderRecord{abc u0 com.google.android.gms/.Provider}\n"
+                        "    Connections:\n      -> 230:jp.konami.pesam/u0a569 s1/1 u0/0\n")
+                self.run_hold("start-aggressive")
+                self.wait_for((self.work / "prepared").exists)
+                self.assertEqual((self.root / "google-state").read_text().strip(), "0")
+                self.run_hold("pre-kickoff")
+                self.wait_for(lambda: expected in (self.work / "report").read_text())
+                if case == "service":
+                    self.assertEqual((self.root / "google-state").read_text().strip(), "3")
+                    (self.root / "proc/230/stat").unlink()
+                    self.wait_for(lambda: not self.work.exists())
+                else:
+                    self.run_hold("stop")
+                    self.wait_for(lambda: not self.work.exists())
+                self.assertEqual((self.root / "google-state").read_text().strip(), "0")
+                (self.root / "package-dependencies").unlink(missing_ok=True)
+                (self.root / "providers").unlink(missing_ok=True)
 
     def test_start_acknowledges_even_while_android_package_lookup_is_blocked(self):
         self.env["WAIT_FOR_PLAN"] = "1"

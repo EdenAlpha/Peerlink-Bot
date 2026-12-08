@@ -153,6 +153,7 @@ package_hold_open() {
 # dormant packages and resource overlays cannot free a running process.
 hold_optional_system_work() {
   local user uid pkg kind rss modes state launcher selected voice mode clients up rest cutoff
+  local game_uid='' game_pid game_ticks dependency
   local phase=${1:-setup} keep_google=0
   local disabled=0 limited=0 declined=0 checked=0 interrupted=0 eligible=0
   if [ -f "$work/kickoff-controls" ]; then keep_google=1; fi
@@ -231,20 +232,48 @@ hold_optional_system_work() {
       continue
     fi
     if ! package_hold_open "$cutoff" "$phase"; then interrupted=1; break; fi
-    clients=$(service_clients "$pkg" "$uid")
-    if [ "$clients" != background ]; then
-      printf 'Match package kept active: %s reason=services_%s\n' "$pkg" "$clients"
-      continue
+    if [ "$phase" = google ]; then
+      game_uid=$(timeout 2 pm list packages -U --user "$user" jp.konami.pesam | awk '
+        $1 == "package:jp.konami.pesam" && $2 ~ /^uid:[0-9]+$/ { print substr($2,5); exit }
+      ')
+      game_pid=$(awk -v uid="$game_uid" '
+        $1 == uid && $2 ~ /^[0-9]+$/ && $4 == "jp.konami.pesam" {print $2; exit}
+      ' "$work/live")
+      if [ -z "$game_pid" ] || ! start_ticks "$game_pid"; then
+        echo 'Play services kept active: eFootball process could not be verified'
+        continue
+      fi
+      game_ticks=$process_start
+      dependency=0
+      match_package_dependency "$game_pid" "$game_uid" "$pkg" || dependency=$?
+      case "$dependency" in
+        0) ;;
+        1) echo 'Play services kept active: Android lists eFootball as a package dependent'; continue ;;
+        *) echo 'Play services kept active: eFootball package dependencies could not be verified'; continue ;;
+      esac
     fi
+    if ! package_hold_open "$cutoff" "$phase"; then interrupted=1; break; fi
+    clients=$(service_clients "$pkg" "$uid" "$game_uid")
+    case "$clients" in
+      background|game_service_connected) ;;
+      *) printf 'Match package kept active: %s reason=services_%s\n' "$pkg" "$clients"; continue ;;
+    esac
     if ! package_hold_open "$cutoff" "$phase"; then interrupted=1; break; fi
     if ! providers_idle "$pkg"; then
       printf 'Match package kept active: %s reason=provider_in_use_or_unknown\n' "$pkg"
       continue
     fi
     if ! package_hold_open "$cutoff" "$phase"; then interrupted=1; break; fi
+    if [ "$phase" = google ]; then
+      start_ticks "$game_pid" && [ "$process_start" = "$game_ticks" ] || break
+      if [ "$clients" = game_service_connected ]; then
+        echo 'Play services hold proceeding with an eFootball service binding'
+      fi
+    fi
     printf '%s %s %s\n' "$user" "$pkg" "$state" > "$freeze_store/new" &&
       mv -f "$freeze_store/new" "$freeze_store/pkg.$user.$pkg" || return 1
     if set_package_state "$user" "$pkg" disable-user; then
+      if [ "$phase" = google ]; then held_game_pid=$game_pid; held_game_ticks=$game_ticks; fi
       disabled=$((disabled+1))
       printf 'Match optional system package disabled: %s\n' "$pkg"
       printf '%s %s\n' "$uid" "$pkg" >> "$work/held-packages"
