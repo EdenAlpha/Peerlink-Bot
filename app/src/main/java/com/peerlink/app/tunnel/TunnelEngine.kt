@@ -296,6 +296,17 @@ class TunnelEngine(
     private var tcpSelector: ReadinessSelector? = null
     private var ipv6UdpSelector: ReadinessSelector? = null
 
+    private val bindingForwarder = StunBindingForwarder(
+        prepare = { socket ->
+            if (!protectDatagramSocket(socket)) false else {
+                bindPassthroughDatagramSocket(socket)
+                true
+            }
+        },
+        running = isRunning::get,
+        opened = { keptPort -> AppState.appendLog("[STUN] Real Binding checks share one socket keptGamePort=$keptPort") },
+    )
+
     private val MTU = 1400
     private val BUFFER_SIZE = 65535
     private val TUNNEL_PORT = AppState.peerPort.get()
@@ -1789,6 +1800,7 @@ fun exactWifiUdpNetwork(): android.net.Network? {
             }
         } catch (_: Exception) {}
 
+        bindingForwarder.close()
         try { udpSelector?.close() } catch (_: Exception) {}
         try { tcpSelector?.close() } catch (_: Exception) {}
         try { ipv6UdpSelector?.close() } catch (_: Exception) {}
@@ -2854,10 +2866,16 @@ fun exactWifiUdpNetwork(): android.net.Network? {
             val payloadLen = length - payloadStart
             if (payloadLen <= 0) { AppState.passedThrough.incrementAndGet(); return }
             
-            val payload = ByteArray(payloadLen)
-            System.arraycopy(buffer, payloadStart, payload, 0, payloadLen)
-            
             val inet6Addr = Inet6Address.getByAddress(destAddr)
+            if (bridgeMode && BotMode.active && inet6Addr is Inet6Address &&
+                StunBindingForwarder.isRequest(buffer, payloadStart, payloadLen)) {
+                val selector = ipv6UdpSelector ?: return
+                bindingForwarder.send(InetSocketAddress(Inet6Address.getByAddress(null, srcAddr, -1), srcPort),
+                    InetSocketAddress(inet6Addr, destPort), buffer, payloadStart, payloadLen, selector)
+                AppState.passedThrough.incrementAndGet()
+                return
+            }
+            val payload = buffer.copyOfRange(payloadStart, payloadStart + payloadLen)
             val key = "${formatIpv6Address(srcAddr, 0)}:$srcPort->${formatIpv6Address(destAddr, 0)}:$destPort"
             
             var channel: DatagramChannel?
@@ -2911,7 +2929,12 @@ fun exactWifiUdpNetwork(): android.net.Network? {
                     
                     val channel = key.channel() as? DatagramChannel
                     if (channel == null || !channel.isOpen) { key.cancel(); continue }
-                    val ref = key.attachment() as? Ipv6FlowRef
+                    val attachment = key.attachment()
+                    if (attachment is StunBindingForwarder.Flow) {
+                        receiveBindingReply(key, attachment, readBuffer)
+                        continue
+                    }
+                    val ref = attachment as? Ipv6FlowRef
                     if (ref == null) { key.cancel(); continue }
                     
                     readBuffer.clear()
@@ -3189,6 +3212,15 @@ fun exactWifiUdpNetwork(): android.net.Network? {
                 val destIp = qp.destIp
                 val destPort = qp.destPort
                 val srcPort = qp.sourcePort
+                val payloadOffset = qp.headerLength + 8
+                val payloadLength = qp.totalLength - payloadOffset
+                if (payloadLength <= 0 || payloadOffset + payloadLength > qp.length) continue
+                if (bridgeMode && BotMode.active && StunBindingForwarder.isRequest(qp.data, payloadOffset, payloadLength)) {
+                    bindingForwarder.send(InetSocketAddress(InetAddress.getByAddress(qp.sourceIpBytes), srcPort),
+                        InetSocketAddress(InetAddress.getByAddress(qp.destIpBytes), destPort),
+                        qp.data, payloadOffset, payloadLength, selector)
+                    continue
+                }
                 val key = "${qp.sourceIp}:$srcPort->$destIp:$destPort"
                 var channel = synchronized(udpChannelCacheLock) { udpChannelCache[key] }
                 if (channel == null || !channel.isOpen) {
@@ -3211,11 +3243,7 @@ fun exactWifiUdpNetwork(): android.net.Network? {
                         throw e
                     }
                 }
-                val payloadOffset = qp.headerLength + 8
-                val payloadLength = qp.totalLength - payloadOffset
-                if (payloadLength > 0 && payloadOffset + payloadLength <= qp.length) {
-                    channel?.write(ByteBuffer.wrap(qp.data, payloadOffset, payloadLength))
-                }
+                channel?.write(ByteBuffer.wrap(qp.data, payloadOffset, payloadLength))
             } catch (e: Exception) {
                 if (isRunning.get()) debugLog("UDP-OUT", "Error: ${e.message}")
             } finally {
@@ -3224,6 +3252,30 @@ fun exactWifiUdpNetwork(): android.net.Network? {
                 udpTcpPacketPool.release(qp)
             }
         }
+    }
+
+    private fun receiveBindingReply(key: SelectionKey, flow: StunBindingForwarder.Flow, buffer: ByteBuffer) {
+        buffer.clear()
+        val server = try {
+            flow.channel.receive(buffer) as? InetSocketAddress ?: return
+        } catch (_: PortUnreachableException) {
+            return
+        } catch (_: Exception) {
+            key.cancel()
+            flow.channel.closeQuietly()
+            return
+        }
+        val payload = ByteArray(buffer.position())
+        buffer.flip()
+        buffer.get(payload)
+        if (!flow.accepts(server, payload)) return
+        val client = flow.client
+        val ipv6 = client.address is Inet6Address
+        val packet = if (ipv6) buildIpv6UdpPacket(server.address.address, client.address.address, server.port, client.port, payload)
+            else buildUdpIpPacket(server.address.address, client.address.address, server.port, client.port, payload, payload.size)
+        PassthroughRecorder.recordRx(packet, packet.size)
+        if (!ipv6 && strategicBlockReasonRx(server.address.address, server.port, payload) != null) return
+        offerToDevice(packet, packet.size, "STUN-UDP-PASS")
     }
 
     private fun udpInputLoop() {
@@ -3245,7 +3297,12 @@ fun exactWifiUdpNetwork(): android.net.Network? {
                     
                     val channel = key.channel() as? DatagramChannel
                     if (channel == null || !channel.isOpen) { key.cancel(); continue }
-                    val ref = key.attachment() as? UdpFlowRef
+                    val attachment = key.attachment()
+                    if (attachment is StunBindingForwarder.Flow) {
+                        receiveBindingReply(key, attachment, readBuffer)
+                        continue
+                    }
+                    val ref = attachment as? UdpFlowRef
                     if (ref == null) { key.cancel(); continue }
                     
                     readBuffer.clear()
