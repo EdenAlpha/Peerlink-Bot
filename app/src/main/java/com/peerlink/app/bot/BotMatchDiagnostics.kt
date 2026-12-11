@@ -401,8 +401,8 @@ internal object BotMatchDiagnostics {
             return BotPerfetto.start(key, config)
 
         val pid = recording.pid
-        val probe = """[ "$(tr '\000' '\n' < /proc/$pid/cmdline | head -n 1)" = '${ctx.packageName}:botengine' ] && perfetto --query | grep -Fq 'linux.perf'"""
-        if (!BotPerfetto.shell(probe, 3_000).ok) {
+        val probe = """perfetto --query | grep -Fq 'linux.perf' && [ "$(tr '\000' '\n' < /proc/$pid/cmdline | head -n 1)" = '${ctx.packageName}:botengine' ]"""
+        if (!runCatching { BotPerfetto.shell(probe, 3_000).ok }.getOrDefault(false)) {
             record(ctx, recording.id, "CPU callstacks unavailable pid=$pid sourceOrIdentityUnverified=1")
             return BotPerfetto.start(key, config)
         }
