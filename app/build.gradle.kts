@@ -29,7 +29,7 @@ android {
         applicationId = "com.peerlink.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = if (alternateEngineTestId) 115 else 104
+        versionCode = if (alternateEngineTestId) 116 else 104
         versionName = "5.0.100"
         buildConfigField("boolean", "UPDATED_ENGINE_ROOM_LAB", "false")
         buildConfigField("boolean", "NATURAL_HALFTIME_TEST", "false")
@@ -75,7 +75,7 @@ android {
                 buildConfigField("boolean", "UPDATED_ENGINE_ROOM_LAB", "true")
                 buildConfigField("boolean", "NATURAL_HALFTIME_TEST", naturalHalftimeTest.toString())
                 applicationIdSuffix = if (alternateEngineTestId) ".preview.enginetest" else ".enginetest"
-                versionNameSuffix = if (alternateEngineTestId) "-preview.12" else "-engine-test"
+                versionNameSuffix = if (alternateEngineTestId) "-preview.13" else "-engine-test"
                 resValue("string", "app_displayed_name", if (alternateEngineTestId) "PeerLink Preview" else "PeerLink Test")
             }
         }

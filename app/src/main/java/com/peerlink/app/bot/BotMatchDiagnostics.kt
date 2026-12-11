@@ -60,14 +60,27 @@ internal object BotMatchDiagnostics {
         }.onFailure { AppState.appendLog("[BOT-DIAGNOSTICS] Could not save the report: ${it.javaClass.simpleName}") }
     }
 
-    fun gameExitReport(): String? {
-        if (android.os.Build.VERSION.SDK_INT < 30 || !PrimeClient.isAlive(timeoutMs = 500)) return null
+    fun gameExitReport(ctx: Context): String? {
+        if (android.os.Build.VERSION.SDK_INT < 30) return null
+        if (!PrimeClient.isAlive(timeoutMs = 500))
+            return "Prime was unavailable at export. Activate Prime and export match logs again to read Android's retained game crash records."
         val queriedAt = System.currentTimeMillis()
         val reply = BotPerfetto.shell("dumpsys -t 3 activity exit-info jp.konami.pesam", 5_000)
         return buildString {
             appendLine("Android exit history for eFootball. Match the timestamps to the room.")
             appendLine("queriedAtMs=$queriedAt exit=${reply.exitCode}")
             appendLine(reply.output.take(32 * 1024).ifBlank { "Android returned no exit history." })
+            val crash = if (reply.ok) GameNativeExit.latest(reply.output) else null
+            if (crash != null) {
+                appendLine("\nMost recent retained eFootball native crash. This can belong to an earlier room.")
+                appendLine("Game PID ${crash.pid}, device time ${crash.time}")
+                val excerpt = runCatching {
+                    val script = ctx.assets.open("game-crash-excerpt.sh").bufferedReader().use { it.readText() }
+                    GodModeManager.readGameCrashExcerpt(crash.excerptCommand(script))
+                }.getOrNull()
+                appendLine(excerpt?.takeIf { it.ok }?.output?.takeIf { it.isNotBlank() }
+                    ?: "Android's saved crash details could not be read.")
+            }
         }
     }
 

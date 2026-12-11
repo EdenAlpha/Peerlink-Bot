@@ -1191,6 +1191,9 @@ object GodModeManager {
     internal fun readRoomCpuUsage(command: String): PrimeExecResult =
         executePrimeShellChecked(command, 12_000, quiet = true)
 
+    internal fun readGameCrashExcerpt(command: String): PrimeExecResult =
+        executePrimeShellChecked(command, 12_000, quiet = true)
+
     internal fun lastRamReport(): String = prefs().getString("prime_last_ram_report", "").orEmpty()
     internal fun lastSystemReclaim(): String = prefs().getString("prime_last_system_reclaim", "").orEmpty()
     private val systemReclaimRunning = AtomicBoolean(false)
