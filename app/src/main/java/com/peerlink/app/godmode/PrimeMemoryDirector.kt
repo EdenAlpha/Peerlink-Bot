@@ -90,8 +90,13 @@ class PrimeMemoryDirector(
         }
     }
 
-    suspend fun stop(): Boolean {
+    suspend fun pauseMonitoring() {
         job?.cancelAndJoin(); job = null
+        _snapshot.value = _snapshot.value.copy(running = false)
+    }
+
+    suspend fun stop(): Boolean {
+        pauseMonitoring()
         // Wait for an in-flight freeze before undoing it, otherwise it can finish after stop.
         if (gameVaulted) {
             val restored = execute("am unfreeze --sticky $GAME")
@@ -113,7 +118,7 @@ class PrimeMemoryDirector(
     }
 
     private suspend fun tick() {
-        if (gameUid <= 0) return
+        if (gameUid <= 0 || !AppState.primeServerAlive) return
         val now = System.currentTimeMillis()
         // Bot rooms have a local transport and can be active without any normal peer UDP.
         val matchProtected = BotMode.active || PrimeGameplayTracker.isMatchProtected(now)

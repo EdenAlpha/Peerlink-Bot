@@ -7,7 +7,6 @@ import android.os.Build
 import android.provider.Settings
 import com.peerlink.app.core.AppState
 import com.peerlink.app.godmode.AdbConnectClient
-import com.peerlink.app.godmode.PeerLinkAdbManager
 import com.peerlink.app.godmode.PrimeClient
 import io.github.muntashirakon.adb.AdbPairingRequiredException
 import kotlinx.coroutines.CancellationException
@@ -16,15 +15,22 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.ConnectException
 import javax.net.ssl.SSLProtocolException
 
 class PrimeShizukuBootstrapEngine(private val context: Context) {
+    private companion object {
+        val launchLock = Mutex()
+    }
+
     sealed class Result {
         data class Success(val port: Int) : Result()
-        data class Failure(val reason: String, val throwable: Throwable? = null) : Result()
+        data class Failure(val reason: String, val throwable: Throwable? = null,
+                           val pairingRejectedPort: Int = 0) : Result()
     }
 
     suspend fun start(
@@ -35,13 +41,23 @@ class PrimeShizukuBootstrapEngine(private val context: Context) {
         configureDebugging: Boolean = true,
         onStage: (String) -> Unit = {},
     ): Result = withContext(Dispatchers.IO) {
+        launchLock.withLock {
+            if (PrimeClient.isAlive(timeoutMs = 350)) return@withLock Result.Success(0)
+            startWithDebugging(needBootstrap, cachedPort, discoverTimeoutMs, advertisedPorts, configureDebugging, onStage)
+        }
+    }
+
+    private suspend fun startWithDebugging(
+        needBootstrap: Boolean, cachedPort: Int, discoverTimeoutMs: Long, advertisedPorts: StateFlow<Int>?,
+        configureDebugging: Boolean, onStage: (String) -> Unit,
+    ): Result {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            return@withContext Result.Failure("Wireless debugging requires Android 11 or later")
+            return Result.Failure("Wireless debugging requires Android 11 or later")
         }
         var stage = "Finding this phone's Wireless debugging connection"
         fun report(value: String) { stage = value; onStage(value) }
         if (needBootstrap) AppState.appendLog("[PRIME-ADB] first-time bootstrap start")
-        try {
+        return try {
             withTimeoutOrNull(maxOf(45_000L, discoverTimeoutMs + 25_000L)) {
                 if (configureDebugging && context.checkSelfPermission(WRITE_SECURE_SETTINGS) ==
                     PackageManager.PERMISSION_GRANTED) {
@@ -115,7 +131,6 @@ class PrimeShizukuBootstrapEngine(private val context: Context) {
     }
 
     private suspend fun startOnPort(port: Int): Result {
-        PeerLinkAdbManager.resetInstance(context)
         val client = AdbConnectClient(context)
         return try {
             try {
@@ -124,10 +139,9 @@ class PrimeShizukuBootstrapEngine(private val context: Context) {
                 throw cancelled
             } catch (error: ConnectException) {
                 return Result.Failure("Cannot connect to Wireless debugging port $port: ${error.message}", error)
-            } catch (error: SSLProtocolException) {
-                return Result.Failure("Prime pairing is required before activation (${error.message})", error)
             } catch (error: AdbPairingRequiredException) {
-                return Result.Failure("Prime pairing is required before activation (${error.message})", error)
+                return Result.Failure("Wireless debugging declined the saved connection. Check PeerLink in Paired devices or pair this phone again.",
+                    error, pairingRejectedPort = port)
             }
             AppState.appendLog("[PRIME-ADB] connect 127.0.0.1:$port")
             val outcome = client.runStarter(PrimeShizukuStarter.internalCommand(context))
@@ -139,13 +153,13 @@ class PrimeShizukuBootstrapEngine(private val context: Context) {
                 it.contains("fatal:") || it.contains("CANNOT LINK EXECUTABLE")
             }
             when {
-                output.contains("info: peerlink_starter exit with 0") || engineAlive() -> Result.Success(port)
+                engineAlive(if (output.contains("info: peerlink_starter exit with 0")) 25_000L else 4_000L) -> Result.Success(port)
                 fatal != null -> Result.Failure("Prime starter failed: $fatal")
                 outcome.complete && outcome.exitCode != null && outcome.exitCode != 0 ->
                     Result.Failure("Prime starter exited ${outcome.exitCode}")
                 else -> Result.Failure(
                     if (output.isBlank()) "Prime launcher produced no starter output"
-                    else "Prime starter did not exit cleanly"
+                    else "The Prime launcher ran, but its local helper did not answer"
                 )
             }
         } finally {
@@ -155,19 +169,26 @@ class PrimeShizukuBootstrapEngine(private val context: Context) {
 
     private fun describeAdbError(error: Throwable, stage: String): String = when (error) {
         is ConnectException -> "Cannot connect to Wireless debugging: ${error.message}"
-        is SSLProtocolException, is AdbPairingRequiredException ->
-            "Prime pairing is required before activation (${error.message})"
-        else -> "ADB start failed: ${error.javaClass.simpleName}: ${error.message} ($stage)"
+        is SSLProtocolException -> "Wireless debugging could not complete the secure connection. Retry with Wi-Fi and Wireless debugging on."
+        else -> "Wireless debugging connection failed during $stage (${error.message ?: error.javaClass.simpleName})."
     }
 
-    private suspend fun engineAlive(): Boolean {
-        repeat(16) {
-            if (PrimeClient.isAlive(timeoutMs = 800)) return true
-            delay(250L)
-        }
-        return false
-    }
+    private suspend fun engineAlive(waitMs: Long = 4_000L): Boolean =
+        withTimeoutOrNull(waitMs) {
+            while (!PrimeClient.isAlive(timeoutMs = 800)) {
+                delay(250L)
+            }
+            true
+        } ?: false
 }
 
 internal suspend fun awaitLocalDebugPort(ports: StateFlow<Int>, timeoutMs: Long, listening: (Int) -> Boolean): Int =
-    withTimeoutOrNull(timeoutMs) { ports.first { it in 1..65535 && listening(it) } } ?: 0
+    withTimeoutOrNull(timeoutMs) {
+        var port: Int
+        do {
+            port = ports.first { it in 1..65535 }
+            if (listening(port) && ports.value == port) break
+            delay(250L)
+        } while (true)
+        port
+    } ?: 0

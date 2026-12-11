@@ -54,6 +54,10 @@ class PrimeAutoTuner(
         job = scope.launch {
             var captureRunning = false
             while (isActive) {
+                if (!AppState.primeServerAlive) {
+                    delay(3_000L)
+                    continue
+                }
                 try {
                     val active = gameForeground() || PrimeGameplayTracker.isMatchProtected()
                     val caps = capabilities()
@@ -82,9 +86,13 @@ class PrimeAutoTuner(
         }
     }
 
-    suspend fun stop() {
+    suspend fun pauseMonitoring() {
         job?.cancelAndJoin()
         job = null
+    }
+
+    suspend fun stop() {
+        pauseMonitoring()
         execute("dumpsys SurfaceFlinger --timestats -disable")
     }
 

@@ -109,8 +109,9 @@ class BootReceiver : BroadcastReceiver() {
                     AppState.appendLog("[BOOT      ] Prime engine auto-started via 127.0.0.1:${result.port}")
                     GodModeManager.onEngineAutoStarted(context)
                 } else {
-                    val reason = (result as? PrimeShizukuBootstrapEngine.Result.Failure)?.reason
-                    AppState.appendLog("[BOOT      ] Prime auto-start not completed${reason?.let { ": $it" } ?: ""}")
+                    val failure = result as PrimeShizukuBootstrapEngine.Result.Failure
+                    if (failure.pairingRejectedPort != 0) GodModeManager.onAdbPairingRejected(failure.pairingRejectedPort)
+                    AppState.appendLog("[BOOT      ] Prime auto-start not completed: ${failure.reason}")
                 }
             } catch (error: Exception) {
                 AppState.appendLog("[BOOT      ] Prime auto-start failed: ${error.message}")

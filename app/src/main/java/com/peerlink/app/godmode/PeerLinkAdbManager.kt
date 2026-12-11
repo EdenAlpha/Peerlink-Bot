@@ -10,45 +10,13 @@ import java.security.PrivateKey
 import java.security.cert.Certificate
 
 /**
- * PeerLinkAdbManager — bridges libadb-android with our AdbKeyManager.
- *
- * SINGLETON NOTE: After pair() completes, the internal libadb state is dirty.
- * Always call resetInstance() before using connect() on a fresh session —
- * especially during bootstrap (immediately after pairing).
+ * Each ADB operation owns its connection and uses the install's saved key.
  */
-class PeerLinkAdbManager private constructor(context: Context) :
+class PeerLinkAdbManager(context: Context) :
     AbsAdbConnectionManager() {
 
     companion object {
         private const val TAG = "PeerLinkAdbManager"
-
-        @Volatile private var INSTANCE: PeerLinkAdbManager? = null
-
-        fun getInstance(context: Context): PeerLinkAdbManager {
-            return INSTANCE ?: synchronized(this) {
-                INSTANCE ?: PeerLinkAdbManager(context.applicationContext).also {
-                    INSTANCE = it
-                }
-            }
-        }
-
-        /**
-         * Destroys the current singleton and creates a fresh one.
-         *
-         * MUST be called before connect() when the previous operation was pair().
-         * libadb-android's AbsAdbConnectionManager holds internal TLS/stream state
-         * from the pairing session — reusing it for connect() silently fails.
-         *
-         * Called by GodModeManager before bootstrap connect.
-         */
-        fun resetInstance(context: Context): PeerLinkAdbManager {
-            synchronized(this) {
-                try { INSTANCE?.disconnect() } catch (_: Exception) {}
-                INSTANCE = null
-                Log.i(TAG, "Singleton reset — fresh instance created for connect")
-            }
-            return getInstance(context)
-        }
 
         /**
          * Install Conscrypt as the first security provider.

@@ -1648,8 +1648,11 @@ fun PrimeSetupScreen(
         }
     }
     val (heroLabel, heroColor) = when {
+        isActive && !snap.primeServerAlive -> "Prime engine offline" to PL.gold
         isActive -> "Prime Mode Active" to PL.green
-        state == GodModeManager.State.PAIRED_IDLE && snap.bootstrapped -> "Prime Mode Ready" to PL.green
+        state == GodModeManager.State.PAIRED_IDLE && snap.restorePending -> "Phone settings awaiting restore" to PL.gold
+        state == GodModeManager.State.PAIRED_IDLE && snap.bootstrapped -> if (snap.primeServerAlive)
+            "Prime Mode Ready" to PL.green else "Prime engine offline" to PL.gold
         state == GodModeManager.State.PAIRED_IDLE -> "Paired — bootstrap pending" to PL.gold
         pairingBusy -> "Pairing in progress" to PL.indigo
         activationBusy -> "Starting Prime Mode" to PL.indigo
@@ -1680,12 +1683,13 @@ fun PrimeSetupScreen(
                         }
                         Box(Modifier.size(8.dp).clip(CircleShape).background(heroColor))
                     }
-                    Text(if (isActive) "Ready for your match." else if (isPaired) "Your controls, ready when you are." else "A little setup.\nMore control.",
+                    Text(if (isActive && snap.primeServerAlive) "Ready for your match." else if (snap.restorePending) "Restore phone settings"
+                        else if (isPaired) "Prime controls" else "Set up Prime Mode",
                         color = PL.ink, fontSize = 23.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
                     Text(status.ifBlank { "Pair this phone once to use supported Prime controls." },
                         fontSize = 12.sp, color = PL.inkSoft, lineHeight = 18.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PrimeStatusPill(Modifier.weight(1f), "PAIRED", isPaired)
+                        PrimeStatusPill(Modifier.weight(1f), "PAIRED", snap.pairedTrusted && !snap.pairingNeedsAttention)
                         PrimeStatusPill(Modifier.weight(1f), "GRANT", snap.bootstrapped)
                         PrimeStatusPill(Modifier.weight(1f), "ENGINE", snap.primeServerAlive)
                     }
@@ -1697,7 +1701,7 @@ fun PrimeSetupScreen(
                     Text(if (showPairingHelp) "Hide pairing help" else "Pairing help", color = PL.indigoGlow)
                 }
             }
-            if (!isPaired || pairingBusy || showPairingHelp) {
+            if (!isPaired || pairingBusy || showPairingHelp || snap.pairingNeedsAttention) {
                 SettingsSectionLabel("PAIR THIS PHONE")
                 PrimeSetupStep(
                     "1", "Start pairing",
@@ -1755,7 +1759,7 @@ fun PrimeSetupScreen(
                         when {
                             isActive -> PrimeActionButton("deactivate", "Deactivate Prime Mode", Icons.Rounded.FlashOff, actionFeedback) { GodModeManager.deactivateGodMode() }
                             snap.restorePending -> PrimeActionButton(
-                                "deactivate", "Retry phone-settings restore", Icons.Rounded.Restore, actionFeedback,
+                                "deactivate", if (snap.primeServerAlive) "Restore phone settings" else "Reconnect and restore", Icons.Rounded.Restore, actionFeedback,
                                 enabled = !isBusy,
                             ) { GodModeManager.deactivateGodMode() }
                             else -> PrimeActionButton(

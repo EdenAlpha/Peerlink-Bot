@@ -107,7 +107,7 @@ object AdbKeyManager {
     /**
      * Clears all stored keys and the pairing flag. User will need to re-pair.
      */
-    fun clearAll(context: Context) {
+    @Synchronized fun clearAll(context: Context) {
         listOf(PRIV_KEY_FILE, PUB_KEY_FILE, CERT_FILE).forEach {
             File(context.filesDir, it).delete()
         }
@@ -122,7 +122,7 @@ object AdbKeyManager {
     //  I N T E R N A L
     // ─────────────────────────────────────────────────────────────────────
 
-    private fun loadOrGenerate(context: Context): Pair<PrivateKey, PublicKey> {
+    @Synchronized private fun loadOrGenerate(context: Context): Pair<PrivateKey, PublicKey> {
         val privFile = File(context.filesDir, PRIV_KEY_FILE)
         val pubFile  = File(context.filesDir, PUB_KEY_FILE)
 
@@ -160,7 +160,7 @@ object AdbKeyManager {
         return Pair(kp.private, kp.public)
     }
 
-    private fun loadOrGenerateCert(context: Context): X509Certificate {
+    @Synchronized private fun loadOrGenerateCert(context: Context): X509Certificate {
         val certFile = File(context.filesDir, CERT_FILE)
         val privKey  = getPrivateKey(context)
         val pubKey   = getPublicKey(context)
@@ -168,9 +168,11 @@ object AdbKeyManager {
         if (certFile.exists()) {
             try {
                 val cf   = CertificateFactory.getInstance("X.509")
-                val cert = cf.generateCertificate(certFile.inputStream()) as X509Certificate
-                cachedCert = cert
-                return cert
+                val cert = certFile.inputStream().use { cf.generateCertificate(it) } as X509Certificate
+                if (cert.publicKey.encoded.contentEquals(pubKey.encoded)) {
+                    cachedCert = cert
+                    return cert
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "Corrupted cert on disk — regenerating: ${e.message}")
                 certFile.delete()

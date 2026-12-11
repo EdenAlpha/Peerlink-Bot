@@ -11,6 +11,27 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import com.peerlink.app.godmode.shizuku.awaitLocalDebugPort
 
 class PrimeReliabilityTest {
+    @Test fun automaticRecoveryBacksOffAndAcceptsANewEndpointImmediately() {
+        val retry = PrimeRecoveryBackoff(30, 60)
+        assertTrue(retry.takeAttempt(38193, 100))
+        assertFalse(retry.takeAttempt(38193, 101))
+        assertTrue(retry.takeAttempt(38193, 130))
+        assertFalse(retry.takeAttempt(38193, 189))
+        assertTrue(retry.takeAttempt(38193, 190))
+        assertTrue(retry.takeAttempt(41123, 191))
+        assertFalse(retry.takeAttempt(41123, 192))
+        retry.reset()
+        assertTrue(retry.takeAttempt(41123, 192))
+    }
+
+    @Test fun announcedPortCanStartListeningWithoutAnotherAdvertisement() = runBlocking {
+        val ports = MutableStateFlow(38193)
+        var probes = 0
+        val ready = awaitLocalDebugPort(ports, 2_000) { ++probes >= 2 }
+        assertEquals(38193, ready)
+        assertEquals(2, probes)
+    }
+
     @Test fun oneActivationAcceptsALateLocalAdvertisementAndRejectsAStaleOne() = runBlocking {
         val ports = MutableStateFlow(39001)
         val checked = mutableListOf<Int>()

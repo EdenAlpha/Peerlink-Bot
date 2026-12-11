@@ -122,6 +122,7 @@ object GodModeManager {
         val bootstrapped: Boolean = false,
         val primeServerAlive: Boolean = false,
         val restorePending: Boolean = false,
+        val pairingNeedsAttention: Boolean = false,
         val bootstrapStatus: String = "Not set up"
     )
 
@@ -170,7 +171,6 @@ object GodModeManager {
     @Volatile private var sequenceRunning = false
     private val activationRequested = AtomicBoolean(false)
     private val deactivationRequested = AtomicBoolean(false)
-    private val restoreRecoveryRequested = AtomicBoolean(false)
     private val pairingRequested = AtomicBoolean(false)
     private val commandGate = Semaphore(1)
     @Volatile private var activationJob: Job? = null
@@ -182,7 +182,7 @@ object GodModeManager {
     private var autoTuner: PrimeAutoTuner? = null
     private var performanceCollectorsStarted = false
     private val guardianPulseRunning = AtomicBoolean(false)
-    @Volatile private var lastGuardianRecoveryAttemptMs = 0L
+    @Volatile private var rejectedAdbPort = 0
     private var guardianJob: Job? = null
     // Photocopy of Shizuku's recovery posture: never hammer ADB. Each failed
     // recovery doubles the wait (30s → 60s → 2m → 4m, capped at 5m). A
@@ -190,7 +190,7 @@ object GodModeManager {
     // wireless-debugging endpoint is actually visible (see guardianPulse).
     private const val GUARDIAN_RECOVERY_COOLDOWN_MS = 30_000L
     private const val GUARDIAN_RECOVERY_COOLDOWN_MAX_MS = 300_000L
-    @Volatile private var guardianRecoveryCooldownMs = GUARDIAN_RECOVERY_COOLDOWN_MS
+    private val recoveryBackoff = PrimeRecoveryBackoff(GUARDIAN_RECOVERY_COOLDOWN_MS, GUARDIAN_RECOVERY_COOLDOWN_MAX_MS)
     private const val GUARDIAN_PULSE_MS = 2_000L
 
     private val primeExitMarker = "__PEERLINK_EXIT__="
@@ -454,12 +454,12 @@ object GodModeManager {
         }
     }
 
-    private fun startGuardianLoop() {
+    @Synchronized private fun startGuardianLoop() {
         if (guardianJob?.isActive == true) return
         guardianJob = scope.launch {
             AppState.appendLog("[PRIME-GUARD] Runtime guardian started")
             while (isActive) {
-                val needed = AppState.isGodModeActive.get() || prefs().getBoolean(KEY_RESTORE_PENDING, false)
+                val needed = AppState.isGodModeActive.get() || hasPendingRestore()
                 if (!needed) break
                 guardianPulse()
                 delay(GUARDIAN_PULSE_MS)
@@ -468,7 +468,7 @@ object GodModeManager {
         }
     }
 
-    private fun stopGuardianLoop() {
+    @Synchronized private fun stopGuardianLoop() {
         guardianJob?.cancel()
         guardianJob = null
     }
@@ -486,33 +486,83 @@ object GodModeManager {
      */
     fun guardianPulse() {
         if (!::appContext.isInitialized) return
-        val active = AppState.isGodModeActive.get()
-        val restorePending = prefs().getBoolean(KEY_RESTORE_PENDING, false)
-        if (!active && !restorePending) {
-            _primeLinkState.value = PrimeLinkState.IDLE
-            return
-        }
+        if (!AppState.isGodModeActive.get() && !hasPendingRestore()) return
         if (!guardianPulseRunning.compareAndSet(false, true)) return
         scope.launch {
             try {
-                if (PrimeClient.isAlive(timeoutMs = 2_000)) {
-                    AppState.primeServerAlive = true
-                    _primeLinkState.value = PrimeLinkState.CONNECTED
-                    updateSetupSnapshot(primeServerAlive = true)
-                    return@launch
+                // A heartbeat must never queue behind an activation, room setup or restore.
+                if (!commandGate.tryAcquire()) return@launch
+                try {
+                    if (deactivationRequested.get() || activationRequested.get() || isSetupBusyState()) return@launch
+                    val alive = PrimeClient.isAlive(timeoutMs = 800)
+                    val wasDegraded = _primeLinkState.value == PrimeLinkState.DEGRADED
+                    AppState.primeServerAlive = alive
+                    _primeLinkState.value = if (alive) PrimeLinkState.CONNECTED else PrimeLinkState.DEGRADED
+                    if (alive) rejectedAdbPort = 0
+                    updateSetupSnapshot()
+                    if (!alive && !wasDegraded) {
+                        AppState.appendLog("[PRIME-GUARD] Prime offline. Waiting for this phone's Wireless debugging connection.")
+                    }
+                    val restore = canRestoreWhileIdle()
+                    if (alive && !restore) {
+                        recoveryBackoff.reset()
+                        if (wasDegraded && AppState.isGodModeActive.get()) {
+                            setState(State.PRIME_MODE_ACTIVE, "Prime engine reconnected")
+                        }
+                        return@launch
+                    }
+                    val port = if (alive) 0 else connectPort.value
+                    if (!alive && (!isPairingTrusted() || port !in 1..65535 || port == rejectedAdbPort)) return@launch
+                    if (!recoveryBackoff.takeAttempt(port, android.os.SystemClock.elapsedRealtime())) return@launch
+                    if (!alive) {
+                        _primeLinkState.value = PrimeLinkState.RECOVERING
+                        if (!ensurePrimeServerAlive(!isBootstrapped(), configureDebugging = false,
+                                discoveryTimeoutMs = 3_000, onStage = {})) {
+                            _primeLinkState.value = PrimeLinkState.DEGRADED
+                            return@launch
+                        }
+                        _primeLinkState.value = PrimeLinkState.CONNECTED
+                        setState(if (AppState.isGodModeActive.get()) State.PRIME_MODE_ACTIVE else State.PAIRED_IDLE,
+                            "Prime engine reconnected")
+                    }
+                    if (canRestoreWhileIdle()) {
+                        AppState.appendLog("[PRIME-MODE ] Recovering settings from an interrupted Prime session")
+                        if (restoreSessionSettings()) {
+                            recoveryBackoff.reset()
+                            setState(State.PAIRED_IDLE, "Recovered interrupted Prime session settings")
+                            scope.launch { com.peerlink.app.bot.BotMatchDiagnostics.recoverFrozenApps(appContext) }
+                            LanLinkForegroundService.stop(appContext)
+                        } else {
+                            setState(State.ERROR, "Some interrupted Prime settings still need restore")
+                        }
+                    }
+                } finally {
+                    commandGate.release()
                 }
-
-                AppState.primeServerAlive = false
-                updateSetupSnapshot(primeServerAlive = false)
-                _primeLinkState.value = PrimeLinkState.DEGRADED
-                AppState.appendLog("[PRIME-GUARD] PrimeServer not reachable — waiting for user Activate (no ADB relaunch)")
-            } catch (t: Throwable) {
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (t: Exception) {
                 _primeLinkState.value = PrimeLinkState.DEGRADED
                 AppState.appendLog("[PRIME-GUARD] Recovery pulse failed: ${t.message}")
+                if (_state.value == State.CONNECTING || _state.value == State.BOOTSTRAPPING) {
+                    setState(State.ERROR, "Prime could not reconnect. Check Wireless debugging.")
+                }
             } finally {
                 guardianPulseRunning.set(false)
             }
         }
+    }
+
+    private fun hasPendingRestore() =
+        prefs().getBoolean(KEY_RESTORE_PENDING, false) || prefs().getInt("prime_restore_cpu_mode", 0) in 1..4
+
+    private fun canRestoreWhileIdle() = hasPendingRestore() && !AppState.isGodModeActive.get() &&
+        !AppState.isRunning.get() && !BotMode.active && !PrimeGameplayTracker.isMatchProtected() &&
+        !activationRequested.get() && !deactivationRequested.get()
+
+    internal fun onAdbPairingRejected(port: Int) {
+        rejectedAdbPort = port
+        if (::appContext.isInitialized) updateSetupSnapshot()
     }
 
     // ─── Lifecycle ────────────────────────────────────────────────────────
@@ -530,11 +580,15 @@ object GodModeManager {
             else -> State.NOT_PAIRED
         }
         _status.value = when {
-            bootstrapped -> "Prime Mode ready"
+            bootstrapped -> idleStatus()
             pairedTrusted -> "Paired — bootstrap pending"
             else -> "Not paired"
         }
         AppState.appendLog("[PRIME-MODE ] init (bootstrapped=$bootstrapped pairedTrusted=$pairedTrusted keepGame=${getKeepGameInRam()})")
+        if (hasPendingRestore()) {
+            startWatching()
+            startGuardianLoop()
+        }
     }
 
     /**
@@ -548,9 +602,18 @@ object GodModeManager {
         if (!::appContext.isInitialized) appContext = context.applicationContext
         PrimeClient.init(appContext)
         AppState.primeServerAlive = true
+        rejectedAdbPort = 0
         updateSetupSnapshot(primeServerAlive = true)
         saveBootstrapStatus("RECOVERY — PrimeServer launched on boot")
         refreshSetupState(checkServer = true)
+    }
+
+    private fun idleStatus() = when {
+        hasPendingRestore() -> if (AppState.primeServerAlive) "Previous phone settings are ready to restore."
+            else "Phone settings are saved. Reconnect Prime to restore them."
+        AppState.primeServerAlive -> "Prime engine connected"
+        isPairingTrusted() -> "Pairing saved. Prime engine is offline."
+        else -> "Pair this phone to connect Prime."
     }
 
     fun refreshSetupState(checkServer: Boolean = true) {
@@ -559,6 +622,11 @@ object GodModeManager {
         syncIdleStateFromSetup()
 
         if (!checkServer) return
+        if (hasPendingRestore() || AppState.isGodModeActive.get()) {
+            startGuardianLoop()
+            guardianPulse()
+            return
+        }
         scope.launch {
             val alive = PrimeClient.isAlive(timeoutMs = 350)
             AppState.primeServerAlive = alive
@@ -570,24 +638,6 @@ object GodModeManager {
             updateSetupSnapshot(primeServerAlive = alive)
             syncIdleStateFromSetup()
             if (alive) com.peerlink.app.bot.BotMatchDiagnostics.recoverFrozenApps(appContext)
-            if (alive && prefs().getBoolean(KEY_RESTORE_PENDING, false) &&
-                !AppState.isRunning.get() &&
-                _state.value != State.PRIME_MODE_ACTIVE &&
-                !isSetupBusyState() &&
-                restoreRecoveryRequested.compareAndSet(false, true)) {
-                try {
-                    commandGate.withPermit {
-                        AppState.appendLog("[PRIME-MODE ] Recovering settings from an interrupted Prime session")
-                        if (restoreExactSettingsNow()) {
-                            setState(State.PAIRED_IDLE, "Recovered interrupted Prime session settings")
-                        } else {
-                            setState(State.ERROR, "Some interrupted Prime settings still need restore")
-                        }
-                    }
-                } finally {
-                    restoreRecoveryRequested.set(false)
-                }
-            }
         }
     }
 
@@ -611,6 +661,7 @@ object GodModeManager {
                 connectPort.value = port
                 _wirelessDebugOn.value = true
                 AppState.appendLog("[PRIME-MODE ] Connect port cached: 127.0.0.1:$port")
+                guardianPulse()
             }
             onConnectPortLost = {
                 connectPort.value = 0
@@ -673,9 +724,8 @@ object GodModeManager {
                 PackageManager.PERMISSION_GRANTED
     }
 
-    fun isPairingTrusted(): Boolean {
-        return prefs().getBoolean(KEY_PAIRED_TRUST, false) || AdbKeyManager.isPaired(appContext)
-    }
+    fun isPairingTrusted(): Boolean = AdbKeyManager.hasKeys(appContext) &&
+        (prefs().getBoolean(KEY_PAIRED_TRUST, false) || AdbKeyManager.isPaired(appContext))
 
     fun selfEnableAdbd() = isBootstrapped()
 
@@ -683,6 +733,8 @@ object GodModeManager {
         prefs().getString(KEY_BOOTSTRAP_STATUS, "Not set up") ?: "Not set up"
 
     private fun markPairingTrusted() {
+        rejectedAdbPort = 0
+        recoveryBackoff.reset()
         prefs().edit().putBoolean(KEY_PAIRED_TRUST, true).apply()
         AdbKeyManager.markPaired(appContext, true)
         updateSetupSnapshot()
@@ -702,7 +754,7 @@ object GodModeManager {
     }
 
     fun forgetPairing() {
-        if (AppState.isGodModeActive.get() || prefs().getBoolean(KEY_RESTORE_PENDING, false)) {
+        if (AppState.isGodModeActive.get() || hasPendingRestore()) {
             setState(State.ERROR, "Deactivate Prime Mode and restore phone settings before forgetting pairing")
             return
         }
@@ -731,6 +783,8 @@ object GodModeManager {
                 }
 
                 PrimeAuth.rotate(appContext)
+                rejectedAdbPort = 0
+                recoveryBackoff.reset()
                 activationJob?.cancel()
                 activationRequested.set(false)
                 pairingRequested.set(false)
@@ -794,7 +848,8 @@ object GodModeManager {
             pairedTrusted = isPairingTrusted(),
             bootstrapped = isBootstrapped(),
             primeServerAlive = primeServerAlive,
-            restorePending = prefs().getBoolean(KEY_RESTORE_PENDING, false),
+            restorePending = hasPendingRestore(),
+            pairingNeedsAttention = rejectedAdbPort != 0 || (isBootstrapped() && !isPairingTrusted() && !primeServerAlive),
             bootstrapStatus = getBootstrapStatus()
         )
     }
@@ -813,9 +868,9 @@ object GodModeManager {
         when {
             snapshot.bootstrapped -> {
                 if (_state.value != State.PAIRED_IDLE) {
-                    setState(State.PAIRED_IDLE, "Prime Mode ready")
+                    setState(State.PAIRED_IDLE, idleStatus())
                 } else {
-                    _status.value = "Prime Mode ready"
+                    _status.value = idleStatus()
                 }
             }
             snapshot.pairedTrusted -> {
@@ -883,7 +938,11 @@ object GodModeManager {
                         if (alive) throw IllegalStateException("Old Prime engine did not stop")
                     }
                     if (alive || ensurePrimeServerAlive(!isBootstrapped())) {
-                        runGodModeSequence()
+                        if (!AppState.isGodModeActive.get() && hasPendingRestore() && !restoreSessionSettings()) {
+                            setState(State.ERROR, "Prime reconnected, but the previous phone settings still need restore")
+                        } else {
+                            runGodModeSequence()
+                        }
                     }
                     if (!AppState.isGodModeActive.get()) {
                         publishAction("activate", PrimeActionPhase.ERROR, _status.value)
@@ -907,12 +966,15 @@ object GodModeManager {
     }
 
     fun onVpnStopped() {
-        if (_state.value == State.PAIRED_IDLE || _state.value == State.NOT_PAIRED) return
+        if (!AppState.isGodModeActive.get() && !activationRequested.get() && !sequenceRunning) {
+            if (hasPendingRestore()) guardianPulse()
+            return
+        }
         AppState.appendLog("[PRIME-MODE ] VPN stopped — reversing optimizations")
-        deactivateGodMode()
+        deactivateGodMode(reconnect = false)
     }
 
-    fun deactivateGodMode() {
+    fun deactivateGodMode(reconnect: Boolean = true) {
         if (!deactivationRequested.compareAndSet(false, true)) return
         publishAction("deactivate", PrimeActionPhase.WORKING, "Restoring phone settings…")
         val inFlight = activationJob
@@ -923,13 +985,39 @@ object GodModeManager {
                 commandGate.withPermit {
                     sequenceRunning = false
                     activeCommands.clear()
-                    val memoryRestored = memoryDirector?.stop() != false
-                    autoTuner?.stop()
-                    val settingsRestored = restoreExactSettingsNow()
-                    val allRestored = memoryRestored && settingsRestored
-                    AppState.isGodModeActive.set(false)
+                    val wasActive = AppState.isGodModeActive.getAndSet(false)
+                    memoryDirector?.pauseMonitoring()
+                    autoTuner?.pauseMonitoring()
+                    val needsRestore = wasActive || hasPendingRestore() || _memorySnapshot.value.gameVaulted
+                    if (needsRestore && !PrimeClient.isAlive(timeoutMs = 500)) {
+                        AppState.primeServerAlive = false
+                        _primeLinkState.value = PrimeLinkState.DEGRADED
+                        updateSetupSnapshot()
+                        startWatching()
+                        startGuardianLoop()
+                        if (!reconnect || !isPairingTrusted()) {
+                            val message = if (isPairingTrusted()) "Phone settings saved. Restore will resume when Prime reconnects."
+                                else "Pair this phone in Prime Mode to restore its saved settings."
+                            setState(State.ERROR, message)
+                            publishAction("deactivate", PrimeActionPhase.ERROR, message)
+                            return@withPermit
+                        }
+                        if (!ensurePrimeServerAlive(!isBootstrapped(), configureDebugging = false) { stage ->
+                                publishAction("deactivate", PrimeActionPhase.WORKING, stage)
+                            }) {
+                            publishAction("deactivate", PrimeActionPhase.ERROR, _status.value)
+                            return@withPermit
+                        }
+                    }
+                    if (needsRestore) {
+                        AppState.primeServerAlive = true
+                        rejectedAdbPort = 0
+                        updateSetupSnapshot(primeServerAlive = true)
+                    }
+                    val allRestored = !needsRestore || restoreSessionSettings()
                     if (allRestored) {
-                        _primeLinkState.value = PrimeLinkState.IDLE
+                        recoveryBackoff.reset()
+                        _primeLinkState.value = if (AppState.primeServerAlive) PrimeLinkState.CONNECTED else PrimeLinkState.IDLE
                         stopGuardianLoop()
                         setState(State.PAIRED_IDLE, "Prime Mode deactivated — phone settings restored")
                         AppState.appendLog("[PRIME-MODE ] All changed settings restored exactly")
@@ -958,14 +1046,10 @@ object GodModeManager {
     /** The room's explicit cleanup action can reconnect its already-paired local helper. */
     internal suspend fun connectForRoomCleanup(onStage: (String) -> Unit) = commandGate.withPermit {
         check(!deactivationRequested.get()) { "Prime is restoring phone settings. Try again when it finishes." }
-        val alive = PrimeClient.isAlive(timeoutMs = 350)
-        if (alive && (!isMatchInternetHoldEnabled() || PrimeClient.protocolVersion >= 7)) return@withPermit
-        check(isPairingTrusted()) { "Pair this phone in Prime Mode to use RAM cleanup." }
+        var alive = PrimeClient.isAlive(timeoutMs = 350)
         val active = AppState.isGodModeActive.get()
-        check(!prefs().getBoolean(KEY_RESTORE_PENDING, false) || active) {
-            "Open Prime Mode to restore the previous session’s phone settings."
-        }
-        if (alive) {
+        if (alive && isMatchInternetHoldEnabled() && PrimeClient.protocolVersion < 7) {
+            check(isPairingTrusted()) { "Pair this phone in Prime Mode to update its network controls." }
             check(!PrimeGameplayTracker.isMatchProtected()) { "Finish the match before updating Prime network controls." }
             onStage("Updating Prime network controls…")
             check(PrimeClient.shutdown()) { "Prime could not restart its network controls." }
@@ -977,9 +1061,22 @@ object GodModeManager {
                 }
             }
             check(stopped) { "Prime is still shutting down. Try opening the room again." }
+            alive = false
         }
-        onStage("Connecting to Prime using your saved pairing…")
-        check(ensurePrimeServerAlive(!isBootstrapped(), configureDebugging = false, onStage = onStage)) { _status.value }
+        if (!alive) {
+            check(isPairingTrusted()) { "Pair this phone in Prime Mode to use RAM cleanup." }
+            onStage("Connecting to Prime using your saved pairing…")
+            check(ensurePrimeServerAlive(!isBootstrapped(), configureDebugging = false, onStage = onStage)) { _status.value }
+        }
+        if (!active && hasPendingRestore()) {
+            onStage("Restoring phone settings from the previous session…")
+            if (!restoreSessionSettings()) {
+                setState(State.ERROR, "Prime reconnected, but Android could not restore the previous phone settings")
+                error(_status.value)
+            }
+        }
+        AppState.primeServerAlive = true
+        rejectedAdbPort = 0
         updateSetupSnapshot(primeServerAlive = true)
         _primeLinkState.value = PrimeLinkState.CONNECTED
         setState(if (active) State.PRIME_MODE_ACTIVE else State.PAIRED_IDLE,
@@ -991,7 +1088,8 @@ object GodModeManager {
      * Returns true once PrimeServer is confirmed alive. Does NOT run any session
      * commands — callers decide what to do next.
      */
-    private suspend fun ensurePrimeServerAlive(needBootstrap: Boolean, configureDebugging: Boolean = true, onStage: (String) -> Unit = {
+    private suspend fun ensurePrimeServerAlive(needBootstrap: Boolean, configureDebugging: Boolean = true,
+        discoveryTimeoutMs: Long = CONNECT_NSD_WAIT_MS, onStage: (String) -> Unit = {
         publishAction("activate", PrimeActionPhase.WORKING, it)
     }): Boolean {
         setState(if (needBootstrap) State.BOOTSTRAPPING else State.CONNECTING,
@@ -1000,6 +1098,7 @@ object GodModeManager {
         if (PrimeClient.isAlive(timeoutMs = 2_000)) {
             AppState.appendLog("[PRIME-MODE ] PrimeServer already alive — skip ADB start")
             AppState.primeServerAlive = true
+            rejectedAdbPort = 0
             if (needBootstrap) markBootstrapped()
             startWatching()
             return true
@@ -1007,7 +1106,7 @@ object GodModeManager {
 
         startWatching()
         val result = PrimeShizukuBootstrapEngine(appContext).start(needBootstrap,
-            discoverTimeoutMs = CONNECT_NSD_WAIT_MS, advertisedPorts = connectPort, configureDebugging = configureDebugging) { stage ->
+            discoverTimeoutMs = discoveryTimeoutMs, advertisedPorts = connectPort, configureDebugging = configureDebugging) { stage ->
             _status.value = stage
             onStage(stage)
             AppState.appendLog("[PRIME-MODE ] $stage")
@@ -1018,6 +1117,8 @@ object GodModeManager {
                     AppState.appendLog("[PRIME-MODE ] Bootstrap reported failure but PrimeServer is alive — continuing")
                 } else {
                     AppState.appendLog("[PRIME-MODE ] Bootstrap FAILED: ${result.reason}${result.throwable?.let { " — ${it.message}" } ?: ""}")
+                    AppState.primeServerAlive = false
+                    if (result.pairingRejectedPort != 0) onAdbPairingRejected(result.pairingRejectedPort)
                     readPrimeCrashReport()
                     saveBootstrapStatus("PENDING: ${result.reason}")
                     updateSetupSnapshot(primeServerAlive = false)
@@ -1037,6 +1138,7 @@ object GodModeManager {
             if (PrimeClient.isAlive(timeoutMs = 2_000)) {
                 AppState.appendLog("[PRIME-MODE ] PrimeServer alive ✅")
                 AppState.primeServerAlive = true
+                rejectedAdbPort = 0
                 stopWifiMonitor()
                 _primeWifiRetryState.value = null
                 if (appContext.checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) ==
@@ -1266,6 +1368,13 @@ object GodModeManager {
         }
     }
 
+    /** Called under commandGate after an authenticated Prime health check. */
+    private suspend fun restoreSessionSettings(): Boolean {
+        val memoryRestored = memoryDirector?.stop() != false
+        autoTuner?.stop()
+        return memoryRestored && restoreExactSettingsNow()
+    }
+
     private fun restoreExactSettingsNow(): Boolean {
         var allRestored = true
         val cpuMode = prefs().getInt("prime_restore_cpu_mode", 0)
@@ -1433,7 +1542,7 @@ object GodModeManager {
         updateSetupSnapshot()
         val snap = _setupSnapshot.value
         when {
-            snap.bootstrapped -> setState(State.PAIRED_IDLE, "Prime Mode ready")
+            snap.bootstrapped -> setState(State.PAIRED_IDLE, idleStatus())
             snap.pairedTrusted -> setState(State.PAIRED_IDLE, "Paired — bootstrap pending")
             cancelled -> setState(State.NOT_PAIRED, "Pairing cancelled — start again when ready")
             else -> setState(State.NOT_PAIRED, "Pairing watcher stopped — start again")
@@ -1684,6 +1793,8 @@ object GodModeManager {
         }
         setState(State.PRIME_MODE_ACTIVE, activeStatus)
         AppState.isGodModeActive.set(true)
+        AppState.primeServerAlive = true
+        updateSetupSnapshot()
         _primeLinkState.value = PrimeLinkState.CONNECTED
         startGuardianLoop()
         ensureGuardianService()
