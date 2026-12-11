@@ -87,6 +87,7 @@ class BotEngineService : Service() {
     }
 
     private var checkedExclusiveCores = false // Only read and written on the memory worker.
+    private var nextPolicySample = 0L // Independent of the slower memory sampling schedule.
     private val gameThreadWait = GameThreadWait()
     private val deadlineWatch = MatchDeadlineWatch()
     private val botThreadCpu = BotThreadCpu()
@@ -405,44 +406,46 @@ class BotEngineService : Service() {
                     val waitNs = counters?.trim()?.split(SCHEDSTAT_FIELDS, limit = 3)?.getOrNull(1)?.toLongOrNull()
                     val stall = gameThreadWait.sample(tid, started, waitNs, state.commandFrame)
                     val pressure = deadlineWatch.sample(tid, started, state.commandFrame, inPlay, ticks)
-                    if (firstPlaySample || sampleMemory || stall != null || pressure != null) {
+                    val triggerPending = stall != null || pressure != null
+                    if (firstPlaySample || started >= nextPolicySample || triggerPending) {
+                        nextPolicySample = started + 15_000L
                         val task = File("/proc/self/task/$tid")
                         fun field(file: File) = runCatching { file.readText().trim().replace('\n', '|') }
                             .getOrNull()?.takeIf { it.isNotEmpty() } ?: "unavailable"
                         val nice = runCatching { Process.getThreadPriority(tid.toInt()).toString() }
                             .getOrDefault("unavailable")
-                        EngineRuntime.journal("BOT_CPU_POLICY tid=$tid sampledBootMs=$started frame=${state.commandFrame} " +
-                            "nice=$nice oomAdj=${field(File("/proc/self/oom_score_adj"))} " +
-                            "cpuset=${field(File(task, "cpuset"))} cgroups=${field(File(task, "cgroup"))}")
-                    }
-                    if (stall != null || pressure != null) {
-                        val task = File("/proc/self/task/$tid")
                         val allowed = runCatching { File(task, "status").useLines { lines ->
                             lines.firstOrNull { it.startsWith("Cpus_allowed_list:") }?.substringAfter(':')?.trim()
                         } }.getOrNull()
-                        // Field 3 follows the parenthesized name. These are thread-local lifetime counters.
-                        val stat = runCatching { File(task, "stat").readText().substringAfterLast(") ")
-                            .split(' ', limit = 38) }.getOrNull()
-                        val lastCpu = stat?.getOrNull(36)?.toIntOrNull()
-                        val minorFaults = stat?.getOrNull(7)?.toLongOrNull()
-                        val majorFaults = stat?.getOrNull(9)?.toLongOrNull()
                         val thermal = if (Build.VERSION.SDK_INT >= 29) runCatching {
                             getSystemService(PowerManager::class.java).currentThermalStatus
                         }.getOrNull() else null
-                        val detail = "tid=$tid frame=${state.commandFrame} sampledBootMs=$started " +
-                            "allowedCpus=${allowed ?: "unknown"} lastCpu=${lastCpu ?: "unknown"} " +
-                            "thermalStatus=${thermal ?: "unknown"} threadMinorFaults=${minorFaults ?: "unknown"} " +
-                            "threadMajorFaults=${majorFaults ?: "unknown"} inPlay=$inPlay"
-                        if (stall != null) {
-                            val trigger = "$detail waitedMs=${stall.waitingMs} intervalMs=${stall.intervalMs} sustained=${stall.sustained}"
-                            EngineRuntime.journal("BOT_CPU_WAIT $trigger")
-                            if (inPlay && !EngineRuntime.gameplayTimingAvailable) publishCpuWait(tid, trigger)
-                        }
-                        if (pressure != null) {
-                            val trigger = "$detail cause=missed_deadlines lateSteps=${pressure.lateSteps} " +
-                                "totalSteps=${pressure.totalSteps} sustained=true"
-                            EngineRuntime.journal("BOT_TICK_PRESSURE $trigger")
-                            publishCpuWait(tid, trigger)
+                        EngineRuntime.journal("BOT_CPU_POLICY tid=$tid sampledBootMs=$started frame=${state.commandFrame} " +
+                            "nice=$nice oomAdj=${field(File("/proc/self/oom_score_adj"))} " +
+                            "cpuset=${field(File(task, "cpuset"))} cgroups=${field(File(task, "cgroup"))} " +
+                            "allowedCpus=${allowed ?: "unknown"} thermalStatus=${thermal ?: "unknown"} inPlay=$inPlay")
+                        if (triggerPending) {
+                            // Field 3 follows the parenthesized name. These are thread-local lifetime counters.
+                            val stat = runCatching { File(task, "stat").readText().substringAfterLast(") ")
+                                .split(' ', limit = 38) }.getOrNull()
+                            val lastCpu = stat?.getOrNull(36)?.toIntOrNull()
+                            val minorFaults = stat?.getOrNull(7)?.toLongOrNull()
+                            val majorFaults = stat?.getOrNull(9)?.toLongOrNull()
+                            val detail = "tid=$tid frame=${state.commandFrame} sampledBootMs=$started " +
+                                "allowedCpus=${allowed ?: "unknown"} lastCpu=${lastCpu ?: "unknown"} " +
+                                "thermalStatus=${thermal ?: "unknown"} threadMinorFaults=${minorFaults ?: "unknown"} " +
+                                "threadMajorFaults=${majorFaults ?: "unknown"} inPlay=$inPlay"
+                            if (stall != null) {
+                                val trigger = "$detail waitedMs=${stall.waitingMs} intervalMs=${stall.intervalMs} sustained=${stall.sustained}"
+                                EngineRuntime.journal("BOT_CPU_WAIT $trigger")
+                                if (inPlay && !EngineRuntime.gameplayTimingAvailable) publishCpuWait(tid, trigger)
+                            }
+                            if (pressure != null) {
+                                val trigger = "$detail cause=missed_deadlines lateSteps=${pressure.lateSteps} " +
+                                    "totalSteps=${pressure.totalSteps} sustained=true"
+                                EngineRuntime.journal("BOT_TICK_PRESSURE $trigger")
+                                publishCpuWait(tid, trigger)
+                            }
                         }
                     }
                     // Reading every thread can take over a second under contention.

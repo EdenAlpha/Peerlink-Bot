@@ -19,6 +19,7 @@ import com.peerlink.app.bot.PeerSlot
 import com.peerlink.app.core.AppState
 import com.peerlink.app.godmode.OffscreenRoomProtection
 import com.peerlink.app.godmode.GodModeManager
+import com.peerlink.app.godmode.PrimeClient
 import com.peerlink.app.service.PeerBotService
 import com.peerlink.app.service.PeerLinkVpnService
 import android.content.Intent
@@ -60,7 +61,11 @@ sealed interface RoomState {
     /** The bot has a room; [number] is shown copyable to type into eFootball. */
     data class Ready(val number: String, val note: String = "", val diagnosticsNote: String? = null,
                      val recoveryReason: String? = null, val offscreenNote: String? = null,
-                     val offerPhoneNetwork: Boolean = false) : RoomState
+                     val offerPhoneNetwork: Boolean = false,
+                     val primeConnectedForRoom: Boolean = false) : RoomState {
+        fun canUseRoomDisplay(primeActive: Boolean) =
+            recoveryReason == null && (primeConnectedForRoom || primeActive)
+    }
 
     /** Room creation failed (gate down, not logged in, …). */
     data class Failed(val reason: String, val clearRamOnRetry: Boolean = false) : RoomState
@@ -137,6 +142,10 @@ object PlayRoomController {
             var heapNote: String? = null
             var opened = false
             try {
+                // A paired helper can be connected for this room while the global
+                // Prime switch is off. Reuse the same decision for the guard and
+                // display. Cleanup verifies the connection itself below.
+                val roomPrime = cleanupId != null || PrimeClient.isAlive(timeoutMs = 350)
                 if (cleanupId != null) {
                     GodModeManager.connectForRoomCleanup(::preparationNote)
                     when (BotMatchDiagnostics.reclaimBeforeRoom(ctx, cleanupId)) {
@@ -148,7 +157,7 @@ object PlayRoomController {
                     }
                     BotMatchDiagnostics.startMemoryGuard(ctx, cleanupId, io)
                     preparationNote(cleanupNote ?: "Opening the bot’s room…")
-                } else if (com.peerlink.app.godmode.PrimeClient.isAlive(timeoutMs = 350)) {
+                } else if (roomPrime) {
                     BotMatchDiagnostics.startMemoryGuard(ctx, BotHeapRecording.newId(), io, reclaim = false)
                 }
                 val verify: ((Int) -> Unit)? = recording?.let { id ->
@@ -179,10 +188,15 @@ object PlayRoomController {
                 }
                 val number = be.createRoom(ctx, options.allowResourceDownload, verify, startScheduler, options.phoneNetwork)
                 val diagnosticsNote = listOfNotNull(cleanupNote, heapNote).joinToString(" ").ifBlank { null }
-                onRoomCreated(number, diagnosticsNote)
+                onRoomCreated(number, diagnosticsNote, roomPrime)
                 opened = true
                 val ready = _state.value as? RoomState.Ready
-                if (ready != null && (cleanup || AppState.isGodModeActive.get())) {
+                val active = AppState.isGodModeActive.get()
+                val eligible = ready?.canUseRoomDisplay(active) == true
+                AppState.appendFileOnly("[BOT-PRIORITY] sdk=${android.os.Build.VERSION.SDK_INT} " +
+                    "roomPrime=$roomPrime globalPrime=$active clearRam=$cleanup eligible=$eligible " +
+                    "automatic=${eligible && OffscreenRoomProtection.canStartInBackground}")
+                if (ready != null && eligible) {
                     OffscreenRoomProtection.startForRoom(ctx, ready.number)
                 }
             } catch (missing: com.peerlink.app.bot.GameResourcePacks.MissingResources) {
@@ -199,12 +213,12 @@ object PlayRoomController {
     }
 
     /** Called by the wiring with the room number the bot got back. */
-    fun onRoomCreated(number: String, diagnosticsNote: String? = null) {
+    fun onRoomCreated(number: String, diagnosticsNote: String? = null, primeConnectedForRoom: Boolean = false) {
         val n = number.filter { it.isLetterOrDigit() }
         _state.value = if (n.isBlank()) {
             RoomState.Failed("Konami returned an empty room number.")
         } else {
-            RoomState.Ready(n, diagnosticsNote = diagnosticsNote)
+            RoomState.Ready(n, diagnosticsNote = diagnosticsNote, primeConnectedForRoom = primeConnectedForRoom)
         }
     }
 

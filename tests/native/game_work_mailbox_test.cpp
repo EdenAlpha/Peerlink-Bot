@@ -21,6 +21,8 @@ static void test_tick_measurements() {
     assert(w.max_elapsed_ns == 22 && w.cpu_ns == 18 && w.cpu_sampled_elapsed_ns == 30 && w.cpu_samples == 2);
     assert(w.gap_samples == 1 && w.long_gaps == 0 && w.max_gap_ns == 30);
     assert(w.runqueue_samples == 1 && w.runqueue_attempts == 1 && w.runqueue_wait_ns == 1 && w.runqueue_sampled_elapsed_ns == 8);
+    assert(w.late_cpu_samples == 1 && w.late_cpu_over_budget == 0);
+    assert(w.late_cpu_ns == 12 && w.late_off_cpu_ns == 10);
     assert(w.pacing_samples == 2 && w.pacing_to_tick_ns == 40);
     assert(!timing.drain(19).ticks);
 
@@ -44,6 +46,19 @@ static void test_tick_measurements() {
     timing.record(second, 46, 240, 260, 9, 15, 6);
     w = timing.drain(19);
     assert(w.ticks == 1 && !w.gap_samples && w.cpu_ns == 6);
+    assert(!w.late_cpu_samples && !w.late_cpu_ns && !w.late_off_cpu_ns);
+
+    // Equal to budget is on time. A missing or impossible CPU clock must
+    // never turn a late tick into an inferred CPU or scheduling problem.
+    timing.record(second, 47, 0, 300, 15, 15, 15);
+    timing.record(second, 48, 0, 320, 16, 15, 15);
+    timing.record(second, 49, 0, 340, 22, 15, 17);
+    timing.record(second, 50, 0, 370, 17, 15, -1);
+    timing.record(second, 51, 0, 390, 17, 15, 18);
+    w = timing.drain(19);
+    assert(w.ticks == 5 && w.over_budget == 4 && w.cpu_samples == 3);
+    assert(w.late_cpu_samples == 2 && w.late_cpu_over_budget == 1);
+    assert(w.late_cpu_ns == 32 && w.late_off_cpu_ns == 6);
 }
 
 int main() {

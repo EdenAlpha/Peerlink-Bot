@@ -69,8 +69,16 @@ class CpuWaitPipelineTest {
         }
     }
 
-    @Test fun botSignalReachesExportWhenPrimeIsConnectedWithoutTheModeSwitch() {
+    @Test fun botSignalReachesExportWhenPrimeIsConnectedWithoutTheModeSwitch() = verifySignal(detailed = true)
+
+    @Test fun ordinaryRoomCollectsOnlyOneLightweightSample() = verifySignal(detailed = false)
+
+    private fun verifySignal(detailed: Boolean) {
         val context: Context = RuntimeEnvironment.getApplication()
+        BotHeapRecording.setEnabledForRooms(context, detailed)
+        val windows = if (detailed) 2 else 1
+        val marker = if (detailed) "CPU_TOP_SAMPLES=3" else "CPU_COUNTER_SAMPLES=2"
+        val mode = if (detailed) "detailed" else "counters"
         ShadowProcess.setPid(1171)
         val pid = Process.myPid()
         val started = 1700000002000L
@@ -85,12 +93,12 @@ class CpuWaitPipelineTest {
         }
         val serverThread = Thread {
             try {
-                repeat(2) {
+                repeat(windows) {
                     server.accept().use { client ->
                         val input = client.getInputStream().bufferedReader().readLine()
                         requests.add(JSONObject(input))
                         val reply = JSONObject().put("ok", true).put("output",
-                            "CPU_SAMPLE phase=interval bootSeconds=500.90\nCPU_TOP_SAMPLES=3\n__PEERLINK_EXIT__=0")
+                            "CPU_SAMPLE phase=interval bootSeconds=500.90\n$marker\n__PEERLINK_EXIT__=0")
                         client.getOutputStream().write((reply.toString() + "\n").toByteArray())
                         client.getOutputStream().flush()
                     }
@@ -117,7 +125,7 @@ class CpuWaitPipelineTest {
             shadowOf(replyThread.looper).idle()
             val deadline = System.nanoTime() + 5_000_000_000L
             while (System.nanoTime() < deadline) {
-                if (report.isFile && Regex("CPU_TOP_SAMPLES=3").findAll(report.readText()).count() == 2) break
+                if (report.isFile && Regex(marker).findAll(report.readText()).count() == windows) break
                 Thread.sleep(20)
             }
 
@@ -126,11 +134,14 @@ class CpuWaitPipelineTest {
                 exported.any { it.name == report.name })
             val text = exported.single { it.name == report.name }.readText()
             assertTrue(text, text.contains("sampledBootMs=496001 waitedMs=648"))
-            assertEquals(text, 2, Regex("CPU_TOP_SAMPLES=3").findAll(text).count())
-            assertEquals(2, requests.size)
+            assertEquals(text, windows, Regex(marker).findAll(text).count())
+            assertEquals(windows, requests.size)
             assertTrue(requests.all { it.getString("token") == expectedToken })
-            assertTrue(requests.all { it.getString("cmd").contains("set -- $pid 3577") })
+            fun arguments(request: JSONObject) = request.getString("cmd").substringBefore('\n').removePrefix("( ")
+            assertEquals("set -- $pid 3577 topology $mode", arguments(requests.first()))
+            if (detailed) assertEquals("set -- $pid 3577 detailed", arguments(requests.last()))
         } finally {
+            BotHeapRecording.setEnabledForRooms(context, false)
             server.close()
             serverThread.join(1000)
             ReflectionHelpers.setStaticField(EngineHost::class.java, "isReady", false)

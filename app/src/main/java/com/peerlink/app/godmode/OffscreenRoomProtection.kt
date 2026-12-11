@@ -32,7 +32,7 @@ internal object OffscreenRoomProtection {
         val shown = CompletableDeferred<Int>()
         val boundActivity = AtomicReference<Any?>(null)
         @Volatile var stopping = false
-        var sampler: Job? = null
+        @Volatile var sampler: Job? = null
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -86,14 +86,14 @@ internal object OffscreenRoomProtection {
                     if (!lease.stopping && roomReady(room)) {
                         val error = reply?.lineSequence()?.firstOrNull { it.startsWith("DISPLAY_ERROR ") }
                             ?.removePrefix("DISPLAY_ERROR ") ?: if (reply == null) "Prime did not respond"
-                                else "display=${id ?: "unavailable"} activityStarted=$shown bindingRegistered=${lease.boundActivity.get() != null}"
+                                else "display=${id ?: "unavailable"} activityStarted=$shown bindingConnected=${lease.boundActivity.get() != null}"
                         unavailable(room, error)
                     }
                     return@withLock false
                 }
                 log("Off-screen display $id opened for room $room")
-                PlayRoomController.offscreenNote(room, "Off-screen display active")
                 lease.sampler = scope.launch { sample(lease) }
+                publishBindingState(lease)
                 true
             } finally {
                 if (!keep) withContext(NonCancellable) { close(lease) }
@@ -108,12 +108,28 @@ internal object OffscreenRoomProtection {
     fun activityShown(token: String?, display: Int, owner: Any, bound: Boolean) {
         val lease = current ?: return
         if (lease.token != token || lease.stopping || display <= 0 || !roomReady(lease.room)) return
-        if (bound) lease.boundActivity.set(owner) else lease.boundActivity.compareAndSet(owner, null)
+        if (bound) {
+            lease.boundActivity.set(owner)
+            publishBindingState(lease)
+        } else {
+            activityBindingReleased(token, owner)
+        }
         lease.shown.complete(display)
     }
 
     fun activityBindingReleased(token: String?, owner: Any) {
-        current?.takeIf { it.token == token }?.boundActivity?.compareAndSet(owner, null)
+        val lease = current ?: return
+        if (lease.token != token || !lease.boundActivity.compareAndSet(owner, null)) return
+        publishBindingState(lease)
+    }
+
+    // Binder callbacks on the main thread may arrive during setup on the IO
+    // worker. Always publish the latest owner after both sides are ready.
+    private fun publishBindingState(lease: Lease) = synchronized(lease) {
+        if (current === lease && !lease.stopping && lease.sampler?.isActive == true) {
+            PlayRoomController.offscreenNote(lease.room, if (lease.boundActivity.get() != null)
+                "Off-screen display active" else "Off-screen display disconnected")
+        }
     }
 
     fun stop() {

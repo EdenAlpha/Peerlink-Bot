@@ -289,16 +289,19 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_peerlink_app_bot_EngineRuntime_nat
         JNIEnv *env, jobject, jint tid) {
     const auto w = measurements.drain(tid > 0 ? static_cast<uint32_t>(tid) : 0);
     if (!w.ticks) return nullptr;
-    char line[512];
+    char line[768];
     std::snprintf(line, sizeof(line), "ticks=%u overBudget=%u tickWallUs=%" PRId64
         " tickBudgetUs=%" PRId64 " maxTickUs=%" PRId64 " cpuTicks=%u tickCpuUs=%" PRId64
         " tickOffCpuUs=%" PRId64 " gapSamples=%u startGapsOver1p5Budget=%u maxStartGapUs=%" PRId64
         " pacingSamples=%u pacingToTickUs=%" PRId64 " queueAttempts=%u queueTicks=%u"
-        " queueSampledWallUs=%" PRId64 " tickRunnableWaitUs=%" PRId64, w.ticks, w.over_budget, w.elapsed_ns / 1000,
+        " queueSampledWallUs=%" PRId64 " tickRunnableWaitUs=%" PRId64
+        " lateCpuTicks=%u lateCpuOverBudget=%u lateCpuUs=%" PRId64 " lateOffCpuUs=%" PRId64,
+        w.ticks, w.over_budget, w.elapsed_ns / 1000,
         w.budget_ns / 1000, w.max_elapsed_ns / 1000, w.cpu_samples, w.cpu_ns / 1000,
         (w.cpu_sampled_elapsed_ns - w.cpu_ns) / 1000, w.gap_samples, w.long_gaps, w.max_gap_ns / 1000,
         w.pacing_samples, w.pacing_to_tick_ns / 1000, w.runqueue_attempts, w.runqueue_samples,
-        w.runqueue_sampled_elapsed_ns / 1000, w.runqueue_wait_ns / 1000);
+        w.runqueue_sampled_elapsed_ns / 1000, w.runqueue_wait_ns / 1000,
+        w.late_cpu_samples, w.late_cpu_over_budget, w.late_cpu_ns / 1000, w.late_off_cpu_ns / 1000);
     return env->NewStringUTF(line);
 }
 

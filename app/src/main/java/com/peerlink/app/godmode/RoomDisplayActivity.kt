@@ -49,8 +49,22 @@ class RoomDisplayActivity : Activity() {
     }
 
     private val bot = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName, service: IBinder) = record("connected")
-        override fun onServiceDisconnected(name: ComponentName) = record("disconnected")
+        override fun onServiceConnected(name: ComponentName, service: IBinder) {
+            // bindService returning true only confirms registration. Wait for the
+            // engine's Binder before reporting a connected display to the room.
+            if (!roomBinding) return
+            record("connected")
+            OffscreenRoomProtection.activityShown(token, displayId(), bindingOwner, true)
+        }
+        override fun onServiceDisconnected(name: ComponentName) {
+            // Android retains the registration and may reconnect this client.
+            record("disconnected")
+            OffscreenRoomProtection.activityBindingReleased(token, bindingOwner)
+        }
+        override fun onNullBinding(name: ComponentName) {
+            record("null_binding")
+            releaseBot()
+        }
         override fun onBindingDied(name: ComponentName) {
             record("binding_died")
             releaseBot()
@@ -92,7 +106,7 @@ class RoomDisplayActivity : Activity() {
                     record("unavailable_${error.javaClass.simpleName}")
                 }
             }
-            OffscreenRoomProtection.activityShown(token, id, bindingOwner, roomBinding)
+            if (!roomBinding) OffscreenRoomProtection.activityShown(token, id, bindingOwner, false)
         }
     }
 

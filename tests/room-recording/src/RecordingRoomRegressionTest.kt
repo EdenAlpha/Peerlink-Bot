@@ -6,6 +6,7 @@ import android.os.SystemClock
 import com.peerlink.app.bot.BotHeapRecording
 import com.peerlink.app.bot.BotMatchDiagnostics
 import com.peerlink.app.bot.RoomRoundEnd
+import com.peerlink.app.godmode.GodModeManager
 import com.peerlink.app.godmode.PrimeExecResult
 import com.peerlink.app.play.BotRoomBackend
 import com.peerlink.app.play.PlayRoomController
@@ -196,6 +197,7 @@ class RecordingRoomRegressionTest {
         BotMatchDiagnostics.stopMemoryGuard()
         BotHeapRecording.export(context)
         BotMatchDiagnostics.export(context)
+        BotHeapRecording.setEnabledForRooms(context, false)
     }
 
     private fun create(scenario: Scenario, record: Boolean = true): RoomState {
@@ -340,9 +342,11 @@ class RecordingRoomRegressionTest {
     }
 
     @Test fun primeOffPromptsForCleanupAndDoesNotOpenAnUncleanedRoom() {
+        GodModeManager.init(context)
         val room = create(Scenario.PRIME_OFF)
         assertTrue(room.toString(), room is RoomState.Failed)
-        assertTrue((room as RoomState.Failed).reason.contains("Activate Prime"))
+        assertEquals("Pair this phone in Prime Mode to use RAM cleanup.", (room as RoomState.Failed).reason)
+        assertTrue(room.clearRamOnRetry)
         assertEquals(0, Phone.heapStarts)
         assertEquals(0, Phone.roomsOpened)
     }
@@ -356,6 +360,7 @@ class RecordingRoomRegressionTest {
         PlayRoomController.createRoomForPlay(clearRam = true)
         val room = awaitRoom() as RoomState.Ready
         assertNull(room.diagnosticsNote)
+        assertTrue(room.canUseRoomDisplay(primeActive = false))
         assertEquals(1, Phone.cleanups)
         assertEquals(1, Phone.roomsOpened)
         assertEquals(0, Phone.heapStarts)
@@ -366,9 +371,10 @@ class RecordingRoomRegressionTest {
         assertTrue(schedulerReport().contains("RAM cleanup exit=0"))
     }
 
-    @Test fun lateForwardsInAnOrdinaryRoomExportsTheShortTraceWithoutStartingTheHeapProfiler() {
+    @Test fun detailedLateForwardsInAnOrdinaryRoomExportTheShortTraceWithoutStartingTheHeapProfiler() {
         Phone.scenario = Scenario.CPU_WAIT
-        PlayRoomController.createRoomForPlay(clearRam = true)
+        BotHeapRecording.setEnabledForRooms(context, true)
+        PlayRoomController.createRoomForPlay(clearRam = false)
         assertTrue(awaitRoom() is RoomState.Ready)
         assertEquals(0, Phone.schedulerStarts)
         BotMatchDiagnostics.captureLateForwards(context, 1171, 3577, "senderTid=2481 forwardUs=89173")
@@ -395,7 +401,8 @@ class RecordingRoomRegressionTest {
 
     @Test fun sustainedSimulationWaitStartsOneShortTraceWithNoLateForward() {
         Phone.scenario = Scenario.CPU_WAIT
-        PlayRoomController.createRoomForPlay(clearRam = true)
+        BotHeapRecording.setEnabledForRooms(context, true)
+        PlayRoomController.createRoomForPlay(clearRam = false)
         assertTrue(awaitRoom() is RoomState.Ready)
         val trigger = "tid=3577 waitedMs=801 sustained=true"
         repeat(3) { BotMatchDiagnostics.captureCpuWait(context, 1171, 3577, 1700000003000L, trigger) }
@@ -460,6 +467,7 @@ class RecordingRoomRegressionTest {
     }
 
     @Test fun deniedSchedulerStartLeavesTheSlotAvailableForALaterForwardBurst() {
+        BotHeapRecording.setEnabledForRooms(context, true)
         Phone.scenario = Scenario.SLOTS_FULL
         assertFalse(BotMatchDiagnostics.startScheduler(context, "1700000001000-0123456789ab", 1171, false))
         Phone.scenario = Scenario.CPU_WAIT
@@ -471,6 +479,7 @@ class RecordingRoomRegressionTest {
     }
 
     @Test fun cpuWaitSavesBothWindowsWhenPerfettoHasNoFreeSlots() {
+        BotHeapRecording.setEnabledForRooms(context, true)
         Phone.scenario = Scenario.SLOTS_FULL
         assertFalse(BotMatchDiagnostics.startScheduler(context, "1700000001000-0123456789ab", 1171, false))
         BotMatchDiagnostics.captureCpuWait(context, 1171, 3577, 1700000002000L, "sampledBootMs=496001 waitedMs=648")

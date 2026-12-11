@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.view.Display
 import android.widget.Toast
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -98,6 +99,8 @@ internal fun PlayPeerLinkContent(
 ) {
     var confirmEnd by rememberSaveable { mutableStateOf(false) }
     val roomNumber = (room as? RoomState.Ready)?.number
+    val useRoomDisplay = (room as? RoomState.Ready)?.canUseRoomDisplay(primeActive) == true
+    val launchActivity = LocalActivity.current ?: (ctx as? Activity)
     var openingGame by remember(roomNumber) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val copyRoom = { number: String ->
@@ -111,7 +114,7 @@ internal fun PlayPeerLinkContent(
             Toast.makeText(ctx, "Open eFootball from your home screen", Toast.LENGTH_SHORT).show()
             return@open
         }
-        val activity = ctx as? Activity
+        val activity = launchActivity
         fun launchOnMainDisplay() {
             val options = ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY).toBundle()
             if (runCatching { ctx.startActivity(launch, options) }.isFailure &&
@@ -120,8 +123,8 @@ internal fun PlayPeerLinkContent(
             }
         }
         val startsInBackground = OffscreenRoomProtection.canStartInBackground
-        if (startsInBackground && primeActive && roomNumber != null) OffscreenRoomProtection.startForRoom(ctx, roomNumber)
-        if (startsInBackground || !primeActive || activity == null || roomNumber == null) {
+        if (startsInBackground && useRoomDisplay && roomNumber != null) OffscreenRoomProtection.startForRoom(ctx, roomNumber)
+        if (startsInBackground || !useRoomDisplay || activity == null || roomNumber == null) {
             launchOnMainDisplay()
             return@open
         }

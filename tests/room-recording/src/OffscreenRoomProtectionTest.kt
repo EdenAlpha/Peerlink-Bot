@@ -45,7 +45,11 @@ class OffscreenPrimeShadow {
         val stops = LinkedBlockingQueue<String>()
         var activityDisplay = 8
         var allocatedDisplay = 8
+        @Volatile var engineBound = true
+        @Volatile var connected = false
     }
+
+    @Implementation fun isAlive(timeoutMs: Int): Boolean = connected
 
     @Implementation(methodName = "executeQuiet\$app_debug")
     fun reply(command: String, timeoutMs: Int): String? {
@@ -55,7 +59,7 @@ class OffscreenPrimeShadow {
             "start" -> {
                 val start = Start(token, args.last().toInt())
                 starts.add(start)
-                OffscreenRoomProtection.activityShown(token, activityDisplay, start.owner, true)
+                OffscreenRoomProtection.activityShown(token, activityDisplay, start.owner, engineBound)
                 "DISPLAY_ID=$allocatedDisplay"
             }
             "stop" -> {
@@ -79,6 +83,9 @@ class OffscreenRoomProtectionTest {
         OffscreenPrimeShadow.stops.clear()
         OffscreenPrimeShadow.activityDisplay = 8
         OffscreenPrimeShadow.allocatedDisplay = 8
+        OffscreenPrimeShadow.engineBound = true
+        OffscreenPrimeShadow.connected = false
+        AppState.isGodModeActive.set(false)
         shadowOf(context.packageManager)
             .setSystemFeature(PackageManager.FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS, true)
         PlayRoomController.onRoomCreated("12345678")
@@ -116,6 +123,43 @@ class OffscreenRoomProtectionTest {
         Unit
     }
 
+    @Test fun reconnectNeedsTheEngineCallbackAndAcceptsOnlyTheLiveBinding() = runBlocking {
+        val id = ShadowDisplayManager.addDisplay("w320dp-h480dp")
+        OffscreenPrimeShadow.activityDisplay = id
+        OffscreenPrimeShadow.allocatedDisplay = id
+        assertTrue(OffscreenRoomProtection.prepare(context, "12345678", 37))
+        val original = OffscreenPrimeShadow.starts.remove()
+        OffscreenRoomProtection.activityBindingReleased(original.token, original.owner)
+        val intent = Intent(context, RoomDisplayActivity::class.java).putExtra("room_token", original.token)
+        val room = Robolectric.buildActivity(RoomDisplayActivity::class.java, intent)
+        val activity = room.get()
+        val display = requireNotNull(context.getSystemService(DisplayManager::class.java).getDisplay(id))
+        val window = object : WindowManager by activity.windowManager {
+            @Deprecated("RoomDisplayActivity uses the window manager's default display")
+            override fun getDefaultDisplay() = display
+        }
+        ReflectionHelpers.setField(activity, "mWindowManager", window)
+        val app = shadowOf(context)
+        val previous = app.boundServiceConnections.toSet()
+        room.create().start().resume()
+        val connection = (app.boundServiceConnections - previous).single()
+        val name = android.content.ComponentName(context, com.peerlink.app.bot.BotEngineService::class.java)
+        fun note() = (PlayRoomController.state.value as RoomState.Ready).offscreenNote
+        connection.onServiceDisconnected(name)
+        assertEquals("Off-screen display disconnected", note())
+        connection.onServiceConnected(name, android.os.Binder())
+        assertEquals("Off-screen display active", note())
+        connection.onServiceDisconnected(name)
+        assertEquals("Off-screen display disconnected", note())
+        connection.onServiceConnected(name, android.os.Binder())
+        assertEquals("Off-screen display active", note())
+        room.pause().stop()
+        connection.onServiceConnected(name, android.os.Binder())
+        assertEquals("Off-screen display disconnected", note())
+        room.destroy()
+        Unit
+    }
+
     @Test fun expiredRoomDoesNotBindTheEngine() {
         val app = shadowOf(context)
         val before = app.boundServiceConnections.size
@@ -142,6 +186,7 @@ class OffscreenRoomProtectionTest {
         assertTrue(OffscreenRoomProtection.prepare(context, "12345678", 0))
         val old = OffscreenPrimeShadow.starts.remove()
         OffscreenRoomProtection.activityBindingReleased(old.token, old.owner)
+        assertEquals("Off-screen display disconnected", (PlayRoomController.state.value as RoomState.Ready).offscreenNote)
 
         assertTrue(OffscreenRoomProtection.prepare(context, "12345678", 0))
         val fresh = OffscreenPrimeShadow.starts.remove()
@@ -165,6 +210,16 @@ class OffscreenRoomProtectionTest {
         assertEquals("Off-screen display unavailable", (PlayRoomController.state.value as RoomState.Ready).offscreenNote)
     }
 
+    @Test fun displayAloneDoesNotCountAsAnEngineConnection() = runBlocking {
+        OffscreenPrimeShadow.engineBound = false
+        assertFalse(OffscreenRoomProtection.prepare(context, "12345678", 37))
+        val start = OffscreenPrimeShadow.starts.remove()
+        assertEquals(start.token, OffscreenPrimeShadow.stops.remove())
+        OffscreenRoomProtection.activityShown(start.token, 8, start.owner, true)
+        assertTrue(OffscreenRoomProtection.roomReady("12345678"))
+        assertEquals("Off-screen display unavailable", (PlayRoomController.state.value as RoomState.Ready).offscreenNote)
+    }
+
     @Test fun unsupportedPhonesSkipPrimeAndLeaveTheRoomReady() = runBlocking {
         shadowOf(context.packageManager)
             .setSystemFeature(PackageManager.FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS, false)
@@ -173,15 +228,60 @@ class OffscreenRoomProtectionTest {
         assertTrue(OffscreenRoomProtection.roomReady("12345678"))
     }
 
-    @Test fun primeRoomStartsDisplayWithNoActivityOrOpenGameTap() = runBlocking {
+    private suspend fun openPlainRoom(connected: Boolean, active: Boolean = false): RoomState.Ready {
         PlayRoomController.onRoomFailed("reset")
-        AppState.isGodModeActive.set(true)
+        OffscreenPrimeShadow.connected = connected
+        AppState.isGodModeActive.set(active)
         PlayRoomController.attach(object : BotRoomBackend {
             override suspend fun createRoom(ctx: Context, allowResourceDownload: Boolean,
                                             verifyEngine: ((Int) -> Unit)?, onMatchStarting: (() -> Unit)?, phoneNetwork: Boolean) = "87654321"
         }, context)
-        PlayRoomController.createRoom()
+        PlayRoomController.createRoomForPlay(clearRam = false)
+        return withTimeout(3_000) { PlayRoomController.state.filterIsInstance<RoomState.Ready>().first() }
+    }
 
+    @Test @Config(sdk = [35, 36])
+    fun connectedRoomUsesDisplayWithoutGlobalModeOrCleanup() = runBlocking {
+        val ready = openPlainRoom(connected = true)
+        val start = OffscreenPrimeShadow.starts.poll(2, TimeUnit.SECONDS)
+        assertTrue("A connected normal room skipped the display", start != null)
+        assertEquals(0, start!!.task)
+        assertFalse(AppState.isGodModeActive.get())
+        assertEquals(ready.number, OffscreenRoomProtection.roomOnDisplay(start.token, 8))
+        Unit
+    }
+
+    @Test @Config(sdk = [26, 27, 28, 29, 30, 31, 32, 33, 34])
+    fun olderAndroidWaitsForExplicitLaunchAndRestoresTheMainTask() = runBlocking {
+        val ready = openPlainRoom(connected = true)
+        assertTrue(ready.canUseRoomDisplay(false))
+        assertFalse(OffscreenRoomProtection.canStartInBackground)
+        assertFalse(OffscreenRoomProtection.prepare(context, ready.number, 0))
+        assertTrue(OffscreenPrimeShadow.starts.isEmpty())
+        assertTrue(OffscreenRoomProtection.prepare(context, ready.number, 37))
+        assertEquals(37, OffscreenPrimeShadow.starts.remove().task)
+        assertTrue(OffscreenPrimeShadow.starts.isEmpty())
+        Unit
+    }
+
+    @Test fun unavailableHelperKeepsNormalRoomAndNoDisplay() = runBlocking {
+        val ready = openPlainRoom(connected = false)
+        assertFalse(ready.primeConnectedForRoom)
+        assertFalse(ready.canUseRoomDisplay(false))
+        assertTrue(ready.canUseRoomDisplay(true))
+        assertNull(ready.offscreenNote)
+        assertTrue(OffscreenPrimeShadow.starts.isEmpty())
+    }
+
+    @Test fun disconnectedRoomDoesNotOpenAnotherDisplay() = runBlocking {
+        val ready = openPlainRoom(connected = true)
+        assertTrue(ready.canUseRoomDisplay(false))
+        assertFalse(ready.copy(recoveryReason = "Disconnected").canUseRoomDisplay(true))
+        assertFalse(ready.copy(recoveryReason = "Disconnected").canUseRoomDisplay(false))
+    }
+
+    @Test fun primeRoomStartsDisplayWithNoActivityOrOpenGameTap() = runBlocking {
+        openPlainRoom(connected = false, active = true)
         val ready = withTimeout(3_000) {
             PlayRoomController.state.filterIsInstance<RoomState.Ready>().first { it.offscreenNote == "Off-screen display active" }
         }

@@ -10,6 +10,10 @@ namespace peerlink {
 struct TickWindow {
     uint32_t ticks = 0, over_budget = 0, cpu_samples = 0, gap_samples = 0, long_gaps = 0;
     int64_t budget_ns = 0, elapsed_ns = 0, cpu_ns = 0, cpu_sampled_elapsed_ns = 0;
+    // Misses on which CPU time alone already exceeded the deadline are a
+    // lower bound on what shortening runnable waits alone cannot fix.
+    uint32_t late_cpu_samples = 0, late_cpu_over_budget = 0;
+    int64_t late_cpu_ns = 0, late_off_cpu_ns = 0;
     int64_t max_elapsed_ns = 0, max_gap_ns = 0, pacing_to_tick_ns = 0;
     uint32_t pacing_samples = 0, runqueue_attempts = 0, runqueue_samples = 0;
     int64_t runqueue_wait_ns = 0, runqueue_sampled_elapsed_ns = 0;
@@ -45,6 +49,12 @@ public:
             ++w.cpu_samples;
             w.cpu_ns += cpu;
             w.cpu_sampled_elapsed_ns += elapsed;
+            if (elapsed > budget) {
+                ++w.late_cpu_samples;
+                if (cpu > budget) ++w.late_cpu_over_budget;
+                w.late_cpu_ns += cpu;
+                w.late_off_cpu_ns += elapsed - cpu;
+            }
         }
         if (sampled_wait) ++w.runqueue_attempts;
         if (sampled_wait && wait >= 0 && wait <= elapsed) {
