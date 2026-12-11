@@ -285,7 +285,6 @@ object BotMatchDriver {
                 status = ::status, log = ::log,
                 reportRecovery = { PeerBotService.roomRecovery(roomNumber, it) },
             ) ?: return lostEngine()
-            var gs = go.confirmedSession
             if (!running) return null
             status("both sides ready -- the game is entering the connection phase")
 
@@ -296,39 +295,30 @@ object BotMatchDriver {
             runCatching { onMatchStarting?.invoke() }
                 .onFailure { log("Scheduler start request failed: ${it.javaClass.simpleName}") }
 
-            // -- game_session + the opponent's address (retried together:
-            //    the reply must ALSO contain the address block).
-            var oppBlock: Map<*, *>? = null
-            var rounds = 0
-            while (running && (gs == null || oppBlock == null)) {
-                rounds++
-                if (gs == null) {
-                    val r = flow.gameSession(gate, rid)
-                    val res = r["result"]?.toString()
-                    if (res == "NOERR") {
-                        gs = r
-                        log("game_session -> NOERR")
-                    } else {
-                        log("game_session -> $res (round $rounds) -- retrying")
-                        Thread.sleep(RETRY_MS)
-                        continue
-                    }
-                }
-                oppBlock = flow.opponentAddress(gs!!, self)
-                if (oppBlock == null) {
-                    log("session reply has no opponent address yet (round $rounds)")
-                    gs = null
-                    Thread.sleep(RETRY_MS)
+            val connection = RoomSessionConnection.await(
+                initial = go.confirmedSession, previousStart = previous?.sessionStart?.takeIf { it > 0 },
+                active = { running && EngineHost.roundEnd(pid) != RoomRoundEnd.ENGINE_STOPPED },
+                readSession = { flow.gameSession(gate, rid) }, opponentAddress = { flow.opponentAddress(it, self) },
+                log = ::log, status = ::status,
+            ) ?: return lostEngine()
+            if (!running) return null
+            val direct = when (connection) {
+                is RoomSessionConnection.Direct -> connection
+                is RoomSessionConnection.Unavailable -> {
+                    log(connection.message)
+                    PeerSlot.disarm("room_connection_unavailable")
+                    PeerBotService.roomRecovery(roomNumber, connection.message)
+                    return null
                 }
             }
-            if (!running) return null
-
-            val sessionOpp = (oppBlock!!["user_id"] as? Number)?.toLong() ?: opp
+            val gs = direct.session
+            val oppBlock = direct.opponent
+            val sessionOpp = (oppBlock["user_id"] as? Number)?.toLong() ?: opp
             if (sessionOpp > 0 && sessionOpp != opp) {
                 opp = sessionOpp
                 log("opponent uid from the session: $opp")
             }
-            val a4 = oppBlock!!["address_ipv4"] as? Map<*, *>
+            val a4 = oppBlock["address_ipv4"] as? Map<*, *>
             val localIp = (a4?.get("host_address") as? String).orEmpty()
             val localPort = (a4?.get("host_port") as? Number)?.toInt() ?: 0
             val reflIp = (a4?.get("reflexive_address") as? String).orEmpty()
@@ -342,9 +332,8 @@ object BotMatchDriver {
             //    the engine needs for both families comes from this same
             //    session reply; the bot does not answer the engine's P2P
             //    frames at all.
-            check(gs!!["game_sycom"] == "P2P") { "The server selected relay; this bot test requires P2P" }
-            connectingStart = (gs!!["connecting_start_time"] as? Number)?.toLong() ?: 0L
-            check(flow.handPeerToEngine(oppBlock!!, opp, connectingStart)) { "The bot engine did not accept the server's session" }
+            connectingStart = (gs["connecting_start_time"] as? Number)?.toLong() ?: 0L
+            check(flow.handPeerToEngine(oppBlock, opp, connectingStart)) { "The bot engine did not accept the server's session" }
             val turnExchange = NativeTurnExchange(
                 localAddress = EngineHost::turnAddress,
                 acceptPeer = EngineHost::peerTurnAddress,
@@ -387,7 +376,7 @@ object BotMatchDriver {
 
             if (!PeerConnectionPhase.confirmServerConnection(
                 running = { running },
-                report = { flow.checkResEcho(gate, rid, self, opp, gs!!) },
+                report = { flow.checkResEcho(gate, rid, self, opp, gs) },
                 poll = { flow.pollConnectionReport(gate, rid, self, opp) },
                 exchangeAddresses = turnExchange::pump,
                 progress = ::log,
