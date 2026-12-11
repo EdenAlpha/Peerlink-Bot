@@ -23,6 +23,7 @@ import com.peerlink.app.core.MatchTracker
 import com.peerlink.app.core.PeerSessionPhase
 import com.peerlink.app.godmode.GodModeManager
 import kotlin.concurrent.thread
+import com.peerlink.app.network.BotRoomVpnRoutes
 import com.peerlink.app.network.LanPathResolver
 import com.peerlink.app.network.LanPath
 import com.peerlink.app.network.GameplayPathPolicy
@@ -77,6 +78,11 @@ class PeerLinkVpnService : VpnService() {
 
         @Volatile
         private var activeServiceRef: WeakReference<PeerLinkVpnService>? = null
+
+        internal fun canUsePhoneNetworkForRoom(): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+            return runCatching { activeServiceRef?.get()?.isLockdownEnabled == false }.getOrDefault(false)
+        }
 
         @Volatile
         private var lastNativeUdpTraceDump: String = ""
@@ -711,22 +717,19 @@ class PeerLinkVpnService : VpnService() {
                     "${path.localIp}/${path.prefixLength}"
             )
 
+            val requested = BotMode.roomUsesPhoneNetwork(this)
+            val phoneNetwork = requested && canUsePhoneNetworkForRoom()
             val builder = Builder()
                 .setSession("LanLink")
                 .setMtu(1400)
-                .addAddress("10.0.0.2", 32)
-                .addRoute("0.0.0.0", 0)
-                .addAddress("fd00::2", 128)
-                .addRoute("::", 0)
-                .addDnsServer("8.8.8.8")
-                .addDnsServer("8.8.4.4")
                 .setBlocking(true)
                 .allowBypass()
-
+            BotRoomVpnRoutes.configure(builder, BotMode.BOT_FAB_IP, phoneNetwork)
             try {
                 builder.addAllowedApplication(EFOOTBALL_PACKAGE)
                 AppState.appendLog("[VPN-START ] Per-app VPN: $EFOOTBALL_PACKAGE only")
             } catch (e: Exception) {
+                if (phoneNetwork) throw e
                 AppState.appendLog("[VPN-START ] eFootball not installed - capturing all traffic")
             }
 
@@ -740,7 +743,9 @@ class PeerLinkVpnService : VpnService() {
             }
             vpnInterface = iface
             vpnInterfaceForClose = iface
-            AppState.appendLog("[VPN-START ] Interface established (IPv4 + IPv6)")
+            val roomRoute = if (phoneNetwork) "room_peer_only" else "standard"
+            AppState.appendLog("[VPN-START ] BOT_ROOM_VPN routes=$roomRoute phoneNetworkRequested=$requested")
+            AppState.appendLog("[VPN-START ] Bot room interface established")
             updateUnderlyingNetworks()
 
             // TUN detached to the NATIVE backend -- the exact peer-mode path.

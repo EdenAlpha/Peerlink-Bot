@@ -248,18 +248,19 @@ class PeerLinkUiTest {
 
         val unknown = decision(incomplete, incomplete) as RoomSessionConnection.Unavailable
         assertEquals(3, reads)
-        compose.runOnIdle { room.value = ready.copy(recoveryReason = unknown.message) }
+        compose.runOnIdle { room.value = ready.copy(recoveryReason = unknown.message, offerPhoneNetwork = unknown.relayAssigned) }
         compose.onNodeWithText("hasn't confirmed", substring = true).assertIsDisplayed()
+        compose.onNodeWithTag("bot-replace-room").assertTextEquals("Create a new room")
 
         val assigned = incomplete + mapOf("game_sycom" to "SC",
             "gamerelay" to mapOf("ip_addr" to "192.0.2.7", "port" to 5000))
         val relay = decision(assigned, incomplete) as RoomSessionConnection.Unavailable
         assertEquals(3, reads)
-        compose.runOnIdle { room.value = ready.copy(recoveryReason = relay.message) }
+        compose.runOnIdle { room.value = ready.copy(recoveryReason = relay.message, offerPhoneNetwork = relay.relayAssigned) }
         compose.onNodeWithText("assigned a relay", substring = true).assertIsDisplayed()
         compose.onNodeWithText("hasn't confirmed", substring = true).assertDoesNotExist()
         compose.onNodeWithTag("bot-open-game").assertDoesNotExist()
-        compose.onNodeWithTag("bot-replace-room").performClick()
+        compose.onNodeWithTag("bot-replace-room").assertTextEquals("Retry with phone network").performClick()
         compose.runOnIdle { assertEquals(ready.number, replaced) }
     }
 
@@ -284,7 +285,7 @@ class PeerLinkUiTest {
         val previous = PlayRoomController.backend
         val failingBackend = object : BotRoomBackend {
             override suspend fun createRoom(ctx: Context, allowResourceDownload: Boolean, verifyEngine: ((Int) -> Unit)?,
-                                            onMatchStarting: (() -> Unit)?): String {
+                                            onMatchStarting: (() -> Unit)?, phoneNetwork: Boolean): String {
                 error("The graphics-free bot could not start.")
             }
         }

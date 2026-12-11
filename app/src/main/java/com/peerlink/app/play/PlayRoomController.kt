@@ -40,7 +40,7 @@ interface BotRoomBackend {
     /** Create a room as the bot; returns the room number to show the user. */
     suspend fun createRoom(ctx: Context, allowResourceDownload: Boolean = false,
                            verifyEngine: ((Int) -> Unit)? = null,
-                           onMatchStarting: (() -> Unit)? = null): String
+                           onMatchStarting: (() -> Unit)? = null, phoneNetwork: Boolean = false): String
 }
 
 /**
@@ -59,7 +59,8 @@ sealed interface RoomState {
 
     /** The bot has a room; [number] is shown copyable to type into eFootball. */
     data class Ready(val number: String, val note: String = "", val diagnosticsNote: String? = null,
-                     val recoveryReason: String? = null, val offscreenNote: String? = null) : RoomState
+                     val recoveryReason: String? = null, val offscreenNote: String? = null,
+                     val offerPhoneNetwork: Boolean = false) : RoomState
 
     /** Room creation failed (gate down, not logged in, …). */
     data class Failed(val reason: String, val clearRamOnRetry: Boolean = false) : RoomState
@@ -77,7 +78,8 @@ sealed interface RoomState {
  * copyable, and clears it when the match is done.
  */
 object PlayRoomController {
-    private data class RoomOptions(val allowResourceDownload: Boolean, val recordMemory: Boolean, val clearRam: Boolean)
+    private data class RoomOptions(val allowResourceDownload: Boolean, val recordMemory: Boolean,
+                                   val clearRam: Boolean, val phoneNetwork: Boolean = false)
 
 
     private val io = kotlinx.coroutines.CoroutineScope(
@@ -109,7 +111,11 @@ object PlayRoomController {
      * Ask the bot to create a room: login at the gate, CMD_CREATEJOIN_ROOM,
      * surface the returned number. Never invents one on failure.
      */
-    @Synchronized fun createRoom(allowResourceDownload: Boolean = false, recordMemory: Boolean = false, clearRam: Boolean = recordMemory) {
+    fun createRoom(allowResourceDownload: Boolean = false, recordMemory: Boolean = false, clearRam: Boolean = recordMemory) {
+        createRoom(RoomOptions(allowResourceDownload, recordMemory, clearRam || recordMemory))
+    }
+
+    @Synchronized private fun createRoom(options: RoomOptions) {
         if (_state.value is RoomState.Creating || _state.value is RoomState.Ready || _state.value is RoomState.Ending) return
         val be = backend
         val ctx = appContext
@@ -120,12 +126,12 @@ object PlayRoomController {
             )
             return
         }
-        val cleanup = clearRam || recordMemory
-        roomOptions = RoomOptions(allowResourceDownload, recordMemory, cleanup)
+        val cleanup = options.clearRam
+        roomOptions = options
         _state.value = RoomState.Creating(if (cleanup) "Freeing RAM before loading the bot…" else "The bot is opening a room at Konami…")
         io.launch {
             val cleanupId = if (cleanup) BotHeapRecording.newId() else null
-            val recording = cleanupId?.takeIf { recordMemory }
+            val recording = cleanupId?.takeIf { options.recordMemory }
             var heapVerified = false
             var cleanupNote: String? = null
             var heapNote: String? = null
@@ -171,7 +177,7 @@ object PlayRoomController {
                     }
                     start
                 }
-                val number = be.createRoom(ctx, allowResourceDownload, verify, startScheduler)
+                val number = be.createRoom(ctx, options.allowResourceDownload, verify, startScheduler, options.phoneNetwork)
                 val diagnosticsNote = listOfNotNull(cleanupNote, heapNote).joinToString(" ").ifBlank { null }
                 onRoomCreated(number, diagnosticsNote)
                 opened = true
@@ -227,17 +233,20 @@ object PlayRoomController {
         }
     }
 
-    internal fun roomRecovery(number: String, reason: String?) {
+    @Synchronized internal fun roomRecovery(number: String, reason: String?, offerPhoneNetwork: Boolean = false) {
         val code = number.filter { it.isLetterOrDigit() }
         _state.update { current ->
-            if (current is RoomState.Ready && current.number == code) current.copy(recoveryReason = reason)
+            if (current is RoomState.Ready && current.number == code) current.copy(
+                recoveryReason = reason, offerPhoneNetwork = reason != null && offerPhoneNetwork && !roomOptions.phoneNetwork,
+            )
             else current
         }
     }
 
     @Synchronized internal fun replaceRoom(number: String) {
         val current = _state.value as? RoomState.Ready ?: return
-        if (current.number == number && current.recoveryReason != null) stopSession(replacement = roomOptions)
+        if (current.number == number && current.recoveryReason != null)
+            stopSession(replacement = roomOptions.copy(phoneNetwork = current.offerPhoneNetwork))
     }
 
     /** End the local bot session before allowing another room to be opened. */
@@ -274,9 +283,7 @@ object PlayRoomController {
                     _state.value = if (stopped) RoomState.Idle
                     else RoomState.Failed("The bot is still closing. Wait a moment, then try again.",
                         clearRamOnRetry = replacement?.clearRam == true)
-                    if (stopped && replacement != null) {
-                        createRoom(replacement.allowResourceDownload, replacement.recordMemory, replacement.clearRam)
-                    }
+                    if (stopped && replacement != null) createRoom(replacement)
                 }
             } catch (error: Exception) {
                 _state.value = RoomState.Failed(error.message ?: "Couldn't end the bot session.",

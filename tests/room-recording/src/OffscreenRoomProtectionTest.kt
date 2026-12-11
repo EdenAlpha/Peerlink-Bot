@@ -178,7 +178,7 @@ class OffscreenRoomProtectionTest {
         AppState.isGodModeActive.set(true)
         PlayRoomController.attach(object : BotRoomBackend {
             override suspend fun createRoom(ctx: Context, allowResourceDownload: Boolean,
-                                            verifyEngine: ((Int) -> Unit)?, onMatchStarting: (() -> Unit)?) = "87654321"
+                                            verifyEngine: ((Int) -> Unit)?, onMatchStarting: (() -> Unit)?, phoneNetwork: Boolean) = "87654321"
         }, context)
         PlayRoomController.createRoom()
 

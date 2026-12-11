@@ -3,7 +3,7 @@ package com.peerlink.app.bot
 /** The connection decision and peer must come from the same successful room reply. */
 internal sealed interface RoomSessionConnection {
     data class Direct(val session: Map<*, *>, val opponent: Map<*, *>) : RoomSessionConnection
-    data class Unavailable(val message: String) : RoomSessionConnection
+    data class Unavailable(val message: String, val relayAssigned: Boolean = false) : RoomSessionConnection
 
     companion object {
         private const val EXTRA_ROUTE_READS = 2
@@ -49,7 +49,8 @@ internal sealed interface RoomSessionConnection {
                             log("Waiting for the game's address on the direct connection")
                         }
                         raw == "SC" && relay -> return Unavailable(
-                            "The game server assigned a relay to this room. PeerLink currently supports direct connections."
+                            "The game server assigned a relay to this room. PeerLink currently supports direct connections.",
+                            relayAssigned = true,
                         )
                         raw == "SC" -> return Unavailable(
                             "The game server returned SC without a relay address. PeerLink needs a direct connection."

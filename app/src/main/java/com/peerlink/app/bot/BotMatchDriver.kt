@@ -307,7 +307,7 @@ object BotMatchDriver {
                 is RoomSessionConnection.Unavailable -> {
                     log(connection.message)
                     PeerSlot.disarm("room_connection_unavailable")
-                    PeerBotService.roomRecovery(roomNumber, connection.message)
+                    PeerBotService.roomRecovery(roomNumber, connection.message, relayAssigned = connection.relayAssigned)
                     return null
                 }
             }

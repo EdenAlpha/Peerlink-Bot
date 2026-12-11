@@ -180,7 +180,8 @@ class RecordingRoomRegressionTest {
         PlayRoomController.onRoomFailed("fixture reset")
         PlayRoomController.attach(object : BotRoomBackend {
             override suspend fun createRoom(ctx: Context, allowResourceDownload: Boolean,
-                    verifyEngine: ((Int) -> Unit)?, onMatchStarting: (() -> Unit)?): String {
+                    verifyEngine: ((Int) -> Unit)?, onMatchStarting: (() -> Unit)?, phoneNetwork: Boolean): String {
+                assertFalse("An ordinary room uses the standard routes", phoneNetwork)
                 verifyEngine?.invoke(1171)
                 startMatch = onMatchStarting
                 Phone.roomsOpened++
@@ -209,6 +210,42 @@ class RecordingRoomRegressionTest {
         return PlayRoomController.state.value
     }
 
+    private fun awaitReplacement(number: String): RoomState.Ready {
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while (System.nanoTime() < deadline) {
+            val current = PlayRoomController.state.value
+            if (current is RoomState.Ready && current.number == number) return current
+            if (current is RoomState.Failed) error(current.reason)
+            Thread.sleep(20)
+        }
+        error("Room $number was not ready: ${PlayRoomController.state.value}")
+    }
+
+    @Test fun phoneNetworkIsUsedOnlyForTheSelectedRelayRetry() {
+        val standard = create(Scenario.ENGINE_DIED, record = false) as RoomState.Ready
+        val attempts = Collections.synchronizedList(mutableListOf<Boolean>())
+        PlayRoomController.attach(object : BotRoomBackend {
+            override suspend fun createRoom(ctx: Context, allowResourceDownload: Boolean,
+                    verifyEngine: ((Int) -> Unit)?, onMatchStarting: (() -> Unit)?, phoneNetwork: Boolean): String {
+                attempts.add(phoneNetwork)
+                return if (attempts.size == 1) "87654321" else "99999999"
+            }
+        }, context)
+        PlayRoomController.roomRecovery("00000000", "Relay", offerPhoneNetwork = true)
+        assertEquals(standard, PlayRoomController.state.value)
+        PlayRoomController.roomRecovery(standard.number, "Relay", offerPhoneNetwork = true)
+        assertTrue((PlayRoomController.state.value as RoomState.Ready).offerPhoneNetwork)
+        assertTrue(attempts.isEmpty())
+        PlayRoomController.replaceRoom(standard.number)
+        val retry = awaitReplacement("87654321")
+        assertEquals(listOf(true), attempts.toList())
+        PlayRoomController.roomRecovery(retry.number, "Relay again", offerPhoneNetwork = true)
+        assertFalse((PlayRoomController.state.value as RoomState.Ready).offerPhoneNetwork)
+        PlayRoomController.replaceRoom(retry.number)
+        awaitReplacement("99999999")
+        assertEquals(listOf(true, false), attempts.toList())
+    }
+
     @Test fun replacingABlockedRoomUsesTheNormalRoomBackendOnce() {
         val oldRoom = create(Scenario.ENGINE_DIED, record = false) as RoomState.Ready
         PlayRoomController.roomRecovery("00000000", "The old match is still assigned.")
@@ -217,20 +254,17 @@ class RecordingRoomRegressionTest {
 
         PlayRoomController.attach(object : BotRoomBackend {
             override suspend fun createRoom(ctx: Context, allowResourceDownload: Boolean,
-                    verifyEngine: ((Int) -> Unit)?, onMatchStarting: (() -> Unit)?): String {
+                    verifyEngine: ((Int) -> Unit)?, onMatchStarting: (() -> Unit)?, phoneNetwork: Boolean): String {
                 Phone.roomsOpened++
                 assertNull(verifyEngine)
+                assertFalse(phoneNetwork)
                 return "87654321"
             }
         }, context)
         PlayRoomController.roomRecovery(oldRoom.number, "The old match is still assigned.")
         PlayRoomController.replaceRoom(oldRoom.number)
         PlayRoomController.replaceRoom(oldRoom.number)
-        val deadline = System.nanoTime() + 5_000_000_000L
-        while ((PlayRoomController.state.value is RoomState.Ending || PlayRoomController.state.value is RoomState.Creating) &&
-            System.nanoTime() < deadline) Thread.sleep(20)
-
-        val replacement = PlayRoomController.state.value as RoomState.Ready
+        val replacement = awaitReplacement("87654321")
         assertEquals("87654321", replacement.number)
         assertNull(replacement.recoveryReason)
         assertEquals(2, Phone.roomsOpened)

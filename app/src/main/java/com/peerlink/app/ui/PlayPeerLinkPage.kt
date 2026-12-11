@@ -302,7 +302,12 @@ private fun MatchRoomCard(
                 if (room.recoveryReason != null) {
                     Text(room.recoveryReason, color = PL.goldSoft, fontSize = 13.sp, lineHeight = 19.sp,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                    MatchPrimaryButton("Create a new room", Icons.Rounded.Refresh, Modifier.testTag("bot-replace-room"),
+                    val retryLabel = if (room.offerPhoneNetwork) "Retry with phone network" else "Create a new room"
+                    if (room.offerPhoneNetwork) {
+                        Text("Opens a new room and lets eFootball check the connection itself.",
+                            color = PL.inkSoft, fontSize = 13.sp, lineHeight = 19.sp)
+                    }
+                    MatchPrimaryButton(retryLabel, Icons.Rounded.Refresh, Modifier.testTag("bot-replace-room"),
                         enabled = canCreate) { onReplaceRoom(room.number) }
                 } else {
                     Text("Enter this number in eFootball to join the bot.", color = PL.inkSoft, fontSize = 13.sp, lineHeight = 19.sp)

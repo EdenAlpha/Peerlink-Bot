@@ -47,6 +47,7 @@ class RoomSessionConnectionTest {
         val outcome = run(null, emptyReply, emptyReply + ("game_sycom" to null),
             emptyReply + ("game_sycom" to " ")) as RoomSessionConnection.Unavailable
         assertTrue(outcome.message.contains("hasn't confirmed"))
+        assertFalse(outcome.relayAssigned)
         assertEquals(2, pauses)
         assertEquals(1, statuses.size)
         for (label in listOf("<missing>", "<null>", "<blank>")) assertTrue(lines.any { it.contains("mode=$label") })
@@ -62,6 +63,7 @@ class RoomSessionConnectionTest {
     @Test fun explicitRelayStopsEvenIfTheServerSuppliesNoPeer() {
         val outcome = run(relay) as RoomSessionConnection.Unavailable
         assertTrue(outcome.message.contains("assigned a relay"))
+        assertTrue(outcome.relayAssigned)
         assertEquals(0, pauses)
         assertTrue(lines.any { it.contains("mode=SC relayEndpoint=true peerAddress=false") })
         assertFalse(lines.any { it.contains("192.0.2.9") })
@@ -71,8 +73,10 @@ class RoomSessionConnectionTest {
         val noEndpoint = relay + ("gamerelay" to mapOf("ip_addr" to "0.0.0.0", "port" to 0))
         val incomplete = run(noEndpoint) as RoomSessionConnection.Unavailable
         assertTrue(incomplete.message.contains("SC without a relay address"))
+        assertFalse(incomplete.relayAssigned)
         val other = run(relay + ("game_sycom" to "NEW_MODE")) as RoomSessionConnection.Unavailable
         assertTrue(other.message.contains("NEW_MODE"))
+        assertFalse(other.relayAssigned)
         assertFalse(other.message.contains("assigned a relay"))
         val malformed = run(relay + ("game_sycom" to "invalid\nprivate text")) as RoomSessionConnection.Unavailable
         assertTrue(malformed.message.contains("unrecognized"))

@@ -54,6 +54,11 @@ object BotMode {
     const val BOT_LOCAL_PORT = 44001
 
     private const val PREFS = "bot_mode_prefs"
+    private const val ROOM_PHONE_NETWORK = "room_phone_network"
+
+    internal fun roomUsesPhoneNetwork(ctx: Context): Boolean =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(ROOM_PHONE_NETWORK, false)
+
     private var sessionContext: Context? = null
 
     /** True while a bot-mode room session owns the phone. */
@@ -92,7 +97,7 @@ object BotMode {
     }
 
     /** Begin a bot-mode session: fixed pair + host capture + marker + beats. */
-    fun ensureStarted(ctx: Context, uid: Long) {
+    fun ensureStarted(ctx: Context, uid: Long, phoneNetwork: Boolean = false) {
         sessionContext = ctx.applicationContext
         BotWireRecorder.start(ctx.applicationContext)
         prepareEndpoint(ctx)
@@ -100,6 +105,7 @@ object BotMode {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putBoolean("active", true)
             .putLong("uid", uid)
+            .putBoolean(ROOM_PHONE_NETWORK, phoneNetwork)
             .apply()
         startBeats(uid)
         // BotRoomService prepares the separate engine before opening a room.
@@ -115,6 +121,7 @@ object BotMode {
     fun restoreIfActive(ctx: Context) {
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (!p.getBoolean("active", false)) return
+        sessionContext = ctx.applicationContext
         BotWireRecorder.start(ctx.applicationContext)
         ensurePair()
         active = true
@@ -177,6 +184,6 @@ object BotMode {
         keepalive = null
         active = false
         sessionContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("active", false)?.apply()
+            ?.putBoolean("active", false)?.remove(ROOM_PHONE_NETWORK)?.apply()
     }
 }

@@ -30,7 +30,7 @@ import com.peerlink.app.ui.MainActivity
 object BotRoomService : BotRoomBackend {
 
     override suspend fun createRoom(ctx: Context, allowResourceDownload: Boolean, verifyEngine: ((Int) -> Unit)?,
-                                    onMatchStarting: (() -> Unit)?): String {
+                                    onMatchStarting: (() -> Unit)?, phoneNetwork: Boolean): String {
         val installation = EngineBridge.requireSupportedInstallation(ctx)
         val protocol = GateProtocol.forGameVersion(installation.versionName)
         var roomOpened = false
@@ -74,7 +74,7 @@ object BotRoomService : BotRoomBackend {
                         "The old bot account has no squad and its replacement was " +
                             "refused. The old bot account was kept; the log shows the mint lines."
                     )
-                BotMode.ensureStarted(ctx, fresh.userId)
+                BotMode.ensureStarted(ctx, fresh.userId, phoneNetwork)
                 gate = KgsGate(fresh, BotMode.declaredProfile(), protocol)
                 gate.login()
                 BotIdentity.save(ctx, fresh)
@@ -85,7 +85,7 @@ object BotRoomService : BotRoomBackend {
             // Step 2: the bot's T7 beats start here and keep running; the mode
             // marker is persisted so a restarted VPN service comes back as a
             // bot-mode session instead of failing the peer-mode requirements.
-            BotMode.ensureStarted(ctx, identityInUse.userId)
+            BotMode.ensureStarted(ctx, identityInUse.userId, phoneNetwork)
             botServiceStarted = true
             PeerBotService.start(ctx, "")
             PeerBotService.status("Preparing the bot simulation")

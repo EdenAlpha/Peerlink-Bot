@@ -82,9 +82,10 @@ class PeerBotService : Service() {
             active?.refresh()
         }
 
-        internal fun roomRecovery(number: String, reason: String?) {
+        internal fun roomRecovery(number: String, reason: String?, relayAssigned: Boolean = false) {
             if (number != roomNumber) return
-            com.peerlink.app.play.PlayRoomController.roomRecovery(number, reason)
+            com.peerlink.app.play.PlayRoomController.roomRecovery(number, reason,
+                offerPhoneNetwork = relayAssigned && PeerLinkVpnService.canUsePhoneNetworkForRoom())
             if (reason != null) status("$reason Open PeerLink to create a new room.")
         }
     }
