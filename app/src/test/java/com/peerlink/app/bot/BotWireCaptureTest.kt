@@ -139,6 +139,53 @@ class BotWireCaptureTest {
         } finally { folder.deleteRecursively() }
     }
 
+    private fun awaitWriter(predicate: () -> Boolean) {
+        val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        while (!predicate() && System.nanoTime() < end) Thread.sleep(2)
+        assertTrue(predicate())
+    }
+
+    @Test fun timingWriterServicesSnapshotAndCloseWithoutWaitingForABatchTimeout() {
+        val folder = Files.createTempDirectory("bot-wire-timing-close").toFile()
+        val file = File(folder, "live.csv")
+        try {
+            BotWireCapture(file, includePayload = false, timingBatchMs = 10_000).use { capture ->
+                fun packet() = capture.record(PacketFlowTrace.Point.GAME_RX, false, byteArrayOf(3))
+                packet()
+                awaitWriter { capture.stats().startsWith("packets=1 ") }
+                repeat(32) { packet() }
+                val text = capture.snapshot(File(folder, "snapshot.csv")).readText()
+                assertTrue(text.contains("flushCompleted=true"))
+                assertEquals(33, text.lineSequence().count { it.firstOrNull()?.isDigit() == true })
+                repeat(32) { packet() }
+            }
+            val final = file.readLines().last()
+            assertTrue(final.startsWith("# final packets=65 queueOrCapDrops=0 writeErrors=0"))
+            assertTrue(final.substringAfter("timingBatches=").toLong() < 10)
+        } finally { folder.deleteRecursively() }
+    }
+
+    @Test fun timingWriterDrainsNearlyFullQueueBeforeItsTimerAndFlushesIdleData() {
+        val folder = Files.createTempDirectory("bot-wire-timing-pressure").toFile()
+        try {
+            val file = File(folder, "pressure.csv")
+            BotWireCapture(file, includePayload = false, queueCapacity = 8, timingBatchMs = 10_000).use { capture ->
+                fun packet() = capture.record(PacketFlowTrace.Point.ENGINE_RX, false, byteArrayOf(1))
+                packet()
+                awaitWriter { capture.stats().startsWith("packets=1 ") }
+                repeat(6) { packet() }
+                awaitWriter { capture.stats().startsWith("packets=7 ") }
+                assertTrue(capture.stats().contains("queueOrCapDrops=0"))
+            }
+            val sparse = File(folder, "sparse.csv")
+            BotWireCapture(sparse, includePayload = false).use { capture ->
+                capture.record(PacketFlowTrace.Point.ENGINE_RX, false, byteArrayOf(9))
+                awaitWriter { sparse.readLines().any { it.firstOrNull()?.isDigit() == true } }
+                assertTrue(capture.stats().endsWith("timingBatches=1"))
+            }
+        } finally { folder.deleteRecursively() }
+    }
+
     @Test fun aBlockedCounterReaderLeavesTheProducerFreeAndPreservesPacketRows() {
         val folder = Files.createTempDirectory("bot-wire-scheduler").toFile()
         val captureFile = File(folder, "live.csv")

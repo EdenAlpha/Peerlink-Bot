@@ -393,6 +393,48 @@ internal object BotMatchDiagnostics {
         }
     }
 
+    // A trace accepted by traced may still contain no unwound samples if the
+    // OEM producer refuses this app. The exported trace is the authority.
+    private fun startShortTrace(ctx: Context, recording: Recording, config: String): PrimeExecResult {
+        val key = key(recording.id)
+        if (android.os.Build.VERSION.SDK_INT < 33 || !BotHeapRecording.enabledForRooms(ctx))
+            return BotPerfetto.start(key, config)
+
+        val pid = recording.pid
+        val probe = """[ "$(tr '\000' '\n' < /proc/$pid/cmdline | head -n 1)" = '${ctx.packageName}:botengine' ] && perfetto --query | grep -Fq 'linux.perf'"""
+        if (!BotPerfetto.shell(probe, 3_000).ok) {
+            record(ctx, recording.id, "CPU callstacks unavailable pid=$pid sourceOrIdentityUnverified=1")
+            return BotPerfetto.start(key, config)
+        }
+        // Perfetto treats multiple allowlists as alternatives. Keep exactly one
+        // numeric TGID filter. The 12-second duration and file cap are shared.
+        val sampler = """
+            buffers { size_kb: 512 fill_policy: RING_BUFFER }
+            data_sources { config {
+              name: "linux.perf" target_buffer: 2
+              perf_event_config {
+                timebase { counter: SW_CPU_CLOCK frequency: 19 }
+                callstack_sampling { scope { target_pid: $pid } kernel_frames: false }
+              }
+            } }
+        """.trimIndent()
+        record(ctx, recording.id, "CPU callstacks requested pid=$pid frequencyHz=19")
+        val result = BotPerfetto.start(key, "$config\n$sampler\n")
+        if (result.ok) {
+            record(ctx, recording.id, "CPU callstack session accepted pid=$pid samplesUnverified=1")
+            return result
+        }
+        // Retry only a rejection of the configuration itself. A shell timeout
+        // can leave an accepted session alive; opening another would lose it.
+        val error = result.output.lowercase()
+        val configRejected = result.exitCode > 0 && listOf("unknown field", "no field named",
+            "failed to parse", "could not parse", "invalid trace config", "invalid config",
+            "trace config is invalid", "error parsing", "unknown enum").any(error::contains)
+        if (!configRejected) return result
+        record(ctx, recording.id, "CPU callstack configuration rejected pid=$pid fallback=scheduler")
+        return BotPerfetto.start(key, config)
+    }
+
     private fun attemptStart(ctx: Context, recording: Recording): Boolean {
         val id = recording.id
         return runCatching {
@@ -402,7 +444,8 @@ internal object BotMatchDiagnostics {
             val asset = if (recording.shortWindow) "bot-cpu-wait.pbtxt" else "bot-scheduler.pbtxt"
             val config = ctx.assets.open(asset).bufferedReader().use { it.readText() } +
                 "\nunique_session_name: \"${key(id)}\"\n"
-            val started = BotPerfetto.start(key(id), config)
+            val started = if (recording.shortWindow) startShortTrace(ctx, recording, config)
+                else BotPerfetto.start(key(id), config)
             if (!started.ok && recording.heapVerified && lastHeapRelease != (id to recording.pid) &&
                 started.output.contains("too many concurrent tracing", ignoreCase = true)) {
                 // Android rejected this session. The user-requested heap profile

@@ -1,4 +1,5 @@
 #include "game_work_mailbox.h"
+#include "tick_measurements.h"
 
 #include <cassert>
 #include <future>
@@ -8,7 +9,45 @@ using peerlink::GameWorkMailbox;
 using peerlink::GameWorkSample;
 using namespace std::chrono_literals;
 
+static void test_tick_measurements() {
+    peerlink::TickMeasurements timing;
+    timing.select(19);
+    const auto first = timing.selection();
+    timing.record(first, 40, 80, 100, 8, 20, 6, true, 1);
+    timing.record(first, 41, 110, 130, 22, 20, 12);
+    assert(!timing.drain(20).ticks);
+    auto w = timing.drain(19);
+    assert(w.ticks == 2 && w.over_budget == 1 && w.elapsed_ns == 30 && w.budget_ns == 40);
+    assert(w.max_elapsed_ns == 22 && w.cpu_ns == 18 && w.cpu_sampled_elapsed_ns == 30 && w.cpu_samples == 2);
+    assert(w.gap_samples == 1 && w.long_gaps == 0 && w.max_gap_ns == 30);
+    assert(w.runqueue_samples == 1 && w.runqueue_attempts == 1 && w.runqueue_wait_ns == 1 && w.runqueue_sampled_elapsed_ns == 8);
+    assert(w.pacing_samples == 2 && w.pacing_to_tick_ns == 40);
+    assert(!timing.drain(19).ticks);
+
+    timing.select(19);
+    assert(timing.selection() == first);
+    // A drain preserves the previous start and budget. Missing engine frames
+    // are excluded from gap counts. An invalid CPU clock cannot alter wall statistics.
+    timing.record(first, 42, 0, 161, 5, 40, -1, true, -1);
+    timing.record(first, 44, 300, 200, 17, 35, 18, true, 18);
+    w = timing.drain(19);
+    assert(w.ticks == 2 && !w.cpu_samples && !w.pacing_samples);
+    assert(w.runqueue_attempts == 2 && !w.runqueue_samples && !w.runqueue_wait_ns);
+    assert(w.gap_samples == 1 && w.long_gaps == 1 && w.max_gap_ns == 31);
+
+    timing.select(0);
+    timing.record(first, 45, 220, 230, 9, 20, 6);
+    timing.select(19);
+    const auto second = timing.selection();
+    assert(second != first && !timing.drain(19).ticks);
+    timing.record(first, 45, 220, 230, 9, 20, 6);
+    timing.record(second, 46, 240, 260, 9, 15, 6);
+    w = timing.drain(19);
+    assert(w.ticks == 1 && !w.gap_samples && w.cpu_ns == 6);
+}
+
 int main() {
+    test_tick_measurements();
     GameWorkMailbox mailbox;
     GameWorkSample sample;
     assert(mailbox.wait(0, sample, 0ms) == GameWorkMailbox::Stopped);

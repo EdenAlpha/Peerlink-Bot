@@ -8,6 +8,7 @@ import com.peerlink.app.core.AppState
 import com.peerlink.app.play.PlayRoomController
 import com.peerlink.app.play.RoomState
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -29,6 +30,7 @@ internal object OffscreenRoomProtection {
     private class Lease(val room: String, val packageName: String, val script: String) {
         val token = UUID.randomUUID().toString().replace("-", "")
         val shown = CompletableDeferred<Int>()
+        val boundActivity = AtomicReference<Any?>(null)
         @Volatile var stopping = false
         var sampler: Job? = null
     }
@@ -58,7 +60,10 @@ internal object OffscreenRoomProtection {
         operations.withLock {
             if (!roomReady(room) || mainTask < 0 || (mainTask == 0 && !canStartInBackground)) return@withLock false
             current?.let {
-                if (it.room == room && !it.stopping && it.sampler?.isActive == true) return@withLock true
+                if (it.room == room && !it.stopping && it.sampler?.isActive == true) {
+                    if (it.boundActivity.get() != null) return@withLock true
+                    log("Reopening room display after its activity released the bot binding")
+                }
                 close(it)
             }
             if (!ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS)) {
@@ -76,12 +81,12 @@ internal object OffscreenRoomProtection {
                 val id = reply?.lineSequence()?.firstOrNull { it.startsWith("DISPLAY_ID=") }
                     ?.substringAfter('=')?.toIntOrNull()?.takeIf { it > 0 }
                 val shown = id != null && withTimeoutOrNull(1_500) { lease.shown.await() } == id
-                keep = shown && !lease.stopping && roomReady(room)
+                keep = shown && lease.boundActivity.get() != null && !lease.stopping && roomReady(room)
                 if (!keep) {
                     if (!lease.stopping && roomReady(room)) {
                         val error = reply?.lineSequence()?.firstOrNull { it.startsWith("DISPLAY_ERROR ") }
                             ?.removePrefix("DISPLAY_ERROR ") ?: if (reply == null) "Prime did not respond"
-                                else "display=${id ?: "unavailable"} activityStarted=$shown"
+                                else "display=${id ?: "unavailable"} activityStarted=$shown bindingRegistered=${lease.boundActivity.get() != null}"
                         unavailable(room, error)
                     }
                     return@withLock false
@@ -100,12 +105,22 @@ internal object OffscreenRoomProtection {
         display > 0 && !it.stopping && it.token == token && roomReady(it.room)
     }?.room
 
-    fun activityShown(token: String?, display: Int) {
-        current?.takeIf { it.token == token && roomOnDisplay(token, display) != null }?.shown?.complete(display)
+    fun activityShown(token: String?, display: Int, owner: Any, bound: Boolean) {
+        val lease = current ?: return
+        if (lease.token != token || lease.stopping || display <= 0 || !roomReady(lease.room)) return
+        if (bound) lease.boundActivity.set(owner) else lease.boundActivity.compareAndSet(owner, null)
+        lease.shown.complete(display)
+    }
+
+    fun activityBindingReleased(token: String?, owner: Any) {
+        current?.takeIf { it.token == token }?.boundActivity?.compareAndSet(owner, null)
     }
 
     fun stop() {
-        val lease = current ?: return
+        current?.let(::stop)
+    }
+
+    private fun stop(lease: Lease) {
         lease.stopping = true
         scope.launch {
             operations.withLock {
@@ -132,7 +147,7 @@ internal object OffscreenRoomProtection {
             }
             delay(20_000)
         }
-        if (current === lease && !lease.stopping) stop()
+        if (current === lease && !lease.stopping) stop(lease)
     }
 
     private fun close(lease: Lease) {

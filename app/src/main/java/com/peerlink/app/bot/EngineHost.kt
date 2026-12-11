@@ -6,6 +6,7 @@ import com.peerlink.app.core.AppState
 import com.peerlink.app.service.PeerBotService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.*
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -26,6 +27,8 @@ object EngineHost {
     @Volatile private var lastRoundEnd: Pair<Int, RoomRoundEnd>? = null
     @Volatile private var pitchLoadedPid = 0
     private val playingEngine = MutableStateFlow(0)
+    private val matchInProgress = MutableStateFlow(false)
+    internal val activeMatch = matchInProgress.asStateFlow()
     private val kickoffTransitionEngine = MutableStateFlow(0)
     @Volatile private var checkResultPid = 0
     private var context: Context? = null
@@ -50,12 +53,14 @@ object EngineHost {
                 if (pid == enginePid && pid > 0 && stopRequestedAt == 0L)
                     RoomRoundEnd.entries.firstOrNull { it.name == data.getString("end") }?.let {
                         lastRoundEnd = pid to it
+                        matchInProgress.value = false
                         lateForwards.clear()
                     }
             } else if (message.what == EngineProtocol.PRE_KICKOFF) {
                 val pid = data.getInt("pid")
                 if (pid > 0 && pid == enginePid && stopRequestedAt == 0L && lastRoundEnd == null) {
                     kickoffTransitionEngine.value = pid
+                    if (service != null) matchInProgress.value = true
                 }
             } else if (message.what == EngineProtocol.STATUS) {
                 if (data.getInt("pid") != enginePid || stopRequestedAt != 0L) return
@@ -68,8 +73,10 @@ object EngineHost {
                 data.getLongArray("state")?.let { values ->
                     val state = EngineSnapshot(values)
                     val pitchLoaded = state.matchConstructed
+                    if (state.roundEnd != null) matchInProgress.value = false
                     if (data.getBoolean("playing") && lastRoundEnd == null && state.roundEnd == null) {
                         playingEngine.value = pid
+                        if (service != null) matchInProgress.value = true
                         lateForwards.arm(pid, values.getOrElse(33) { 0L }, System.nanoTime())
                     }
                     if (pitchLoaded) pitchLoadedPid = pid
@@ -136,6 +143,7 @@ object EngineHost {
             }
         }
         service = null
+        matchInProgress.value = false
         isReady = false
         engineInstallation = null
         savedDatabaseSha256 = null
@@ -149,6 +157,7 @@ object EngineHost {
 
     @Synchronized private fun releaseService() {
         service = null
+        matchInProgress.value = false
         lateForwards.clear()
         binding?.countDown()
         binding = null
@@ -249,6 +258,7 @@ object EngineHost {
             lastRoundEnd = null
             pitchLoadedPid = 0
             playingEngine.value = 0
+            matchInProgress.value = false
             kickoffTransitionEngine.value = 0
             checkResultPid = 0
             engineStartedAt = System.currentTimeMillis()
@@ -414,6 +424,7 @@ object EngineHost {
             BotMatchDiagnostics.completed(owner, enginePid, "bot_stopped")
         }
         stopRequestedAt = SystemClock.elapsedRealtime()
+        matchInProgress.value = false
         AppState.appendLog("[BOT-DIAG] PEERLINK_STOP component=engine_host reason=$reason observedAtMs=$stopRequestedAt")
         PeerSlot.logFlow("engine_host_stop")
         runCatching { request(EngineProtocol.STOP) }

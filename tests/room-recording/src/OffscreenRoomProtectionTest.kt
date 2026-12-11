@@ -40,7 +40,7 @@ import org.robolectric.util.ReflectionHelpers
 @Implements(className = "com.peerlink.app.godmode.PrimeClient", isInAndroidSdk = false)
 class OffscreenPrimeShadow {
     companion object {
-        data class Start(val token: String, val task: Int)
+        data class Start(val token: String, val task: Int, val owner: Any = Any())
         val starts = LinkedBlockingQueue<Start>()
         val stops = LinkedBlockingQueue<String>()
         var activityDisplay = 8
@@ -53,8 +53,9 @@ class OffscreenPrimeShadow {
         val token = args[3]
         return when (args[2]) {
             "start" -> {
-                starts.add(Start(token, args.last().toInt()))
-                OffscreenRoomProtection.activityShown(token, activityDisplay)
+                val start = Start(token, args.last().toInt())
+                starts.add(start)
+                OffscreenRoomProtection.activityShown(token, activityDisplay, start.owner, true)
                 "DISPLAY_ID=$allocatedDisplay"
             }
             "stop" -> {
@@ -135,6 +136,25 @@ class OffscreenRoomProtectionTest {
         PlayRoomController.onRoomFailed("room closed")
         assertEquals(token, OffscreenPrimeShadow.stops.poll(2, TimeUnit.SECONDS))
         assertNull(OffscreenRoomProtection.roomOnDisplay(token, 8))
+    }
+
+    @Test fun launchReplacesStoppedActivityLeaseAndIgnoresLateCallbacks() = runBlocking {
+        assertTrue(OffscreenRoomProtection.prepare(context, "12345678", 0))
+        val old = OffscreenPrimeShadow.starts.remove()
+        OffscreenRoomProtection.activityBindingReleased(old.token, old.owner)
+
+        assertTrue(OffscreenRoomProtection.prepare(context, "12345678", 0))
+        val fresh = OffscreenPrimeShadow.starts.remove()
+        assertEquals(old.token, OffscreenPrimeShadow.stops.remove())
+        assertEquals(0, fresh.task)
+        OffscreenRoomProtection.activityBindingReleased(old.token, old.owner)
+
+        val replacementActivity = Any()
+        OffscreenRoomProtection.activityShown(fresh.token, 8, replacementActivity, true)
+        OffscreenRoomProtection.activityBindingReleased(fresh.token, fresh.owner)
+        assertTrue(OffscreenRoomProtection.prepare(context, "12345678", 0))
+        assertTrue(OffscreenPrimeShadow.starts.isEmpty())
+        assertTrue(OffscreenPrimeShadow.stops.isEmpty())
     }
 
     @Test fun wrongActivityDisplayReleasesTheHelperAndKeepsTheRoomReady() = runBlocking {

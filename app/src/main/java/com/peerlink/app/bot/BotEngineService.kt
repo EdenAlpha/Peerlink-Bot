@@ -72,6 +72,20 @@ class BotEngineService : Service() {
     )
     private val performanceHints = if (Build.VERSION.SDK_INT >= 31) BotPerformanceHints(this) else null
     private var nextSchedulerSample = 0L
+    private var detailedTickTiming = false
+    private var measuringTickRunQueue = false
+    private var measuredTickTid = 0
+
+    @Synchronized
+    private fun updateTickThread(tid: Int) {
+        val runQueue = tid > 0 && detailedTickTiming
+        if (measuredTickTid == tid && measuringTickRunQueue == runQueue) return
+        measuredTickTid = tid
+        measuringTickRunQueue = runQueue
+        EngineRuntime.nativeSelectTickThread(tid, runQueue)
+        performanceHints?.update(tid)
+    }
+
     private var checkedExclusiveCores = false // Only read and written on the memory worker.
     private val gameThreadWait = GameThreadWait()
     private val botThreadCpu = BotThreadCpu()
@@ -242,6 +256,7 @@ class BotEngineService : Service() {
                     args.getLong("peer"), requireNotNull(args.getByteArray("squad")), args.getLong("homeUid")))
                 EngineProtocol.SETUP_MATCH -> {
                     val detailedChecks = args.getBoolean("detailedChecks")
+                    detailedTickTiming = detailedChecks
                     EngineRuntime.nativeSetDetailedMatchChecks(detailedChecks)
                     skipPitch = args.getBoolean("skipPitch") && EngineRuntime.gameplayTimingAvailable
                     if (EngineRuntime.gameplayTimingAvailable) EngineRuntime.nativeSetHiddenPitchPlay(false)
@@ -279,7 +294,7 @@ class BotEngineService : Service() {
                     diagnosticTask?.cancel(false)
                     automaticPlay = false
                     pollTask?.cancel(false)
-                    performanceHints?.update(0)
+                    updateTickThread(0)
                     matchPriority.update(0, SystemClock.elapsedRealtime())
                     stopPlaying()
                     EngineRuntime.stopPreview()
@@ -317,7 +332,7 @@ class BotEngineService : Service() {
             data = Bundle().apply { putInt("pid", Process.myPid()); putString("end", end.name) }
         }) }.onSuccess {
             reportedRoundEnd = end
-            performanceHints?.update(0)
+            updateTickThread(0)
             matchPriority.update(0, SystemClock.elapsedRealtime())
             automaticPlay = false
             stopPlaying()
@@ -348,7 +363,7 @@ class BotEngineService : Service() {
         matchPriority.update(if (needsMatchCpu) tid.toInt() else 0, now)
         if (EngineRuntime.gameplayTimingAvailable) {
             val needsHints = state.needsMatchHints(enteredGameplay, matchEnded)
-            performanceHints?.update(if (needsHints) tid.toInt() else 0)
+            updateTickThread(if (needsHints) tid.toInt() else 0)
         }
         val sampleMemory = now >= nextMemorySample
         val sampleScheduler = needsMatchCpu && tid > 0 && now >= nextSchedulerSample
@@ -379,8 +394,11 @@ class BotEngineService : Service() {
                     val counters = runCatching {
                         File("/proc/self/task/$tid/schedstat").bufferedReader().use { it.readLine() }
                     }.getOrNull()
+                    val ticks = if (EngineRuntime.gameplayTimingAvailable)
+                        EngineRuntime.nativeDrainTickTiming(tid.toInt()) else null
                     EngineRuntime.journal("BOT_GAME_THREAD tid=$tid requestedAtMs=$now sampledAtMs=$started " +
-                        "frame=${state.commandFrame} schedstat=${counters?.trim()?.replace(' ', ',') ?: "unavailable"}")
+                        "frame=${state.commandFrame} schedstat=${counters?.trim()?.replace(' ', ',') ?: "unavailable"}" +
+                        (ticks?.let { " $it" } ?: ""))
                     val waitNs = counters?.trim()?.split(SCHEDSTAT_FIELDS, limit = 3)?.getOrNull(1)?.toLongOrNull()
                     val stall = gameThreadWait.sample(tid, started, waitNs, state.commandFrame)
                     if (firstPlaySample || sampleMemory || stall != null) {
@@ -658,7 +676,7 @@ class BotEngineService : Service() {
         } catch (error: Exception) {
             automaticPlay = false
             pollTask?.cancel(false)
-            performanceHints?.update(0)
+            updateTickThread(0)
             matchPriority.update(0, SystemClock.elapsedRealtime())
             stopPlaying()
             // A checksum stop can occur inside the normal five-second sample
@@ -803,6 +821,7 @@ class BotEngineService : Service() {
         return true
     }
     override fun onDestroy() {
+        updateTickThread(0)
         performanceHints?.close()
         if (foregroundStatus == "active") stopForeground(STOP_FOREGROUND_REMOVE)
         diagnostic("PEERLINK_STOP component=engine_service reason=android_onDestroy action=close_host_and_exit")

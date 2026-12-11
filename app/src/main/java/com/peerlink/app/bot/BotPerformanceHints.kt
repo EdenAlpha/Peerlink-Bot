@@ -53,8 +53,8 @@ internal class BotPerformanceHints(private val context: Context) {
         try {
             val manager = context.getSystemService(PerformanceHintManager::class.java)
             val preferredRate = manager?.preferredUpdateRateNanos ?: -1L
-            if (manager == null || preferredRate <= 0) {
-                EngineRuntime.journal("BOT_CPU_HINT status=unavailable tid=$tid reason=no_device_session")
+            if (manager == null) {
+                EngineRuntime.journal("BOT_CPU_HINT status=unavailable tid=$tid reason=no_manager")
                 return
             }
             var timedReport = if (Build.VERSION.SDK_INT >= 35) {
@@ -89,7 +89,7 @@ internal class BotPerformanceHints(private val context: Context) {
                 if (session == null) {
                     session = manager.createHintSession(tids, budget)
                     if (session == null) {
-                        EngineRuntime.journal("BOT_CPU_HINT status=unavailable tid=$tid reason=session_rejected")
+                        EngineRuntime.journal("BOT_CPU_HINT status=unavailable tid=$tid reason=session_rejected preferredUpdateNs=$preferredRate")
                         break
                     }
                     target = budget

@@ -7,15 +7,47 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.os.Bundle
 import android.os.IBinder
+import android.os.PowerManager
 import android.view.Gravity
 import android.widget.TextView
 import com.peerlink.app.bot.BotEngineService
+import com.peerlink.app.bot.EngineHost
 import com.peerlink.app.core.AppState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /** A room status view on the private display, independent of the phone's main task. */
 class RoomDisplayActivity : Activity() {
     private val token by lazy { intent.getStringExtra("room_token") }
     private var roomBinding = false
+    private val bindingOwner = Any()
+    private var powerObservation: Job? = null
+    private var sustainedRequested = false
+
+    companion object {
+        const val SUSTAINED_MATCH_PREF = "prime_sustained_match"
+    }
+
+    private fun setSustainedRequest(enable: Boolean) {
+        if (enable == sustainedRequested) return
+        window.setSustainedPerformanceMode(enable)
+        sustainedRequested = enable
+        AppState.appendFileOnly("[BOT-POWER] sustainedRequest=$enable display=${displayId()}")
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (isFinishing || OffscreenRoomProtection.roomOnDisplay(token, displayId()) == null) return
+        val supported = getSystemService(PowerManager::class.java)?.isSustainedPerformanceModeSupported == true
+        val selected = getSharedPreferences("peerlink_prefs", MODE_PRIVATE).getBoolean(SUSTAINED_MATCH_PREF, false)
+        AppState.appendFileOnly("[BOT-POWER] sustainedSupported=$supported selected=$selected display=${displayId()}")
+        if (supported && selected) powerObservation = CoroutineScope(Dispatchers.Main.immediate).launch {
+            EngineHost.activeMatch.collect { setSustainedRequest(it) }
+        }
+    }
+
     private val bot = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, service: IBinder) = record("connected")
         override fun onServiceDisconnected(name: ComponentName) = record("disconnected")
@@ -60,18 +92,22 @@ class RoomDisplayActivity : Activity() {
                     record("unavailable_${error.javaClass.simpleName}")
                 }
             }
-            OffscreenRoomProtection.activityShown(token, id)
+            OffscreenRoomProtection.activityShown(token, id, bindingOwner, roomBinding)
         }
     }
 
     private fun releaseBot() {
         if (!roomBinding) return
         roomBinding = false
+        OffscreenRoomProtection.activityBindingReleased(token, bindingOwner)
         unbindService(bot)
         record("released")
     }
 
     override fun onStop() {
+        powerObservation?.cancel()
+        powerObservation = null
+        setSustainedRequest(false)
         releaseBot()
         super.onStop()
     }

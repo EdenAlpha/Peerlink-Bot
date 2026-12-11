@@ -1,12 +1,16 @@
 #include "game_work_mailbox.h"
+#include "tick_measurements.h"
 #include "hidden_pitch.h"
 #include "diagnostic_journal.h"
 #include "engine_version.h"
 #include "executable_patch.h"
 
 #include <cerrno>
+#include <cinttypes>
+#include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <fcntl.h>
 #include <jni.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -15,6 +19,8 @@ extern "C" bool peerlink_null_client_rhi_ready(uintptr_t base);
 
 namespace {
 peerlink::GameWorkMailbox work;
+peerlink::TickMeasurements measurements;
+std::atomic<bool> sample_runqueue{false};
 std::atomic<bool> skip_live_pitch{false};
 
 #if defined(__aarch64__)
@@ -30,6 +36,8 @@ struct PacingBudget {
     uint64_t selection = 0;
     uint64_t frame = 0;
     int64_t nanoseconds = 0;
+    uint64_t observation = 0;
+    int64_t pacing_start_ns = 0;
 };
 thread_local PacingBudget budget;
 
@@ -37,23 +45,41 @@ uint64_t engine_frame() {
     return *reinterpret_cast<const uint64_t *>(engine_base + timing->frame_counter);
 }
 
-int64_t monotonic_ns() {
+int64_t read_clock_ns(clockid_t clock) {
     timespec now;
-    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0;
+    if (clock_gettime(clock, &now) != 0) return 0;
     return static_cast<int64_t>(now.tv_sec) * 1'000'000'000 + now.tv_nsec;
+}
+
+// Linux schedstat field 2 is time runnable on a run queue, in nanoseconds.
+// Procfs never writes to storage. Unavailable or malformed counters are omitted.
+int64_t read_runqueue_ns(int fd) {
+    if (fd < 0) return -1;
+    char buf[120];
+    const auto n = pread(fd, buf, sizeof(buf) - 1, 0);
+    if (n <= 0) return -1;
+    buf[n] = 0;
+    uint64_t running, waiting;
+    return std::sscanf(buf, "%" SCNu64 " %" SCNu64, &running, &waiting) == 2 && waiting <= INT64_MAX
+        ? static_cast<int64_t>(waiting) : -1;
 }
 
 extern "C" __attribute__((used, noinline, visibility("hidden")))
 uintptr_t peerlink_observe_pacing_budget(float frames_per_second) {
     const auto token = work.selection();
-    if (peerlink::GameWorkMailbox::thread_id(token) != 0) {
+    const auto observation = measurements.selection();
+    if (static_cast<uint32_t>(token) || static_cast<uint32_t>(observation)) {
         const int saved_errno = errno;
-        if (peerlink::GameWorkMailbox::thread_id(token) == static_cast<uint32_t>(gettid())) {
-            // A positive engine-selected rate is required. Some custom
-            // timesteps bypass this entire pacing calculation.
+        const auto tid = static_cast<uint32_t>(gettid());
+        const bool to_hint = static_cast<uint32_t>(token) == tid;
+        const bool to_measure = static_cast<uint32_t>(observation) == tid;
+        if (to_hint || to_measure) {
+            // A positive engine-selected rate is required. Custom timesteps
+            // can bypass this pacing path entirely.
             const int64_t period = frames_per_second >= 1.0f && frames_per_second <= 1000.0f
                 ? static_cast<int64_t>(1'000'000'000.0 / frames_per_second) : 0;
-            budget = {token, engine_frame(), period};
+            budget = {to_hint ? token : 0, engine_frame(), period, to_measure ? observation : 0,
+                      to_measure ? read_clock_ns(CLOCK_MONOTONIC) : 0};
         }
         errno = saved_errno;
     }
@@ -121,22 +147,42 @@ extern "C" __attribute__((used, noinline, visibility("hidden")))
 void peerlink_observe_game_tick(uintptr_t engine, uint32_t idle, GameTick tick, float delta) {
     if (!idle && reinterpret_cast<uintptr_t>(tick) == engine_base + timing->game_tick)
         update_hidden_pitch(engine);
-    const auto token = work.selection();
-    if (peerlink::GameWorkMailbox::thread_id(token) == 0 ||
-        reinterpret_cast<uintptr_t>(tick) != engine_base + timing->game_tick || idle ||
-        budget.selection != token || budget.frame != engine_frame() || !budget.nanoseconds) {
+    const auto timing_sample = budget;
+    const bool hint = timing_sample.selection && timing_sample.selection == work.selection();
+    const bool observe = timing_sample.observation && timing_sample.observation == measurements.selection();
+    if ((!hint && !observe) || reinterpret_cast<uintptr_t>(tick) != engine_base + timing->game_tick ||
+        idle || timing_sample.frame != engine_frame() || !timing_sample.nanoseconds) {
         tick(engine, delta, idle);
         return;
     }
-    const auto target = budget.nanoseconds;
     budget = {};
     const int before_errno = errno;
-    const auto start = monotonic_ns();
+    // At most one actual tick per second in an explicitly detailed room.
+    // Open and close on this thread, so a restarted engine cannot reuse a stale TID.
+    thread_local int64_t last_queue_sample_ns = 0;
+    const bool check_queue = observe && sample_runqueue.load(std::memory_order_relaxed) &&
+        timing_sample.pacing_start_ns - last_queue_sample_ns >= 1'000'000'000;
+    int queue_fd = -1;
+    if (check_queue) {
+        last_queue_sample_ns = timing_sample.pacing_start_ns;
+        queue_fd = open("/proc/thread-self/schedstat", O_RDONLY | O_CLOEXEC);
+    }
+    const int64_t queue_before = read_runqueue_ns(queue_fd);
+    const auto start = read_clock_ns(CLOCK_MONOTONIC);
+    const auto cpu_start = observe ? read_clock_ns(CLOCK_THREAD_CPUTIME_ID) : 0;
     errno = before_errno;
     tick(engine, delta, idle);
     const int after_errno = errno;
-    const auto end = monotonic_ns();
-    if (start > 0 && end > start) work.publish(token, {start, end - start, target});
+    const auto cpu_end = observe ? read_clock_ns(CLOCK_THREAD_CPUTIME_ID) : 0;
+    const auto end = read_clock_ns(CLOCK_MONOTONIC);
+    const int64_t queue_after = read_runqueue_ns(queue_fd);
+    if (queue_fd >= 0) close(queue_fd);
+    if (start > 0 && end > start) {
+        if (hint) work.publish(timing_sample.selection, {start, end - start, timing_sample.nanoseconds});
+        if (observe) measurements.record(timing_sample.observation, timing_sample.frame, timing_sample.pacing_start_ns,
+            start, end - start, timing_sample.nanoseconds, cpu_start && cpu_end >= cpu_start ? cpu_end - cpu_start : -1,
+            check_queue, queue_before >= 0 && queue_after >= queue_before ? queue_after - queue_before : -1);
+    }
     errno = after_errno;
 }
 
@@ -231,6 +277,29 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_na
 extern "C" JNIEXPORT void JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSetHiddenPitchPlay(
         JNIEnv *, jobject, jboolean active) {
     skip_live_pitch.store(active == JNI_TRUE, std::memory_order_relaxed);
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSelectTickThread(
+        JNIEnv *, jobject, jint tid, jboolean detailed) {
+    sample_runqueue.store(detailed == JNI_TRUE, std::memory_order_relaxed);
+    measurements.select(tid > 0 ? static_cast<uint32_t>(tid) : 0);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeDrainTickTiming(
+        JNIEnv *env, jobject, jint tid) {
+    const auto w = measurements.drain(tid > 0 ? static_cast<uint32_t>(tid) : 0);
+    if (!w.ticks) return nullptr;
+    char line[512];
+    std::snprintf(line, sizeof(line), "ticks=%u overBudget=%u tickWallUs=%" PRId64
+        " tickBudgetUs=%" PRId64 " maxTickUs=%" PRId64 " cpuTicks=%u tickCpuUs=%" PRId64
+        " tickOffCpuUs=%" PRId64 " gapSamples=%u startGapsOver1p5Budget=%u maxStartGapUs=%" PRId64
+        " pacingSamples=%u pacingToTickUs=%" PRId64 " queueAttempts=%u queueTicks=%u"
+        " queueSampledWallUs=%" PRId64 " tickRunnableWaitUs=%" PRId64, w.ticks, w.over_budget, w.elapsed_ns / 1000,
+        w.budget_ns / 1000, w.max_elapsed_ns / 1000, w.cpu_samples, w.cpu_ns / 1000,
+        (w.cpu_sampled_elapsed_ns - w.cpu_ns) / 1000, w.gap_samples, w.long_gaps, w.max_gap_ns / 1000,
+        w.pacing_samples, w.pacing_to_tick_ns / 1000, w.runqueue_attempts, w.runqueue_samples,
+        w.runqueue_sampled_elapsed_ns / 1000, w.runqueue_wait_ns / 1000);
+    return env->NewStringUTF(line);
 }
 
 extern "C" JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_BotPerformanceHints_nativeSelectThread(

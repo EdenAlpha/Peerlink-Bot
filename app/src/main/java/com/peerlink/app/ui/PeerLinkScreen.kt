@@ -1140,6 +1140,12 @@ private fun SettingsPage(
     ctx: Context,
 ) {
     var markerEnabled by remember { mutableStateOf(false) }
+    val sustainedMatchSupported = remember(ctx) {
+        ctx.getSystemService(android.os.PowerManager::class.java)?.isSustainedPerformanceModeSupported == true
+    }
+    val roomPrefs = remember(ctx) { ctx.getSharedPreferences("peerlink_prefs", Context.MODE_PRIVATE) }
+    val sustainedKey = com.peerlink.app.godmode.RoomDisplayActivity.SUSTAINED_MATCH_PREF
+    var sustainedMatch by remember(ctx) { mutableStateOf(roomPrefs.getBoolean(sustainedKey, false)) }
     var skipBotPitch by remember { mutableStateOf(BotRendering.skipPitch(ctx)) }
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(owner) {
@@ -1213,6 +1219,13 @@ private fun SettingsPage(
         item(key = "match") {
             SettingsGroup {
                 if (com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB) {
+                    if (sustainedMatchSupported) {
+                        PrimeSwitchRow("Sustained match performance", "Let Android balance speed and heat while the Prime room display is active. Applies from the next room.", sustainedMatch) {
+                            sustainedMatch = it
+                            roomPrefs.edit().putBoolean(sustainedKey, it).apply()
+                        }
+                        HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
+                    }
                     PrimeSwitchRow("Skip bot pitch drawing", "Skip drawing the bot’s hidden pitch during play. Applies to the next match.", skipBotPitch) {
                         skipBotPitch = it
                         BotRendering.setSkipPitch(ctx, it)

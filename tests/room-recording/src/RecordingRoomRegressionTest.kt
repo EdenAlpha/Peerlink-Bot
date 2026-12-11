@@ -34,6 +34,10 @@ private object Phone {
     var cleanups = 0
     var heapStarts = 0
     var schedulerStarts = 0
+    var perfSupported = true
+    var perfProbeCount = 0
+    var perfStartFailure: PrimeExecResult? = null
+    val schedulerConfigs = Collections.synchronizedList(mutableListOf<String>())
     var roomsOpened = 0
     var probes = 0
     var dumps = 0
@@ -46,6 +50,11 @@ private object Phone {
 @Implements(className = "com.peerlink.app.bot.BotPerfetto", isInAndroidSdk = false)
 class RoomTracePlatformShadow {
     @Implementation fun shell(command: String, timeoutMs: Int): PrimeExecResult {
+        if (command.contains("grep -Fq 'linux.perf'")) {
+            check(command.contains("/proc/1171/cmdline") && command.contains(":botengine"))
+            Phone.perfProbeCount++
+            return if (Phone.perfSupported) Phone.success else PrimeExecResult("", 1, false)
+        }
         if (Phone.scenario == Scenario.CPU_WAIT && command.contains("perfetto --is_detached="))
             return PrimeExecResult("Session could not be attached", 2, false)
         if (command.contains("am force-stop")) {
@@ -62,6 +71,8 @@ class RoomTracePlatformShadow {
     @Implementation fun start(key: String, config: String): PrimeExecResult {
         if (key.startsWith("peerlink-scheduler-")) {
             Phone.schedulerStarts++
+            Phone.schedulerConfigs.add(config)
+            if ("linux.perf" in config) Phone.perfStartFailure?.let { return it }
             if (Phone.scenario == Scenario.CPU_WAIT) {
                 check("duration_ms: 12000" in config && "sched/sched_switch" in config && "heapprofd" !in config)
                 return Phone.success
@@ -158,6 +169,10 @@ class RecordingRoomRegressionTest {
         Phone.cleanups = 0
         Phone.heapStarts = 0
         Phone.schedulerStarts = 0
+        Phone.perfSupported = true
+        Phone.perfProbeCount = 0
+        Phone.perfStartFailure = null
+        Phone.schedulerConfigs.clear()
         Phone.roomsOpened = 0
         Phone.probes = 0
         Phone.dumps = 0
@@ -358,6 +373,56 @@ class RecordingRoomRegressionTest {
         assertTrue(schedulerReport(), schedulerReport().contains("gameTid=3577 scheduled=1"))
         assertEquals(1, Phone.schedulerStarts)
         assertEquals(0, Phone.heapStarts)
+    }
+
+    private fun startShortWindow(detailed: Boolean): Boolean {
+        Phone.scenario = Scenario.CPU_WAIT
+        BotHeapRecording.setEnabledForRooms(context, detailed)
+        return BotMatchDiagnostics.startScheduler(context, "1700000005000-0123456789ab", 1171,
+            heapVerified = false, waitTid = 3577, mode = "twelve_second_cpu_wait")
+    }
+
+    @Test fun boundedCpuProfileTargetsOnlyTheLiveBotProcess() {
+        assertTrue(startShortWindow(detailed = true))
+        val config = Phone.schedulerConfigs.single()
+        assertEquals(1, Phone.perfProbeCount)
+        assertTrue(config.contains("target_pid: 1171"))
+        assertFalse(config.contains("target_cmdline"))
+        assertTrue(config.contains("kernel_frames: false"))
+        assertTrue(config.contains("frequency: 19"))
+        assertTrue(config.contains("duration_ms: 12000"))
+        assertTrue(config.contains("max_file_size_bytes: 4194304"))
+        assertTrue(config.contains("sched/sched_switch"))
+        assertTrue(schedulerReport().contains("samplesUnverified=1"))
+    }
+
+    @Test fun rejectedCpuConfigRetriesOnceWithTheOriginalSchedulerConfig() {
+        Phone.perfStartFailure = PrimeExecResult("Unknown field callstack_sampling", 1, false)
+        assertTrue(startShortWindow(detailed = true))
+        assertEquals(2, Phone.schedulerStarts)
+        assertTrue("linux.perf" in Phone.schedulerConfigs.first())
+        val fallback = Phone.schedulerConfigs.last()
+        assertTrue("sched/sched_switch" in fallback && "linux.perf" !in fallback)
+        assertTrue(schedulerReport().contains("fallback=scheduler"))
+    }
+
+    @Test fun unavailableProducerKeepsSchedulerCapture() {
+        Phone.perfSupported = false
+        assertTrue(startShortWindow(detailed = true))
+        assertEquals(1, Phone.perfProbeCount)
+        assertFalse("linux.perf" in Phone.schedulerConfigs.single())
+    }
+
+    @Test fun normalRoomDoesNotProbeOrStartCpuProfiler() {
+        assertTrue(startShortWindow(detailed = false))
+        assertEquals(0, Phone.perfProbeCount)
+        assertFalse("linux.perf" in Phone.schedulerConfigs.single())
+    }
+
+    @Test fun ambiguousTransportFailureDoesNotDoubleStartTheSession() {
+        Phone.perfStartFailure = PrimeExecResult("Prime shell timed out", -1, false)
+        assertFalse(startShortWindow(detailed = true))
+        assertEquals(1, Phone.schedulerStarts)
     }
 
     @Test fun deniedSchedulerStartLeavesTheSlotAvailableForALaterForwardBurst() {

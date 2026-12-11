@@ -28,6 +28,7 @@ internal class BotWireCapture(
     private val schedulerFile: (Int) -> File = { tid -> File("/proc/self/task/$tid/schedstat") },
     private val onLateForward: (Long, Long, Int) -> Unit = { _, _, _ -> },
     val includePayload: Boolean = true,
+    private val timingBatchMs: Long = 100L,
 ) : Closeable {
     private sealed interface Item {
         class Packet(val point: PacketFlowTrace.Point, val vpn: Boolean,
@@ -45,6 +46,10 @@ internal class BotWireCapture(
     private val slots = Semaphore(queueCapacity)
     private val bytesAvailable = Semaphore(4 * 1024 * 1024)
     private val available = Semaphore(0)
+    // Normal packet arrivals accumulate permits while the writer waits here.
+    // Only a control request or a nearly full queue interrupts the batch.
+    private val expedite = Semaphore(0)
+    @Volatile private var timingBatches = 0L
     private val io = Any()
     private val writer = file.bufferedWriter()
     private val written = AtomicLong()
@@ -106,10 +111,12 @@ internal class BotWireCapture(
         }
         queue.add(packet)
         available.release()
+        if (!includePayload && slots.availablePermits() <= queueCapacity / 4) expedite.release()
     }
 
     fun stats(): String = "packets=${written.get()} queueOrCapDrops=${dropped.get()} " +
-        "writeErrors=${errors.get()} capped=$capped bytes=$bytesWritten"
+        "writeErrors=${errors.get()} capped=$capped bytes=$bytesWritten" +
+        if (includePayload) "" else " timingBatches=$timingBatches"
 
     /** Called on the export worker. A stable copy prevents a live capture
      * changing while ZIP assembly is reading it. */
@@ -119,6 +126,7 @@ internal class BotWireCapture(
         if (live) {
             queue.add(Item.Flush(done))
             available.release()
+            if (!includePayload) expedite.release()
         }
         val flushed = live && done.await(2, TimeUnit.SECONDS)
         synchronized(io) {
@@ -132,6 +140,7 @@ internal class BotWireCapture(
     override fun close() {
         accepting = false
         available.release()
+        if (!includePayload) expedite.release()
         thread.join(2000)
     }
 
@@ -141,8 +150,28 @@ internal class BotWireCapture(
         var characters = CharArray(512)
         val threadWaits = mutableMapOf<Int, DirectSendWait>()
         try {
+            var remaining = 0
+            var collecting = false
             while (accepting || slots.availablePermits() < queueCapacity || queue.isNotEmpty()) {
-                available.acquire()
+                if (remaining == 0) {
+                    if (collecting && accepting) {
+                        if (expedite.tryAcquire(timingBatchMs, TimeUnit.MILLISECONDS)) expedite.drainPermits()
+                        remaining = available.drainPermits()
+                        if (remaining == 0) {
+                            synchronized(io) { writer.flush() }
+                            collecting = false
+                            continue
+                        }
+                    } else {
+                        available.acquire()
+                        remaining = if (includePayload) 1 else 1 + available.drainPermits()
+                    }
+                    if (!includePayload) {
+                        timingBatches++
+                        collecting = true
+                    }
+                }
+                remaining--
                 when (val item = queue.poll()) {
                     is Item.Flush -> {
                         synchronized(io) { writer.flush() }
