@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
@@ -17,6 +18,7 @@ import com.peerlink.app.core.PeerInfo
 import com.peerlink.app.core.PeerSessionPhase
 import com.peerlink.app.godmode.GodModeManager
 import com.peerlink.app.bot.BotPacketCounts
+import com.peerlink.app.bot.RoomSessionConnection
 import com.peerlink.app.play.RoomState
 import com.peerlink.app.play.BotRoomBackend
 import com.peerlink.app.play.PlayRoomController
@@ -217,6 +219,48 @@ class PeerLinkUiTest {
         compose.onNodeWithTag("bot-open-game").assertDoesNotExist()
         compose.onNodeWithTag("bot-replace-room").assertTextEquals("Create a new room").performClick()
         compose.runOnIdle { assertEquals("123456789", replaced) }
+    }
+
+    @Test fun connectionRepliesShowDistinctReasonsAfterReady() {
+        val ready = RoomState.Ready("12345678")
+        val room = mutableStateOf(ready)
+        var replaced: String? = null
+        compose.setContent {
+            PeerLinkTheme {
+                Surface(Modifier.fillMaxSize(), color = PL.bg) {
+                    PlayPeerLinkContent(context, room.value, false, false, true, BotPacketCounts(),
+                        onExportLogs = {}, onReplaceRoom = { replaced = it })
+                }
+            }
+        }
+
+        val incomplete = mapOf("result" to "NOERR")
+        val direct = incomplete + ("game_sycom" to "P2P")
+        val peer = mapOf("user_id" to 2L)
+        var reads = 0
+        fun decision(first: Map<*, *>, next: Map<*, *>) = RoomSessionConnection.await(
+            first, null, { true }, { reads++; next }, { peer }, {}, {}, {},
+        )
+
+        assertTrue(decision(incomplete, direct) is RoomSessionConnection.Direct)
+        assertEquals(1, reads)
+        compose.onNodeWithTag("bot-replace-room").assertDoesNotExist()
+
+        val unknown = decision(incomplete, incomplete) as RoomSessionConnection.Unavailable
+        assertEquals(3, reads)
+        compose.runOnIdle { room.value = ready.copy(recoveryReason = unknown.message) }
+        compose.onNodeWithText("hasn't confirmed", substring = true).assertIsDisplayed()
+
+        val assigned = incomplete + mapOf("game_sycom" to "SC",
+            "gamerelay" to mapOf("ip_addr" to "192.0.2.7", "port" to 5000))
+        val relay = decision(assigned, incomplete) as RoomSessionConnection.Unavailable
+        assertEquals(3, reads)
+        compose.runOnIdle { room.value = ready.copy(recoveryReason = relay.message) }
+        compose.onNodeWithText("assigned a relay", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("hasn't confirmed", substring = true).assertDoesNotExist()
+        compose.onNodeWithTag("bot-open-game").assertDoesNotExist()
+        compose.onNodeWithTag("bot-replace-room").performClick()
+        compose.runOnIdle { assertEquals(ready.number, replaced) }
     }
 
     @Test fun failedBotRoomOffersDiagnostics() {
