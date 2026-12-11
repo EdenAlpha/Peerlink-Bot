@@ -256,10 +256,11 @@ record_decision() {
       printf 'Match hold owner pid=%s package=%s\n' "$pid" "$pkg"
     fi
   fi
-  if [ "$old_decision" != "$1" ] || [ "$previous_try" != "$last_try" ]; then
-    printf '%s %s %s\n' "$ticks" "$1" "$last_try" > "$work/check.$pid"
+  if [ "$old_decision" != "$1" ] || [ "$previous_try" != "$last_try" ] ||
+     [ "$previous_attempts" != "$attempts" ] || [ "$previous_class" != "$retry_class" ]; then
+    printf '%s %s %s %s %s\n' "$ticks" "$1" "$last_try" "$attempts" "$retry_class" > "$work/check.$pid"
   fi
-  old_decision=$1; previous_try=$last_try
+  old_decision=$1; previous_try=$last_try; previous_attempts=$attempts; previous_class=$retry_class
 }
 
 managed_processes() {
@@ -362,6 +363,7 @@ confirm_owned_pause() {
     printf '%s\n' "$key" >> "$work/confirmed"
     printf 'Match pause confirmed for %s (PID %s)\n' "$name" "$pid"
   fi
+  attempts=0
   record_decision "$result"
 }
 
@@ -418,6 +420,7 @@ may_pause() {
 freeze_processes() {
   local uid pid name ticks group frozen state kind pkg key identity tier adj pin retry_delay request_state google=''
   local checked_shared_states=0 playing=0 strict now rest previous_ticks old_decision previous_try last_try
+  local previous_attempts attempts previous_class retry_class retry_ready freezer_lookup
   local previous_seen="$seen"
   active || return 0
   read -r now rest < /proc/uptime || return 1
@@ -509,12 +512,17 @@ freeze_processes() {
       # across four sweeps so one process cannot trigger repeated Binder scans.
       [ "$strict" = 1 ] || [ $(((scan + pid) % 4)) = 0 ] || continue ;;
     esac
-    old_decision=''; previous_try=0
+    old_decision=''; previous_try=0; previous_attempts=0; previous_class=''
     if [ -f "$work/check.$pid" ]; then
-      read -r previous_ticks old_decision previous_try < "$work/check.$pid"
-      [ "$previous_ticks" = "$ticks" ] || { old_decision=''; previous_try=0; }
+      read -r previous_ticks old_decision previous_try previous_attempts previous_class < "$work/check.$pid"
+      if [ "$previous_ticks" != "$ticks" ]; then
+        old_decision=''; previous_try=0; previous_attempts=0; previous_class=''
+      fi
     fi
     last_try=$previous_try
+    retry_class="$tier:$strict"
+    attempts=0
+    if [ "$previous_class" = "$retry_class" ]; then attempts=$previous_attempts; fi
     if [ "$tier" = protected ]; then
       case "$kind" in google|google-shared) echo "Google Play services kept active (PID $pid, oomAdj $adj)" ;; esac
       record_decision high_priority
@@ -525,8 +533,22 @@ freeze_processes() {
     pin=0
     if [ "$owns_store" = 1 ] && [ -n "$boot_id" ] && [ "$sticky" = 1 ] &&
        { [ "$strict" = 1 ] || { [ "$kind" = app ] && [ "$adj" -ge 900 ]; }; }; then pin=1; fi
-    if ! read_freezer "$uid" "$pid" "$name" "$strict"; then
-      record_decision freezer_unavailable
+    retry_delay=15; request_state=requested
+    if [ "$strict" = 1 ] && [ "$last_try" != 0 ]; then
+      case "$old_decision" in requested|unconfirmed|confirmed|sticky_confirmed) retry_delay=3 ;; esac
+      request_state=retried
+    fi
+    # An unconfirmed pause still sends work to ActivityManager. Back off for
+    # the same process and priority, while checking new or changed processes promptly.
+    case "$attempts" in 2) retry_delay=30 ;; 3) retry_delay=60 ;; 4) retry_delay=120 ;; esac
+    retry_ready=1; freezer_lookup=$strict
+    if [ "$last_try" != 0 ] && [ "$previous_class" = "$retry_class" ] &&
+       [ $((now - last_try)) -lt "$retry_delay" ]; then
+      retry_ready=0
+      if [ "$attempts" -ge 2 ]; then freezer_lookup=0; fi
+    fi
+    if ! read_freezer "$uid" "$pid" "$name" "$freezer_lookup"; then
+      if [ "$retry_ready" = 1 ]; then record_decision freezer_unavailable; fi
       continue
     fi
     if [ "$frozen" = 1 ]; then
@@ -535,13 +557,7 @@ freeze_processes() {
       continue
     fi
     [ "$frozen" = 0 ] || continue
-    retry_delay=15; request_state=requested
-    if [ "$strict" = 1 ] && [ "$last_try" != 0 ]; then
-      # One early retry while the match is live. Continued refusals back off.
-      case "$old_decision" in requested|unconfirmed|confirmed|sticky_confirmed) retry_delay=3 ;; esac
-      request_state=retried
-    fi
-    if [ "$last_try" != 0 ] && [ $((now - last_try)) -lt "$retry_delay" ]; then continue; fi
+    [ "$retry_ready" = 1 ] || continue
     if [ "$strict" = 1 ]; then
       if [ "$owns_store" != 1 ] || [ -z "$boot_id" ]; then record_decision recovery_unavailable; continue; fi
       case "$kind" in
@@ -566,8 +582,10 @@ freeze_processes() {
     fi
     if ! grep -Fxq "$key" "$work/ledger"; then printf '%s\n' "$key" >> "$work/ledger" || continue; fi
     last_try=$now
+    if [ "$attempts" -lt 4 ]; then attempts=$((attempts + 1)); fi
     if timeout 2 am freeze "$pid"; then
-      printf '%s %s %s %s %s %s %s\n' "$uid" "$key" "$adj" "$strict" "$pin" "$request_state" "$pkg" >> "$work/pending"
+      printf '%s %s %s %s %s %s %s %s %s\n' "$uid" "$key" "$adj" "$strict" "$pin" "$request_state" "$pkg" \
+        "$attempts" "$retry_class" >> "$work/pending"
       printf 'Match pause requested for %s (PID %s) gameplayOverride=%s\n' "$name" "$pid" "$strict"
       record_decision "$request_state"
     else
@@ -578,10 +596,11 @@ freeze_processes() {
   [ -s "$work/pending" ] || return 0
   # Freeze requests are asynchronous. Confirm only the processes just requested.
   sleep 0.2
-  while read -r uid pid ticks name adj strict pin request_state pkg; do
+  while read -r uid pid ticks name adj strict pin request_state pkg attempts retry_class; do
     start_ticks "$pid" && [ "$process_start" = "$ticks" ] || continue
     key="$pid $ticks $name"
     previous_try=$now; last_try=$now; old_decision=$request_state
+    previous_attempts=$attempts; previous_class=$retry_class
     frozen=''
     if read_freezer "$uid" "$pid" "$name" "$strict" && confirm_owned_pause; then continue; fi
     if [ "$strict" = 1 ] && [ "$request_state" = requested ]; then

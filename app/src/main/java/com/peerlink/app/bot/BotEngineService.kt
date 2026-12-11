@@ -88,6 +88,7 @@ class BotEngineService : Service() {
 
     private var checkedExclusiveCores = false // Only read and written on the memory worker.
     private val gameThreadWait = GameThreadWait()
+    private val deadlineWatch = MatchDeadlineWatch()
     private val botThreadCpu = BotThreadCpu()
     private var nextNativeSample = 0L
     private var nextNetworkSample = 0L
@@ -370,10 +371,12 @@ class BotEngineService : Service() {
         if ((sampleMemory || sampleScheduler) && memorySample?.isDone != false) {
             val inSetup = pollStarted
             val sampleThreadCpu = detailedMemory && enteredGameplay
+            val playingAtRequest = enteredGameplay && state.canTestPass
             if (sampleMemory) nextMemorySample = now + if (playing) 15000 else 5000
             if (sampleScheduler) nextSchedulerSample = now + 1000
             memorySample = memoryWorker.submit {
                 val started = SystemClock.elapsedRealtime()
+                val inPlay = playingAtRequest && started - now < 500L
                 val kernelMemory = if (sampleMemory || (sampleScheduler && EngineRuntime.reusingFreedMemory))
                     KernelMemoryHeadroom.read() else null
                 val reserve = memoryReserveKiB
@@ -401,7 +404,8 @@ class BotEngineService : Service() {
                         (ticks?.let { " $it" } ?: ""))
                     val waitNs = counters?.trim()?.split(SCHEDSTAT_FIELDS, limit = 3)?.getOrNull(1)?.toLongOrNull()
                     val stall = gameThreadWait.sample(tid, started, waitNs, state.commandFrame)
-                    if (firstPlaySample || sampleMemory || stall != null) {
+                    val pressure = deadlineWatch.sample(tid, started, state.commandFrame, inPlay, ticks)
+                    if (firstPlaySample || sampleMemory || stall != null || pressure != null) {
                         val task = File("/proc/self/task/$tid")
                         fun field(file: File) = runCatching { file.readText().trim().replace('\n', '|') }
                             .getOrNull()?.takeIf { it.isNotEmpty() } ?: "unavailable"
@@ -411,7 +415,7 @@ class BotEngineService : Service() {
                             "nice=$nice oomAdj=${field(File("/proc/self/oom_score_adj"))} " +
                             "cpuset=${field(File(task, "cpuset"))} cgroups=${field(File(task, "cgroup"))}")
                     }
-                    if (stall != null) {
+                    if (stall != null || pressure != null) {
                         val task = File("/proc/self/task/$tid")
                         val allowed = runCatching { File(task, "status").useLines { lines ->
                             lines.firstOrNull { it.startsWith("Cpus_allowed_list:") }?.substringAfter(':')?.trim()
@@ -425,13 +429,21 @@ class BotEngineService : Service() {
                         val thermal = if (Build.VERSION.SDK_INT >= 29) runCatching {
                             getSystemService(PowerManager::class.java).currentThermalStatus
                         }.getOrNull() else null
-                        val detail = "tid=$tid frame=${state.commandFrame} sampledBootMs=$started waitedMs=${stall.waitingMs} " +
-                            "intervalMs=${stall.intervalMs} allowedCpus=${allowed ?: "unknown"} " +
-                            "lastCpu=${lastCpu ?: "unknown"} thermalStatus=${thermal ?: "unknown"} " +
-                            "threadMinorFaults=${minorFaults ?: "unknown"} threadMajorFaults=${majorFaults ?: "unknown"}"
-                        val trigger = "$detail sustained=${stall.sustained}"
-                        EngineRuntime.journal("BOT_CPU_WAIT $trigger")
-                        if (enteredGameplay) publishCpuWait(tid, trigger)
+                        val detail = "tid=$tid frame=${state.commandFrame} sampledBootMs=$started " +
+                            "allowedCpus=${allowed ?: "unknown"} lastCpu=${lastCpu ?: "unknown"} " +
+                            "thermalStatus=${thermal ?: "unknown"} threadMinorFaults=${minorFaults ?: "unknown"} " +
+                            "threadMajorFaults=${majorFaults ?: "unknown"} inPlay=$inPlay"
+                        if (stall != null) {
+                            val trigger = "$detail waitedMs=${stall.waitingMs} intervalMs=${stall.intervalMs} sustained=${stall.sustained}"
+                            EngineRuntime.journal("BOT_CPU_WAIT $trigger")
+                            if (inPlay && !EngineRuntime.gameplayTimingAvailable) publishCpuWait(tid, trigger)
+                        }
+                        if (pressure != null) {
+                            val trigger = "$detail cause=missed_deadlines lateSteps=${pressure.lateSteps} " +
+                                "totalSteps=${pressure.totalSteps} sustained=true"
+                            EngineRuntime.journal("BOT_TICK_PRESSURE $trigger")
+                            publishCpuWait(tid, trigger)
+                        }
                     }
                     // Reading every thread can take over a second under contention.
                     // Keep the per-thread scan with the requested detailed recording.

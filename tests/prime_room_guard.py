@@ -297,6 +297,37 @@ esac
         self.run_hold("stop")
         self.assertEqual(self.calls.read_text().splitlines().count("unfreeze 208"), 1)
 
+    def test_repeated_unconfirmed_pauses_back_off_without_delaying_new_processes(self):
+        self.start_hold()
+        self.wait_for((self.work / "prepared").exists)
+        am = self.root / "am"
+        am.write_text(am.read_text().replace('case "$*" in', 'case "$*" in\n  "freeze 208") exit 0 ;;', 1))
+        self.new_process(10400, 208, "com.example.quiet:helper")
+        def attempts():
+            return self.calls.read_text().splitlines().count("freeze 208")
+        def uptime(seconds):
+            next_clock = self.root / "proc/uptime.new"
+            next_clock.write_text(f"{seconds}.00 0\n")
+            next_clock.replace(self.root / "proc/uptime")
+        self.wait_for(lambda: attempts() == 1)
+        uptime(116)
+        self.wait_for(lambda: attempts() == 2)
+        self.run_hold("renew")
+        # Beyond the old 15-second retry interval, the same process is
+        # quiet. A newly launched process gets checked during that sweep.
+        uptime(134)
+        self.new_process(10400, 207, "com.example.quiet:new")
+        self.wait_for(lambda: "freeze 207" in self.calls.read_text().splitlines())
+        time.sleep(0.25)
+        self.assertEqual(attempts(), 2)
+        self.run_hold("renew")
+        uptime(147)
+        self.wait_for(lambda: attempts() == 3)
+        # A changed priority makes the process eligible for a fresh check.
+        (self.root / "proc/208/oom_score_adj").write_text("900\n")
+        self.wait_for(lambda: attempts() == 4)
+        self.run_hold("stop")
+
     def test_aggressive_play_holds_the_observed_processes_and_releases_on_engine_exit(self):
         self.env["GOOGLE_CLIENT"] = ""
         google_clients = self.root / "bindings-com.google.android.gms"
