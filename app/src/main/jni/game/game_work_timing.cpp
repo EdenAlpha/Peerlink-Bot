@@ -1,4 +1,5 @@
 #include "game_work_mailbox.h"
+#include "hidden_pitch.h"
 #include "diagnostic_journal.h"
 #include "engine_version.h"
 #include "executable_patch.h"
@@ -10,8 +11,11 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+extern "C" bool peerlink_null_client_rhi_ready(uintptr_t base);
+
 namespace {
 peerlink::GameWorkMailbox work;
+std::atomic<bool> skip_live_pitch{false};
 
 #if defined(__aarch64__)
 struct TimingProfile {
@@ -62,10 +66,61 @@ __attribute__((naked)) void observe_pacing_budget() {
     __asm__ volatile("fmov s0, s8\nb peerlink_observe_pacing_budget");
 }
 
+// Unreal's world and viewport may change at travel. Reacquire both on the
+// game thread; never call an engine function on a previously saved pointer.
+void update_hidden_pitch(uintptr_t game_engine) {
+    if (timing != &kTiming1120) return;
+    static peerlink::HiddenPitch policy;
+    static unsigned until_probe = 0;
+    static bool last_live = false;
+    static uintptr_t last_reported_viewport = 0;
+    const bool live = skip_live_pitch.load(std::memory_order_relaxed);
+    const bool transition = live != last_live;
+    last_live = live;
+    if (transition) last_reported_viewport = 0;
+    if (!live && !policy.changed_viewport) return;
+    if (!transition && until_probe) { --until_probe; return; }
+    until_probe = 26;
+    const int saved_errno = errno;
+    // These UGameplayStatics accessors and UWorld::GetGameViewport belong to
+    // the SHA-verified 11.2.0 engine. The timing hook is headless-only.
+    const uintptr_t world = *reinterpret_cast<const uintptr_t *>(engine_base + 0xa627e60);
+    const uintptr_t active_engine = *reinterpret_cast<const uintptr_t *>(engine_base + 0xa61fa00);
+    if (world && active_engine == game_engine && peerlink_null_client_rhi_ready(engine_base)) {
+        const auto viewport_for = reinterpret_cast<uintptr_t (*)(uintptr_t)>(engine_base + 0x61b9884);
+        const auto drawing = reinterpret_cast<bool (*)(uintptr_t)>(engine_base + 0x5e696ec);
+        const auto set_drawing = reinterpret_cast<void (*)(uintptr_t, bool)>(engine_base + 0x5e69690);
+        const uintptr_t viewport = viewport_for(world);
+        if (viewport) {
+            const bool before = drawing(world);
+            const auto action = policy.action(viewport, live, before);
+            if (action != peerlink::HiddenPitch::Action::None) {
+                const bool enable = action == peerlink::HiddenPitch::Action::Restore;
+                set_drawing(world, enable);
+                const bool after = drawing(world);
+                if (after == enable) policy.applied(viewport, action);
+                if (after == enable || last_reported_viewport != viewport)
+                    peerlink_journal("BOT_PITCH_DRAW live=%u before=%u after=%u verified=%u",
+                        unsigned(live), unsigned(before), unsigned(after), unsigned(after == enable));
+            } else if (last_reported_viewport != viewport) {
+                peerlink_journal("BOT_PITCH_DRAW live=%u alreadyDrawing=%u", unsigned(live), unsigned(before));
+            }
+            last_reported_viewport = viewport;
+        } else if (transition) {
+            peerlink_journal("BOT_PITCH_DRAW live=%u waitingForViewport=1", unsigned(live));
+        }
+    } else if (transition) {
+        peerlink_journal("BOT_PITCH_DRAW live=%u waitingForWorld=1", unsigned(live));
+    }
+    errno = saved_errno;
+}
+
 using GameTick = void (*)(uintptr_t, float, uint32_t);
 
 extern "C" __attribute__((used, noinline, visibility("hidden")))
 void peerlink_observe_game_tick(uintptr_t engine, uint32_t idle, GameTick tick, float delta) {
+    if (!idle && reinterpret_cast<uintptr_t>(tick) == engine_base + timing->game_tick)
+        update_hidden_pitch(engine);
     const auto token = work.selection();
     if (peerlink::GameWorkMailbox::thread_id(token) == 0 ||
         reinterpret_cast<uintptr_t>(tick) != engine_base + timing->game_tick || idle ||
@@ -171,6 +226,11 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_na
     (void)base;
     return JNI_FALSE;
 #endif
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSetHiddenPitchPlay(
+        JNIEnv *, jobject, jboolean active) {
+    skip_live_pitch.store(active == JNI_TRUE, std::memory_order_relaxed);
 }
 
 extern "C" JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_BotPerformanceHints_nativeSelectThread(

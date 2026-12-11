@@ -73,6 +73,8 @@ jobs:
           "$RUNNER_TEMP/network-socket-diagnostics-test" 1120
           g++ -std=c++17 -Wall -Wextra -Werror tests/native/match_stop_diagnostics_test.cpp app/src/main/jni/game/match_state_diagnostics.cpp app/src/main/jni/game/restart_diagnostics.cpp app/src/main/jni/game/diagnostic_journal.cpp -o "$RUNNER_TEMP/match-stop-diagnostics-test"
           "$RUNNER_TEMP/match-stop-diagnostics-test"
+          g++ -std=c++17 -Wall -Wextra -Werror -Iapp/src/main/jni/game tests/native/hidden_pitch_test.cpp -o "$RUNNER_TEMP/hidden-pitch-test"
+          "$RUNNER_TEMP/hidden-pitch-test"
           g++ -std=c++17 -Wall -Wextra -Werror -Iapp/src/main/jni/game tests/native/restart_diagnostics_test.cpp app/src/main/jni/game/restart_diagnostics.cpp app/src/main/jni/game/diagnostic_journal.cpp -o "$RUNNER_TEMP/restart-diagnostics-test"
           "$RUNNER_TEMP/restart-diagnostics-test"
           "$RUNNER_TEMP/restart-diagnostics-test" 1120

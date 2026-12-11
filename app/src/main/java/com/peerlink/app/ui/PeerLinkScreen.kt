@@ -54,6 +54,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import com.peerlink.app.BuildConfig
+import com.peerlink.app.bot.BotRendering
 import com.peerlink.app.bot.BotHeapRecording
 import com.peerlink.app.R
 import androidx.compose.ui.text.font.FontFamily
@@ -1139,6 +1140,7 @@ private fun SettingsPage(
     ctx: Context,
 ) {
     var markerEnabled by remember { mutableStateOf(false) }
+    var skipBotPitch by remember { mutableStateOf(BotRendering.skipPitch(ctx)) }
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(owner) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -1210,6 +1212,13 @@ private fun SettingsPage(
         item(key = "match-label") { SettingsSectionLabel("MATCH EXPERIENCE") }
         item(key = "match") {
             SettingsGroup {
+                if (com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB) {
+                    PrimeSwitchRow("Skip bot pitch drawing", "Skip drawing the bot’s hidden pitch during play. Applies to the next match.", skipBotPitch) {
+                        skipBotPitch = it
+                        BotRendering.setSkipPitch(ctx, it)
+                    }
+                    HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
+                }
                 SettingsActionRow(Icons.Rounded.GraphicEq, "Whistle sounds", "Record and listen to a test", { whistleOpen = !whistleOpen },
                     if (whistleOpen) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore)
                 AnimatedVisibility(whistleOpen) {

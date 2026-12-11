@@ -48,6 +48,7 @@ struct Snapshot {
     unsigned players = 0;
 };
 Snapshot initial, at_stop;
+std::atomic<bool> detailed_match_checks{false};
 struct Difference {
     std::atomic<int> published{0};
     uint32_t frame = 0, stored_frame = 0, local = 0, peer = 0, origin = 0;
@@ -455,6 +456,10 @@ void append_snapshot(std::string &text, const char *name, const Snapshot &state)
 }
 }
 
+void peerlink_set_detailed_match_checks(bool enabled) {
+    detailed_match_checks.store(enabled, std::memory_order_relaxed);
+}
+
 void peerlink_match_state_begin(uintptr_t base) {
     const int version = peerlink_engine_version();
     match_layout = peerlink::match_diagnostic_layout(version);
@@ -572,13 +577,22 @@ void peerlink_record_keeper_mode_write(uintptr_t transition, uint32_t player, ui
 
 void peerlink_record_check_frame(uint32_t frame, uint32_t value) {
     if (!engine || !frame) return;
+    const uintptr_t controller = command_controller();
+    const auto trace = keeper_scene_at(controller, frame);
+    // The original engine just calculated this value. Only diagnostic captures
+    // need to run the 71 contributors a second time for their individual totals.
+    if (!detailed_match_checks.load(std::memory_order_relaxed) && !trace.scene &&
+        frame > 27 && initial.published.load(std::memory_order_acquire) == 2) {
+        remember_players(controller, frame);
+        peerlink_journal("MATCH_CHECK_FRAME frame=%u checkValue=%u capture=original", frame, value);
+        return;
+    }
     Checksum check;
     if (!read_checksum(check, checksum_state()) || check.state_frame != frame || check.value != value) {
         peerlink_journal("MATCH_CHECK_FRAME frame=%u checkValue=%u snapshotVerified=0 observedFrame=%u observedValue=%u",
             frame, value, check.state_frame, check.value);
         return;
     }
-    const uintptr_t controller = command_controller();
     remember_players(controller, frame);
     // The game's own checksum callback runs after its match state is ready.
     // Sampling from the host's startup poll can race initialization or
@@ -615,7 +629,6 @@ void peerlink_record_check_frame(uint32_t frame, uint32_t value) {
     }
     peerlink_journal("MATCH_CHECK_FRAME frame=%u checkValue=%u snapshotVerified=1 terms=%u %s",
         frame, value, check.terms, details.c_str());
-    const auto trace = keeper_scene_at(controller, frame);
     if (trace.scene) {
         std::string players;
         for (unsigned side = 0; side < trace.keepers.size(); ++side) {

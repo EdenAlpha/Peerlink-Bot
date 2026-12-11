@@ -59,6 +59,7 @@ class BotEngineService : Service() {
     private var lastPlayAt: Long? = null
     private var nextPlaySample = 0L
     private var detailedMemory = false
+    private var skipPitch = false
     @Volatile private var pss = -1L
     @Volatile private var memoryReserveKiB = 0L
     private var memorySample: Future<*>? = null
@@ -240,6 +241,11 @@ class BotEngineService : Service() {
                 EngineProtocol.PREPARE_CHANNELS -> result.putBoolean("ok", EngineRuntime.prepareChannels(
                     args.getLong("peer"), requireNotNull(args.getByteArray("squad")), args.getLong("homeUid")))
                 EngineProtocol.SETUP_MATCH -> {
+                    val detailedChecks = args.getBoolean("detailedChecks")
+                    EngineRuntime.nativeSetDetailedMatchChecks(detailedChecks)
+                    skipPitch = args.getBoolean("skipPitch") && EngineRuntime.gameplayTimingAvailable
+                    if (EngineRuntime.gameplayTimingAvailable) EngineRuntime.nativeSetHiddenPitchPlay(false)
+                    EngineRuntime.journal("BOT_MATCH_WORK detailedChecks=$detailedChecks skipHiddenPitch=$skipPitch")
                     val ok = EngineRuntime.setupMatch(args.getLong("peer"), args.getLong("gameId"),
                         requireNotNull(args.getString("sid")), "MYCLUB_LOBBY_ROOM_MATCH_1VS1",
                         requireNotNull(args.getString("keyword")), requireNotNull(args.getByteArray("squad")),
@@ -305,6 +311,7 @@ class BotEngineService : Service() {
     }
     private fun reportRoundEnd(end: RoomRoundEnd) {
         if (reportedRoundEnd == end || reportedRoundEnd == RoomRoundEnd.RESULT) return
+        if (skipPitch) EngineRuntime.nativeSetHiddenPitchPlay(false)
         val recipient = observer ?: return
         runCatching { recipient.send(Message.obtain(null, EngineProtocol.ROUND_ENDED).apply {
             data = Bundle().apply { putInt("pid", Process.myPid()); putString("end", end.name) }
@@ -336,6 +343,7 @@ class BotEngineService : Service() {
         val playing = enteredGameplay || state.matchConstructed
         val tid = values.getOrNull(33) ?: 0L
         val matchEnded = reportedRoundEnd != null || pollTask?.isCancelled == true
+        if (skipPitch) EngineRuntime.nativeSetHiddenPitchPlay(!matchEnded && state.roundEnd == null && state.canTestPass)
         val needsMatchCpu = state.needsMatchCpu(enteredGameplay, matchEnded)
         matchPriority.update(if (needsMatchCpu) tid.toInt() else 0, now)
         if (EngineRuntime.gameplayTimingAvailable) {

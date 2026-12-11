@@ -234,6 +234,7 @@ int main() {
         // The first snapshot must come from a verified game checksum, not a
         // separate host poll. A wrong checksum or incomplete player set must
         // leave the snapshot unpublished and permit a later safe retry.
+        peerlink_set_detailed_match_checks(true);
         peerlink_record_check_frame(1, 3766);
         assert(checksum_helper_calls == 71);
         assert(peerlink_match_state_diagnostics().find("MATCH_STATE_INITIAL present=0") != std::string::npos);
@@ -252,6 +253,12 @@ int main() {
         peerlink_record_check_frame(1, 3765);
         assert(checksum_helper_calls == 284 && checksum_root[0] == 55);
         assert(peerlink_match_state_diagnostics() == details);
+        peerlink_set_detailed_match_checks(false);
+        for (uint32_t frame = 54; frame <= 512 * 27; frame += 27)
+            peerlink_record_check_frame(frame, 3765);
+        assert(checksum_helper_calls == 284);  // 511 engine results, no duplicate passes
+        assert(peerlink_match_state_diagnostics() == details);
+        peerlink_set_detailed_match_checks(true);
         // Export the first compared frame while it is still live, even if
         // the command controller has already advanced beyond that frame.
         char directory[] = "/tmp/peerlink-match-frame-XXXXXX";

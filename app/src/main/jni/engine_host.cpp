@@ -665,6 +665,11 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeConfigu
     return result == 0 ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT void JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSetDetailedMatchChecks(
+        JNIEnv *, jobject, jboolean enabled) {
+    peerlink_set_detailed_match_checks(enabled == JNI_TRUE);
+}
+
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeOpenJournal(
         JNIEnv *env, jobject, jstring path) {
     if (!path) return JNI_FALSE;
@@ -1410,213 +1415,236 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeBeforeK
         peerlink_preview_ready_sent() ? JNI_TRUE : JNI_FALSE;
 }
 
-JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnapshot(
-        JNIEnv *env, jobject, jlong base, jboolean passive) {
 #ifdef PEERLINK_ENGINE_LAB
-    if (peerlink_engine_version() == PEERLINK_ENGINE_1120) {
-        // The lab has a bounded read of the pinned match and input objects.
-        // It does not invoke the older tactical or lifecycle readers.
-        if (!valid(base) || lab_match_blocked()) return nullptr;
-        // The extra values are test-only observations of the original local
-        // controller, reported ball owner, and all 22 player positions. The
-        // owner field can retain a previous owner after the ball moves away.
-        jlong state[105]{};
-        state[1] = -1;
-        state[17] = -1;
-        state[18] = -1;
-        state[35] = -1;
-        state[36] = -1;
-        state[38] = -2; // Possession unavailable is distinct from a loose ball.
-        for (unsigned i = 39; i < 87; ++i) state[i] = INT64_MIN;
-        state[87] = state[88] = INT64_MIN;
-        state[89] = state[90] = state[91] = -1; // Unknown restart and goalkeeper data.
-        for (unsigned i = 92; i < 96; ++i) state[i] = -1; // Controller details unavailable.
-        state[99] = state[100] = -1; // Test-only independent cache observations.
-        uint32_t observed_wait_reason = 0;
-        uint64_t observed_wait_at_ms = 0;
-        bool observed_wait = false;
-        {
-            TaskLock lock;
-            if (!lock.manager) return nullptr;
-            state[0] = *reinterpret_cast<unsigned char *>(g_base + 0xa7f65a0);
-            state[20] = entry<uint32_t (*)()>(0x2f965cc)();
-            const uintptr_t manager = session_manager();
-            if (manager) {
-                entry<void (*)(uintptr_t)>(0x2f84748)(manager);
-                const uintptr_t session = *reinterpret_cast<uintptr_t *>(manager + 0x38);
-                if (session) {
-                    state[2] = entry<uint32_t (*)(uintptr_t)>(0x7eac8c8)(session);
-                    state[3] = entry<uint32_t (*)(uintptr_t, uint32_t)>(0x7eaca6c)(session, 14);
-                    state[4] = entry<uint32_t (*)(uintptr_t, uint32_t)>(0x7eaca6c)(session, 15);
-                    const uintptr_t strategy = *reinterpret_cast<uintptr_t *>(session + 0x110);
-                    const uintptr_t type = strategy ? *reinterpret_cast<uintptr_t *>(strategy) : 0;
-                    if (type == g_base + 0x9bcaac0) state[21] = 1;
-                    else if (type == g_base + 0x9bcada8) state[21] = 2;
+// Called with the game task lock held, for room and diagnostics snapshots.
+static void read_room_overview_1120(jlong *state) {
+    state[0] = *reinterpret_cast<unsigned char *>(g_base + 0xa7f65a0);
+    state[20] = entry<uint32_t (*)()>(0x2f965cc)();
+    const uintptr_t manager = session_manager();
+    if (manager) {
+        entry<void (*)(uintptr_t)>(0x2f84748)(manager);
+        const uintptr_t session = *reinterpret_cast<uintptr_t *>(manager + 0x38);
+        if (session) {
+            state[2] = entry<uint32_t (*)(uintptr_t)>(0x7eac8c8)(session);
+            state[3] = entry<uint32_t (*)(uintptr_t, uint32_t)>(0x7eaca6c)(session, 14);
+            state[4] = entry<uint32_t (*)(uintptr_t, uint32_t)>(0x7eaca6c)(session, 15);
+            const uintptr_t strategy = *reinterpret_cast<uintptr_t *>(session + 0x110);
+            const uintptr_t type = strategy ? *reinterpret_cast<uintptr_t *>(strategy) : 0;
+            if (type == g_base + 0x9bcaac0) state[21] = 1;
+            else if (type == g_base + 0x9bcada8) state[21] = 2;
+        }
+        entry<void (*)(uintptr_t)>(0x8e59c50)(manager + 8);
+    }
+    const uintptr_t turn = turn_service();
+    if (turn) state[22] = entry<uint32_t (*)(uintptr_t)>(0x7fe21cc)(turn);
+    // The original 11.2 online-model tick at 0x7bce2f0 reads these
+    // same phase/status fields; the signed-ELF test pins their layout.
+    const uintptr_t model = *reinterpret_cast<uintptr_t *>(g_base + 0xa877750);
+    state[23] = *reinterpret_cast<uint32_t *>(g_base + 0xa877760);
+    if (model) {
+        state[5] = *reinterpret_cast<uint32_t *>(model + 0x7b8);
+        state[6] = *reinterpret_cast<unsigned char *>(model + 0x7f1);
+        state[7] = *reinterpret_cast<unsigned char *>(model + 0x7f2);
+        const uintptr_t handle = *reinterpret_cast<uintptr_t *>(model + 0x848);
+        state[19] = handle && *reinterpret_cast<uintptr_t *>(handle);
+        state[24] = *reinterpret_cast<uint32_t *>(model + 0xa34);
+        state[26] = 1;
+    }
+}
+
+// The control reader needs the same pitch, readiness and restart data as the
+// room snapshot. Supplying its last frame avoids rebuilding positions for a
+// frame it already consumed. Both callers start with a zeroed stack array.
+static bool read_match_snapshot_1120(jlong base, jlong (&state)[105], const jint *after_frame) {
+    // The lab has a bounded read of the pinned match and input objects.
+    // It does not invoke the older tactical or lifecycle readers.
+    if (!valid(base) || lab_match_blocked()) return false;
+    // The extra values are test-only observations of the original local
+    // controller, reported ball owner, and all 22 player positions. The
+    // owner field can retain a previous owner after the ball moves away.
+    state[1] = -1;
+    state[17] = -1;
+    state[18] = -1;
+    state[35] = -1;
+    state[36] = -1;
+    state[38] = -2; // Possession unavailable is distinct from a loose ball.
+    for (unsigned i = 39; i < 87; ++i) state[i] = INT64_MIN;
+    state[87] = state[88] = INT64_MIN;
+    state[89] = state[90] = state[91] = -1; // Unknown restart and goalkeeper data.
+    for (unsigned i = 92; i < 96; ++i) state[i] = -1; // Controller details unavailable.
+    state[99] = state[100] = -1; // Test-only independent cache observations.
+    uint32_t observed_wait_reason = 0;
+    uint64_t observed_wait_at_ms = 0;
+    bool observed_wait = false;
+    {
+        TaskLock lock;
+        if (!lock.manager) return false;
+        if (!after_frame) read_room_overview_1120(state);
+        if (g_lab_pre_menu_queued) read_lab_pitch(state);
+        if (g_lab_pre_menu_queued && state[8] != 17) peerlink_clear_current_restart();
+        if (!after_frame && g_lab_pre_menu_queued && state[8] == 21)
+            state[32] = peerlink_halftime_menu_state(g_base);
+        if (g_lab_pre_menu_queued && state[8] == 17) {
+            const auto owner = entry<uintptr_t (*)()>(0x847fb58)();
+            const auto work = owner ? *reinterpret_cast<const uintptr_t *>(owner + 0x48) : 0;
+            if (work) state[16] = *reinterpret_cast<const uint8_t *>(work + 0x6c4c0 + 0x102);
+            const auto sim = entry<uintptr_t (*)()>(0x6ae26e8)();
+            const auto settings = sim ? entry<uintptr_t (*)(uintptr_t)>(0x6ae7bac)(sim) : 0;
+            if (settings) state[17] = *reinterpret_cast<const uint8_t *>(settings + 0xf3);
+            uintptr_t command_service = 0;
+            const auto controller = lab_command_controller(&command_service);
+            if (controller) {
+                const auto frame = *reinterpret_cast<const uint32_t *>(controller + 0x30);
+                uint32_t reason = 0;
+                const auto waiting = frame ? entry<uint32_t (*)(uintptr_t, uint32_t *)>(0x7169184)(command_service, &reason) : ~0U;
+                const auto tick_gate = *reinterpret_cast<const uint8_t *>(g_base + 0xa7fc5c0);
+                const auto pending_stop = *reinterpret_cast<const uint8_t *>(controller + 0x45);
+                const auto stopped = *reinterpret_cast<const uint8_t *>(controller + 0x49);
+                state[29] = frame && frame == state[30] && !waiting && tick_gate == 1 && !pending_stop && !stopped;
+                state[92] = waiting; state[93] = tick_gate;
+                state[94] = pending_stop; state[95] = stopped;
+                if (frame && waiting && waiting != UINT32_MAX) {
+                    observed_wait_reason = reason;
+                    observed_wait_at_ms = monotonic_ms();
+                    observed_wait = true;
                 }
-                entry<void (*)(uintptr_t)>(0x8e59c50)(manager + 8);
             }
-            const uintptr_t turn = turn_service();
-            if (turn) state[22] = entry<uint32_t (*)(uintptr_t)>(0x7fe21cc)(turn);
-            // The original 11.2 online-model tick at 0x7bce2f0 reads these
-            // same phase/status fields; the signed-ELF test pins their layout.
-            const uintptr_t model = *reinterpret_cast<uintptr_t *>(g_base + 0xa877750);
-            state[23] = *reinterpret_cast<uint32_t *>(g_base + 0xa877760);
-            if (model) {
-                state[5] = *reinterpret_cast<uint32_t *>(model + 0x7b8);
-                state[6] = *reinterpret_cast<unsigned char *>(model + 0x7f1);
-                state[7] = *reinterpret_cast<unsigned char *>(model + 0x7f2);
-                const uintptr_t handle = *reinterpret_cast<uintptr_t *>(model + 0x848);
-                state[19] = handle && *reinterpret_cast<uintptr_t *>(handle);
-                state[24] = *reinterpret_cast<uint32_t *>(model + 0xa34);
-                state[26] = 1;
+            state[31] = g_channel_home && g_channel_home == g_uid;
+            const auto game = entry<uintptr_t (*)(uint32_t)>(0x7c46718)(1);
+            const auto info = game ? *reinterpret_cast<const uintptr_t *>(game + 0x20) : 0;
+            const auto context = info ? entry<uintptr_t (*)(uintptr_t)>(0x7c17290)(info) : 0;
+            if (context) {
+                const auto side = *reinterpret_cast<const uint32_t *>(context + 0x2c);
+                if (side < 2) state[35] = side;
             }
-            if (g_lab_pre_menu_queued) read_lab_pitch(state);
-            if (g_lab_pre_menu_queued && state[8] != 17) peerlink_clear_current_restart();
-            if (g_lab_pre_menu_queued && state[8] == 21)
-                state[32] = peerlink_halftime_menu_state(g_base);
-            if (g_lab_pre_menu_queued && state[8] == 17) {
-                const auto owner = entry<uintptr_t (*)()>(0x847fb58)();
-                const auto work = owner ? *reinterpret_cast<const uintptr_t *>(owner + 0x48) : 0;
-                if (work) state[16] = *reinterpret_cast<const uint8_t *>(work + 0x6c4c0 + 0x102);
-                const auto sim = entry<uintptr_t (*)()>(0x6ae26e8)();
-                const auto settings = sim ? entry<uintptr_t (*)(uintptr_t)>(0x6ae7bac)(sim) : 0;
-                if (settings) state[17] = *reinterpret_cast<const uint8_t *>(settings + 0xf3);
-                uintptr_t command_service = 0;
-                const auto controller = lab_command_controller(&command_service);
-                if (controller) {
-                    const auto frame = *reinterpret_cast<const uint32_t *>(controller + 0x30);
-                    uint32_t reason = 0;
-                    const auto waiting = frame ? entry<uint32_t (*)(uintptr_t, uint32_t *)>(0x7169184)(command_service, &reason) : ~0U;
-                    const auto tick_gate = *reinterpret_cast<const uint8_t *>(g_base + 0xa7fc5c0);
-                    const auto pending_stop = *reinterpret_cast<const uint8_t *>(controller + 0x45);
-                    const auto stopped = *reinterpret_cast<const uint8_t *>(controller + 0x49);
-                    state[29] = frame && frame == state[30] && !waiting && tick_gate == 1 && !pending_stop && !stopped;
-                    state[92] = waiting; state[93] = tick_gate;
-                    state[94] = pending_stop; state[95] = stopped;
-                    if (frame && waiting && waiting != UINT32_MAX) {
-                        observed_wait_reason = reason;
-                        observed_wait_at_ms = monotonic_ms();
-                        observed_wait = true;
-                    }
+            const auto cursors = sim ? entry<uintptr_t (*)(uintptr_t)>(0x6ae26f8)(sim) : 0;
+            if (cursors) {
+                state[37] = 1;
+                const auto pad = entry<unsigned (*)()>(0x845bb84)();
+                const auto slot = entry<unsigned (*)(uintptr_t, unsigned)>(0x6ae2700)(cursors, pad);
+                if (slot < 24) {
+                    const auto cursor = entry<uintptr_t (*)(uintptr_t, unsigned)>(0x6ae29c8)(cursors, slot);
+                    const auto player = entry<unsigned (*)(uintptr_t)>(0x6ba08bc)(cursor);
+                    if (player < 22 && state[35] >= 0 && player / 11 == static_cast<unsigned>(state[35])) state[36] = player;
                 }
-                state[31] = g_channel_home && g_channel_home == g_uid;
-                const auto game = entry<uintptr_t (*)(uint32_t)>(0x7c46718)(1);
-                const auto info = game ? *reinterpret_cast<const uintptr_t *>(game + 0x20) : 0;
-                const auto context = info ? entry<uintptr_t (*)(uintptr_t)>(0x7c17290)(info) : 0;
-                if (context) {
-                    const auto side = *reinterpret_cast<const uint32_t *>(context + 0x2c);
-                    if (side < 2) state[35] = side;
+                if (state[36] < 0 && state[35] >= 0) {
+                    const auto player = entry<unsigned (*)()>(0x6cc86d0)();
+                    if (player < 22 && player / 11 == static_cast<unsigned>(state[35])) state[36] = player;
                 }
-                const auto cursors = sim ? entry<uintptr_t (*)(uintptr_t)>(0x6ae26f8)(sim) : 0;
-                if (cursors) {
-                    state[37] = 1;
-                    const auto pad = entry<unsigned (*)()>(0x845bb84)();
-                    const auto slot = entry<unsigned (*)(uintptr_t, unsigned)>(0x6ae2700)(cursors, pad);
-                    if (slot < 24) {
-                        const auto cursor = entry<uintptr_t (*)(uintptr_t, unsigned)>(0x6ae29c8)(cursors, slot);
-                        const auto player = entry<unsigned (*)(uintptr_t)>(0x6ba08bc)(cursor);
-                        if (player < 22 && state[35] >= 0 && player / 11 == static_cast<unsigned>(state[35])) state[36] = player;
+            }
+            if (state[36] >= 0) state[97] = 1; // Direct cursor or selected-player getter.
+            if (sim && state[35] >= 0 && state[11] == 1) {
+                const auto &restart = peerlink::kRestart1120;
+                const auto world = *reinterpret_cast<const uintptr_t *>(sim + restart.world);
+                if (world) {
+                    const auto phase = *reinterpret_cast<const uint32_t *>(world + restart.phase);
+                    const auto kind = *reinterpret_cast<const uint32_t *>(world + restart.kind);
+                    if (phase != 3 || kind != 5) state[89] = 0;
+                    else {
+                        const auto restart_side = *reinterpret_cast<const uint32_t *>(world + restart.side);
+                        if (restart_side < 2) state[89] = restart_side == 1 - state[35];
                     }
-                    if (state[36] < 0 && state[35] >= 0) {
-                        const auto player = entry<unsigned (*)()>(0x6cc86d0)();
-                        if (player < 22 && player / 11 == static_cast<unsigned>(state[35])) state[36] = player;
-                    }
+                    if (state[89] >= 0) state[96] = 1;
                 }
-                if (state[36] >= 0) state[97] = 1; // Direct cursor or selected-player getter.
-                if (sim && state[35] >= 0 && state[11] == 1) {
-                    const auto &restart = peerlink::kRestart1120;
-                    const auto world = *reinterpret_cast<const uintptr_t *>(sim + restart.world);
-                    if (world) {
-                        const auto phase = *reinterpret_cast<const uint32_t *>(world + restart.phase);
-                        const auto kind = *reinterpret_cast<const uint32_t *>(world + restart.kind);
-                        if (phase != 3 || kind != 5) state[89] = 0;
-                        else {
-                            const auto restart_side = *reinterpret_cast<const uint32_t *>(world + restart.side);
-                            if (restart_side < 2) state[89] = restart_side == 1 - state[35];
-                        }
-                        if (state[89] >= 0) state[96] = 1;
-                    }
-                    const auto balls = *reinterpret_cast<const uintptr_t *>(g_base + peerlink::kMatchDiagnostic1120.player_bank + 0x168);
-                    if (balls && *reinterpret_cast<const uintptr_t *>(balls) == g_base + peerlink::kMatchDiagnostic1120.ball_vtable) {
-                        const auto keeper = entry<unsigned (*)(uintptr_t, unsigned)>(0x7496f0c);
-                        const auto find_keeper = [&](unsigned team) -> jlong {
-                            const unsigned live = keeper(balls + 0x58, team);
-                            if (live < 22 && live / 11 == team) return live;
-                            if (!entry<uintptr_t (*)(uintptr_t)>(0x7420b34)(sim)) return -1;
-                            const unsigned fallback = entry<unsigned (*)(uintptr_t, unsigned)>(0x7496e90)(sim, team);
-                            return fallback < 22 && fallback / 11 == team ? static_cast<jlong>(fallback) : -1;
-                        };
-                        state[90] = find_keeper(static_cast<unsigned>(state[35]));
-                        state[91] = find_keeper(1 - static_cast<unsigned>(state[35]));
-                    }
+                const auto balls = *reinterpret_cast<const uintptr_t *>(g_base + peerlink::kMatchDiagnostic1120.player_bank + 0x168);
+                if (balls && *reinterpret_cast<const uintptr_t *>(balls) == g_base + peerlink::kMatchDiagnostic1120.ball_vtable) {
+                    const auto keeper = entry<unsigned (*)(uintptr_t, unsigned)>(0x7496f0c);
+                    const auto find_keeper = [&](unsigned team) -> jlong {
+                        const unsigned live = keeper(balls + 0x58, team);
+                        if (live < 22 && live / 11 == team) return live;
+                        if (!entry<uintptr_t (*)(uintptr_t)>(0x7420b34)(sim)) return -1;
+                        const unsigned fallback = entry<unsigned (*)(uintptr_t, unsigned)>(0x7496e90)(sim, team);
+                        return fallback < 22 && fallback / 11 == team ? static_cast<jlong>(fallback) : -1;
+                    };
+                    state[90] = find_keeper(static_cast<unsigned>(state[35]));
+                    state[91] = find_keeper(1 - static_cast<unsigned>(state[35]));
                 }
-                // The original game exposes its world/cursor data inside its
-                // command-frame dispatch but can clear it before this poll.
-                // Use a recorded value only for this same controller/frame;
-                // an unavailable or mismatched observation stays unknown.
-                PeerlinkRestartFrame recorded{};
-                if (state[35] >= 0 && state[11] == 1 && state[30] > 0 &&
-                    state[30] <= UINT32_MAX && controller &&
-                    peerlink_restart_state_for_frame(controller, static_cast<uint32_t>(state[30]), &recorded)) {
-                    state[98] = 1;
-                    if (recorded.phase != 3 || recorded.kind != 5) state[99] = 0;
-                    else if (recorded.side < 2) state[99] = recorded.side == 1 - state[35];
-                    if (recorded.selectedPlayer < 22 && recorded.selectedPlayer / 11 == static_cast<unsigned>(state[35]))
-                        state[100] = recorded.selectedPlayer;
-                    if (state[89] < 0) {
-                        if (recorded.phase != 3 || recorded.kind != 5) state[89] = 0;
-                        else if (recorded.side < 2) state[89] = recorded.side == 1 - state[35];
-                        if (state[89] >= 0) state[96] = 2;
-                    }
-                    if (state[36] < 0 && recorded.selectedPlayer < 22 &&
-                        recorded.selectedPlayer / 11 == static_cast<unsigned>(state[35])) {
-                        state[36] = recorded.selectedPlayer;
-                        state[97] = 2;
-                    }
+            }
+            // The original game exposes its world/cursor data inside its
+            // command-frame dispatch but can clear it before this poll.
+            // Use a recorded value only for this same controller/frame;
+            // an unavailable or mismatched observation stays unknown.
+            PeerlinkRestartFrame recorded{};
+            if (state[35] >= 0 && state[11] == 1 && state[30] > 0 &&
+                state[30] <= UINT32_MAX && controller &&
+                peerlink_restart_state_for_frame(controller, static_cast<uint32_t>(state[30]), &recorded)) {
+                state[98] = 1;
+                if (recorded.phase != 3 || recorded.kind != 5) state[99] = 0;
+                else if (recorded.side < 2) state[99] = recorded.side == 1 - state[35];
+                if (recorded.selectedPlayer < 22 && recorded.selectedPlayer / 11 == static_cast<unsigned>(state[35]))
+                    state[100] = recorded.selectedPlayer;
+                if (state[89] < 0) {
+                    if (recorded.phase != 3 || recorded.kind != 5) state[89] = 0;
+                    else if (recorded.side < 2) state[89] = recorded.side == 1 - state[35];
+                    if (state[89] >= 0) state[96] = 2;
                 }
+                if (state[36] < 0 && recorded.selectedPlayer < 22 &&
+                    recorded.selectedPlayer / 11 == static_cast<unsigned>(state[35])) {
+                    state[36] = recorded.selectedPlayer;
+                    state[97] = 2;
+                }
+            }
+            if (!after_frame) {
                 const auto cache_info = peerlink_restart_cache_info(controller);
                 state[101] = cache_info.latestFrame;
                 state[102] = cache_info.latestWorld;
                 state[103] = cache_info.sameController;
                 state[104] = cache_info.count;
-                const auto read_player_position = [&](jlong player_index, unsigned field) {
-                    if (player_index < 0 || player_index >= 22) return;
-                    const auto player = *reinterpret_cast<const uintptr_t *>(
-                        g_base + peerlink::kMatchDiagnostic1120.player_bank + 0x170 + player_index * sizeof(uintptr_t));
-                    if (!player || *reinterpret_cast<const uintptr_t *>(player) != g_base + 0x9b490f8 ||
-                        *reinterpret_cast<const uint32_t *>(player + 0x18) != player_index) return;
-                    const auto *p = reinterpret_cast<const float *>(player + 0x5dc);
-                    if (!std::isfinite(p[0]) || !std::isfinite(p[2]) || std::abs(p[0]) > 65 || std::abs(p[2]) > 48) return;
-                    state[field] = static_cast<jlong>(p[0] * 1000);
-                    state[field + 1] = static_cast<jlong>(p[2] * 1000);
-                };
-                read_player_position(state[36], 39);
-                read_player_position(state[38], 41);
-                for (unsigned player = 0; player < 22; ++player)
-                    read_player_position(player, 43 + player * 2);
             }
+            if (!after_frame || (state[29] && state[30] != *after_frame)) {
+                for (unsigned player = 0; player < 22; ++player) {
+                    const auto object = *reinterpret_cast<const uintptr_t *>(
+                        g_base + peerlink::kMatchDiagnostic1120.player_bank + 0x170 + player * sizeof(uintptr_t));
+                    if (!object || *reinterpret_cast<const uintptr_t *>(object) != g_base + 0x9b490f8 ||
+                        *reinterpret_cast<const uint32_t *>(object + 0x18) != player) continue;
+                    const auto *p = reinterpret_cast<const float *>(object + 0x5dc);
+                    if (!std::isfinite(p[0]) || !std::isfinite(p[2]) || std::abs(p[0]) > 65 || std::abs(p[2]) > 48) continue;
+                    state[43 + player * 2] = static_cast<jlong>(p[0] * 1000);
+                    state[44 + player * 2] = static_cast<jlong>(p[2] * 1000);
+                }
+                if (!after_frame) {
+                    for (auto [player, field] : {std::pair{state[36], 39}, std::pair{state[38], 41}}) {
+                        if (player < 0 || player >= 22) continue;
+                        state[field] = state[43 + player * 2];
+                        state[field + 1] = state[44 + player * 2];
+                    }
+                }
+            }
+        }
+        if (!after_frame) {
             state[33] = peerlink_game_thread_tid();
             state[34] = peerlink_match_result_available();
         }
-        // As in the 11.1 snapshot, persist a frozen first-mismatch trace only
-        // after releasing the game task lock. The 11.2 early return must not
-        // bypass this flush.
-        peerlink_flush_restart_trace();
-        // The original readiness helper also reports which check returned
-        // the wait. Preserve that existing output without changing the IPC
-        // layout or calling into the engine again. Throttle outside TaskLock.
-        if (observed_wait) {
-            static std::atomic<uint64_t> next_wait_journal_ms{0};
-            const uint64_t now = monotonic_ms();
-            uint64_t next = next_wait_journal_ms.load(std::memory_order_relaxed);
-            if (now >= next && next_wait_journal_ms.compare_exchange_strong(
-                    next, now + 3000, std::memory_order_relaxed)) {
-                peerlink_journal("LAB_MATCH_WAIT_1120 sampledMonoMs=%llu frame=%lld waitValue=%lld waitReason=%u",
-                    static_cast<unsigned long long>(observed_wait_at_ms),
-                    static_cast<long long>(state[30]), static_cast<long long>(state[92]),
-                    observed_wait_reason);
-            }
+    }
+    // As in the 11.1 snapshot, persist a frozen first-mismatch trace only
+    // after releasing the game task lock. The 11.2 early return must not
+    // bypass this flush.
+    peerlink_flush_restart_trace();
+    // The original readiness helper also reports which check returned
+    // the wait. Preserve that existing output without changing the IPC
+    // layout or calling into the engine again. Throttle outside TaskLock.
+    if (observed_wait) {
+        static std::atomic<uint64_t> next_wait_journal_ms{0};
+        const uint64_t now = monotonic_ms();
+        uint64_t next = next_wait_journal_ms.load(std::memory_order_relaxed);
+        if (now >= next && next_wait_journal_ms.compare_exchange_strong(
+                next, now + 3000, std::memory_order_relaxed)) {
+            peerlink_journal("LAB_MATCH_WAIT_1120 sampledMonoMs=%llu frame=%lld waitValue=%lld waitReason=%u",
+                static_cast<unsigned long long>(observed_wait_at_ms),
+                static_cast<long long>(state[30]), static_cast<long long>(state[92]),
+                observed_wait_reason);
         }
+    }
+    return true;
+}
+#endif
+
+JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnapshot(
+        JNIEnv *env, jobject, jlong base, jboolean passive) {
+#ifdef PEERLINK_ENGINE_LAB
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1120) {
+        jlong state[105]{};
+        if (!read_match_snapshot_1120(base, state, nullptr)) return nullptr;
         jlongArray result = env->NewLongArray(105);
         if (result) env->SetLongArrayRegion(result, 0, 105, state);
         return result;
@@ -1745,19 +1773,12 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
 }
 
 JNIEXPORT jintArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativePlayState(
-        JNIEnv *env, jobject self, jlong base, jint after_frame) {
+        JNIEnv *env, jobject, jlong base, jint after_frame) {
     if (peerlink_engine_version() == PEERLINK_ENGINE_1120) {
 #ifdef PEERLINK_ENGINE_LAB
         if (!valid(base) || !g_lab_drive_match || !g_match_stage || !g_settings_sync_complete) return nullptr;
-        // The lab snapshot reads all values under the original task lock. Do
-        // not substitute a guess when the updated restart state is missing.
-        jlongArray snapshot = Java_com_peerlink_app_bot_EngineRuntime_nativeSnapshot(env, self, base, JNI_TRUE);
-        if (!snapshot) return nullptr;
-        if (env->GetArrayLength(snapshot) != 105) { env->DeleteLocalRef(snapshot); return nullptr; }
         jlong raw[105]{};
-        env->GetLongArrayRegion(snapshot, 0, 105, raw);
-        env->DeleteLocalRef(snapshot);
-        if (env->ExceptionCheck()) return nullptr;
+        if (!read_match_snapshot_1120(base, raw, &after_frame)) return nullptr;
         auto reject = [&](const char *reason) -> jintArray {
             static uint64_t next_report = 0;
             const auto now = monotonic_ms();

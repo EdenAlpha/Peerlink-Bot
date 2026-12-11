@@ -616,6 +616,8 @@ internal object EngineRuntime {
     private external fun nativeApplyUpdatedDatabaseLab(base: Long, expectedPlayers: Int): Int
     private external fun nativeVerifyUpdatedDatabaseLab(base: Long, expectedPlayers: Int): Boolean
     private external fun nativeInstallGameplayTiming(base: Long): Boolean
+    external fun nativeSetHiddenPitchPlay(active: Boolean)
+    external fun nativeSetDetailedMatchChecks(enabled: Boolean)
     private external fun nativeOpenJournal(path: String): Boolean
     private external fun nativeOpenKeeperJournal(path: String): Boolean
     private external fun nativeOpenRestartJournal(path: String): Boolean

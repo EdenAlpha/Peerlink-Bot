@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <string>
 
+void peerlink_set_detailed_match_checks(bool enabled);
 void peerlink_match_state_begin(uintptr_t base);
 void peerlink_observe_match_frames(uintptr_t base);
 void peerlink_record_check_frame(uint32_t frame, uint32_t value);

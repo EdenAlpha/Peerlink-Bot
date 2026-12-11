@@ -347,7 +347,10 @@ object EngineHost {
     fun setupMatch(peer: Long, gameId: Long, sid: String, squad: ByteArray, roomRules: ByteArray): Boolean {
         val installation = engineInstallation ?: return false
         val protocol = GateProtocol.forGameVersion(installation.versionName)
+        val owner = context ?: return false
         return request(EngineProtocol.SETUP_MATCH, Bundle().apply {
+            putBoolean("detailedChecks", BotHeapRecording.enabledForRooms(owner))
+            putBoolean("skipPitch", installation.versionName == GameDatabaseSchema.CURRENT_VERSION && BotRendering.skipPitch(owner))
             putLong("peer", peer); putLong("gameId", gameId); putString("sid", sid)
             putString("keyword", GateCodec.sKeyword(protocol.clientVersion, protocol.build)); putByteArray("squad", squad)
             putByteArray("roomRules", roomRules)
