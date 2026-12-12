@@ -48,7 +48,7 @@ remove_files() {
     "$work/worker" "$work/engine-start" "$work/hold.sh"
   rm -f "$work/selection.sh" "$work/package-freeze.sh" "$work/prepared" \
     "$work/live" "$work/native-jobs" "$work/pending" "$work/shared-states" \
-    "$work/playing" "$work/pre-kickoff" "$work/aggressive" "$work/system-candidates" "$work/held-packages" \
+    "$work/playing" "$work/light-checks" "$work/pre-kickoff" "$work/aggressive" "$work/system-candidates" "$work/held-packages" \
     "$work/activity-dump" "$work/kickoff-controls" "$work/network-apk" "$work"/check.*
   rmdir "$work"
 }
@@ -708,6 +708,7 @@ case "$mode" in
     : > "$work/prepared"
     echo 'Initial match process pause complete'
     google_kickoff_checked=0
+    skip_checks=0; stable_scans=0; skipped_scans=0; full_scans=0
     while active; do
       sleep 3
       active || break
@@ -716,7 +717,16 @@ case "$mode" in
         echo 'eFootball process ended while Play services was held; releasing match holds'
         break
       fi
+      # Always check the lease, engine identity and held game first. Only
+      # the full process inventory can wait. Stay at the original cadence
+      # during setup and when a previous inventory or pause is unresolved.
+      if [ "$skip_checks" -gt 0 ]; then
+        skip_checks=$((skip_checks - 1))
+        skipped_scans=$((skipped_scans + 1))
+        continue
+      fi
       if [ -s "$work/plan" ] && live_processes; then
+        full_scans=$((full_scans + 1))
         if [ "$google_kickoff_checked" = 0 ] && [ -n "$boot_id" ] &&
            [ -f "$work/aggressive" ] && [ -f "$work/kickoff-controls" ] && [ -f "$work/pre-kickoff" ] &&
            [ ! -e "$work/playing" ]; then
@@ -724,15 +734,30 @@ case "$mode" in
           hold_optional_system_work google || echo 'Play services package hold unavailable at kickoff'
           report_package_hold
         fi
-        freeze_processes updated
+        last_inventory="$seen"
+        scan_ok=1
+        freeze_processes updated || scan_ok=0
         if [ -n "$boot_id" ]; then hold_native_jobs || echo 'Native job controls unavailable'; fi
+        if [ -f "$work/light-checks" ] && [ "$scan_ok" = 1 ] &&
+           [ "$last_inventory" = "$seen" ] && [ ! -s "$work/pending" ]; then
+          stable_scans=$((stable_scans + 1))
+          if [ "$stable_scans" = 1 ]; then skip_checks=1; else skip_checks=3; fi
+        else
+          stable_scans=0
+        fi
+      else
+        stable_scans=0
       fi
     done
+    echo "Match process checks full=$full_scans skipped=$skipped_scans"
     ;;
-  renew|pre-kickoff|playing)
+  renew|renew-light|pre-kickoff|playing)
     IFS= read -r engine_start 2>/dev/null < "$work/engine-start" &&
       worker_alive && active && renew || exit 1
     if [ "$mode" = playing ]; then : > "$work/playing" || exit 1; fi
+    if [ "$mode" = renew-light ] && [ ! -f "$work/light-checks" ]; then
+      touch "$work/light-checks" || echo 'Using regular process checks'
+    fi
     if [ "$mode" = pre-kickoff ]; then : > "$work/pre-kickoff" || exit 1; fi
     if [ -f "$work/prepared" ]; then echo prepared; fi
     ;;

@@ -31,8 +31,8 @@ internal data class BotPlayState(
     val estimatedSelection: Boolean = false,
     val defendingFreeKick: Boolean = false,
 ) {
-    val ownPlayers get() = side * 11 until (side + 1) * 11
-    val opponents get() = (1 - side) * 11 until (2 - side) * 11
+    val ownPlayers get() = if (side == 0) HOME else AWAY
+    val opponents get() = if (side == 0) AWAY else HOME
     val centreRestart get() = abs(ball.x) < 0.8f && abs(ball.z) < 0.8f && height < 0.6f && velocity.length() < 0.45f
     val direction: Int get() {
         val ownX = players.getOrNull(if (ownKeeper >= 0) ownKeeper else side * 11)?.x ?: return 0
@@ -86,6 +86,9 @@ internal data class BotPlayState(
     }
 
     companion object {
+        private val HOME = 0..10
+        private val AWAY = 11..21
+
         fun decode(values: IntArray?): BotPlayState? {
             if (values == null || values.size != 56) return null
             val side = values[1]
@@ -257,6 +260,8 @@ internal class BotBrain {
     private var attackDirection = 0
 
     private var previousState: BotPlayState? = null
+    private class Run(val end: PitchPoint, val length: Float, val clearance: Float)
+    private var currentRun: Run? = null
     private var carrier = -1
     private var receivedAt = 0
     private var receivedX = 0f
@@ -264,12 +269,14 @@ internal class BotBrain {
     fun resetDirection() {
         attackDirection = 0
         previousState = null
+        currentRun = null
         carrier = -1
     }
 
     fun decide(state: BotPlayState): BotPlay {
         val previous = previousState
         previousState = state
+        currentRun = null
         val onBall = state.selected >= 0 && state.owner == state.selected
         if (!onBall) carrier = -1
         val player = state.players.getOrNull(state.selected)
@@ -369,10 +376,11 @@ internal class BotBrain {
                 return BotPlay(steer(player, shot), BotAction.SHOOT)
         }
 
-        val run = carryLane(state, player)
-        val runLength = player.distance(run)
-        val runClearance = clearance(state, player, run)
-        val canBurst = !isKeeper && attackDirection != 0 && runLength >= 4f && runClearance >= 2.8f
+        val lane = carryLane(state, player)
+        currentRun = lane
+        val run = lane.end
+        val runClearance = lane.clearance
+        val canBurst = !isKeeper && attackDirection != 0 && lane.length >= 4f && runClearance >= 2.8f
         val forwardRun = (run.x - player.x) * attackDirection
         var receiver: PitchPoint? = null
         var bestScore = Float.NEGATIVE_INFINITY
@@ -445,35 +453,74 @@ internal class BotBrain {
     fun carryBetweenKicks(state: BotPlayState): BotStick {
         val player = state.players.getOrNull(state.selected) ?: return BotStick()
         if (state.owner != state.selected || state.centreRestart || state.selected == state.ownKeeper) return BotStick()
-        val run = carryLane(state, player)
-        val sprint = attackDirection != 0 && player.distance(run) >= 4f && clearance(state, player, run) >= 2.8f
-        return steer(player, run, sprint)
+        // During a button cooldown, attack() has already evaluated all seven
+        // directions. Only reuse the exact snapshot for this decision. A new
+        // read with the same frame number can have different player positions.
+        val run = currentRun?.takeIf { previousState === state } ?: carryLane(state, player)
+        val sprint = attackDirection != 0 && run.length >= 4f && run.clearance >= 2.8f
+        return steer(player, run.end, sprint)
     }
 
     private fun nearestOpponent(state: BotPlayState, target: PitchPoint): Float {
-        var nearest = 100f
-        for (id in state.opponents) state.players[id]?.let { nearest = minOf(nearest, it.distance(target)) }
-        return nearest
+        var squared = 10000f
+        for (id in state.opponents) {
+            val player = state.players[id] ?: continue
+            val dx = player.x - target.x
+            val dz = player.z - target.z
+            squared = minOf(squared, dx * dx + dz * dz)
+        }
+        return sqrt(squared)
     }
 
-    private fun carryLane(state: BotPlayState, player: PitchPoint): PitchPoint {
-        var best = player
+    private fun carryLane(state: BotPlayState, player: PitchPoint): Run {
+        var bestX = player.x
+        var bestZ = player.z
+        var bestLength = 0f
+        var bestClearance = 0f
         var bestScore = Float.NEGATIVE_INFINITY
         // Forward, diagonal, lateral, and a short turn out on either shoulder.
         for (lane in -3..3) {
             val side = lane.compareTo(0)
             val forward = when (abs(lane)) { 0 -> 10f; 1 -> 7f; 2 -> 1.5f; else -> -4f }
             val sideways = when (abs(lane)) { 0 -> 0f; 1 -> 5.5f; 2 -> 6.5f; else -> 4.5f }
-            val target = PitchPoint((player.x + forward * attackDirection).coerceIn(-51f, 51f),
-                (player.z + side * sideways).coerceIn(-32.5f, 32.5f))
-            if (player.distance(target) < 1.5f) continue
-            val laneSpace = clearance(state, player, target)
-            val progress = (target.x - player.x) * attackDirection
-            val score = minOf(laneSpace, 7f) + minOf(nearestOpponent(state, target), 8f) * 0.55f +
-                progress * 0.30f - (abs(target.z) - 27f).coerceAtLeast(0f) * 0.23f
-            if (score > bestScore) { bestScore = score; best = target }
+            val tx = (player.x + forward * attackDirection).coerceIn(-51f, 51f)
+            val tz = (player.z + side * sideways).coerceIn(-32.5f, 32.5f)
+            val dx = tx - player.x
+            val dz = tz - player.z
+            val squared = dx * dx + dz * dz
+            val length = sqrt(squared)
+            if (length < 1.5f) continue
+            // Measure both distances on one visit to each defender. A chaser
+            // behind us still counts for endpoint pressure, as before.
+            var laneSquared = 10000f
+            var endSquared = 10000f
+            for (id in state.opponents) {
+                val marker = state.players[id] ?: continue
+                val ex = marker.x - tx
+                val ez = marker.z - tz
+                endSquared = minOf(endSquared, ex * ex + ez * ez)
+                val x = marker.x - player.x
+                val z = marker.z - player.z
+                val t = (x * dx + z * dz) / squared
+                if (t < 0f) continue
+                val nearest = minOf(t, 1f)
+                val gapX = x - dx * nearest
+                val gapZ = z - dz * nearest
+                laneSquared = minOf(laneSquared, gapX * gapX + gapZ * gapZ)
+            }
+            val laneSpace = sqrt(laneSquared)
+            val progress = dx * attackDirection
+            val score = minOf(laneSpace, 7f) + minOf(sqrt(endSquared), 8f) * 0.55f +
+                progress * 0.30f - (abs(tz) - 27f).coerceAtLeast(0f) * 0.23f
+            if (score > bestScore) {
+                bestScore = score
+                bestX = tx
+                bestZ = tz
+                bestLength = length
+                bestClearance = laneSpace
+            }
         }
-        return best
+        return Run(PitchPoint(bestX, bestZ), bestLength, bestClearance)
     }
 
     private fun support(state: BotPlayState, player: PitchPoint): BotPlay {
@@ -593,6 +640,7 @@ internal class BotBrain {
             if (projection < 0f) continue
             // Check where the defender is when the kick releases, crosses their line, and
             // reaches the receiver. Allow a stationary human to step into the lane as well.
+            var previousT = -1f
             for (sample in 0..2) {
                 val t = when (sample) {
                     0 -> projection.coerceIn(0f, 1f)
@@ -600,6 +648,10 @@ internal class BotBrain {
                         .div(squared).coerceIn(0f, 1f)
                     else -> 1f
                 }
+                // Clamped projections and stationary defenders often give
+                // identical samples. Keep all distinct interception checks.
+                if (t == previousT) continue
+                previousT = t
                 val seconds = 0.14f + t * travel
                 val frames = minOf(seconds * 27f, 12f)
                 val x = mx + motionX[id] * frames - t * dx

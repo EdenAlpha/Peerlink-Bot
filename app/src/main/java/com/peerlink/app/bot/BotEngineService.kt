@@ -94,7 +94,8 @@ class BotEngineService : Service() {
     private val deadlineWatch = MatchDeadlineWatch()
     private val botThreadCpu = BotThreadCpu()
     private var nextNativeSample = 0L
-    private var nextNetworkSample = 0L
+    private val startupSamples = StartupDiagnosticSchedule()
+    private var reduceBackgroundWork = false
     private var nextMemoryReclaim = 0L
     private var nextHostStall = 0L
     @Volatile private var enteredGameplay = false
@@ -277,7 +278,9 @@ class BotEngineService : Service() {
                     EngineRuntime.nativeSetDetailedMatchChecks(detailedChecks)
                     skipPitch = args.getBoolean("skipPitch") && EngineRuntime.gameplayTimingAvailable
                     if (EngineRuntime.gameplayTimingAvailable) EngineRuntime.nativeSetHiddenPitchPlay(false)
-                    EngineRuntime.journal("BOT_MATCH_WORK detailedChecks=$detailedChecks skipHiddenPitch=$skipPitch controllerTid=${Process.myTid()}")
+                    reduceBackgroundWork = !detailedChecks && args.getBoolean("reduceBackgroundWork")
+                    EngineRuntime.journal("BOT_MATCH_WORK detailedChecks=$detailedChecks skipHiddenPitch=$skipPitch " +
+                        "controllerTid=${Process.myTid()} reduceBackgroundWork=$reduceBackgroundWork")
                     val ok = EngineRuntime.setupMatch(args.getLong("peer"), args.getLong("gameId"),
                         requireNotNull(args.getString("sid")), "MYCLUB_LOBBY_ROOM_MATCH_1VS1",
                         requireNotNull(args.getString("keyword")), requireNotNull(args.getByteArray("squad")),
@@ -415,9 +418,10 @@ class BotEngineService : Service() {
                     }.getOrNull()
                     val ticks = if (EngineRuntime.gameplayTimingAvailable)
                         EngineRuntime.nativeDrainTickTiming(tid.toInt()) else null
+                    val processCpuMs = Process.getElapsedCpuTime()
                     EngineRuntime.journal("BOT_GAME_THREAD tid=$tid requestedAtMs=$now sampledAtMs=$started " +
                         "frame=${state.commandFrame} schedstat=${counters?.trim()?.replace(' ', ',') ?: "unavailable"}" +
-                        (ticks?.let { " $it" } ?: ""))
+                        (ticks?.let { " $it" } ?: "") + " processCpuMs=$processCpuMs")
                     val waitNs = counters?.trim()?.split(SCHEDSTAT_FIELDS, limit = 3)?.getOrNull(1)?.toLongOrNull()
                     val stall = gameThreadWait.sample(tid, started, waitNs, state.commandFrame)
                     val pressure = deadlineWatch.sample(tid, started, state.commandFrame, inPlay, ticks)
@@ -562,8 +566,8 @@ class BotEngineService : Service() {
             // Network startup can fail before SETUP_MATCH enables the loading
             // monitor. Export these passive diagnostics during introduction,
             // including a resolver still pending or a failed native startup.
-            if (now >= nextNetworkSample) {
-                nextNetworkSample = now + 5000
+            if (startupSamples.due(now, reduceBackgroundWork && enteredGameplay &&
+                    state.roundEnd == null && state.canTestPass)) {
                 diagnostic(EngineRuntime.networkStartupDiagnostics())
             }
             connectionTrace.sample(state, now).forEach {

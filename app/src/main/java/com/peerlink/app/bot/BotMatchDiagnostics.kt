@@ -181,6 +181,7 @@ internal object BotMatchDiagnostics {
                 staged = true
                 if (!shell(": > '$work/kickoff-controls'").ok) return@launch
                 val aggressive = GodModeManager.getMemoryAggression() == PrimeMemoryAggression.AGGRESSIVE
+                val lighterChecks = MatchWork.reduced(ctx)
                 val gameUid = if (GodModeManager.isMatchInternetHoldEnabled()) {
                     runCatching { ctx.packageManager.getApplicationInfo("jp.konami.pesam", 0).uid }.getOrNull()
                 } else null
@@ -215,6 +216,7 @@ internal object BotMatchDiagnostics {
                     val lease = command(when {
                         startGameplayHold -> "playing"
                         beforeKickoff -> "pre-kickoff"
+                        lighterChecks && EngineHost.isPlaying(pid) -> "renew-light"
                         else -> "renew"
                     })
                     if (!lease.ok) {

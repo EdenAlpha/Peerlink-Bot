@@ -99,14 +99,14 @@ internal class BotWireCapture(
             dropped.addAndGet(packet.rows)
             return
         }
-        if (!bytesAvailable.tryAcquire(packet.payloadBytes)) {
+        if (packet.payloadBytes != 0 && !bytesAvailable.tryAcquire(packet.payloadBytes)) {
             slots.release()
             dropped.addAndGet(packet.rows)
             if (!accepting) available.release()
             return
         }
         if (!accepting) {
-            bytesAvailable.release(packet.payloadBytes)
+            if (packet.payloadBytes != 0) bytesAvailable.release(packet.payloadBytes)
             slots.release()
             available.release()
             return
@@ -147,9 +147,25 @@ internal class BotWireCapture(
     }
 
     private fun writeLoop() {
-        val line = StringBuilder(512)
+        val blockLimit = if (includePayload) 512 else 16 * 1024
+        val line = StringBuilder(blockLimit)
         val payloadHex = StringBuilder(256)
-        var characters = CharArray(512)
+        var characters = CharArray(blockLimit)
+        var pendingRows = 0L
+        // One writer owns the block. Only the final write has to serialize with
+        // snapshot(). Retain complete RX/TX pairs across a size boundary.
+        fun writeBlock() {
+            if (pendingRows == 0L) return
+            if (characters.size < line.length) characters = CharArray(line.capacity())
+            line.toCharArray(characters, 0, 0, line.length)
+            synchronized(io) {
+                writer.write(characters, 0, line.length)
+                bytesWritten += line.length
+                if ((written.getAndAdd(pendingRows) % 64L) + pendingRows >= 64L) writer.flush()
+            }
+            pendingRows = 0L
+            line.setLength(0)
+        }
         val threadWaits = mutableMapOf<Int, DirectSendWait>()
         try {
             var remaining = 0
@@ -176,11 +192,12 @@ internal class BotWireCapture(
                 remaining--
                 when (val item = queue.poll()) {
                     is Item.Flush -> {
+                        writeBlock()
                         synchronized(io) { writer.flush() }
                         item.done.countDown()
                     }
                     is Item.Packet -> {
-                        bytesAvailable.release(item.payloadBytes)
+                        if (item.payloadBytes != 0) bytesAvailable.release(item.payloadBytes)
                         slots.release()
                         if (includePayload && item.lateDirect)
                             onLateForward(item.elapsed, item.sent, item.senderTid)
@@ -188,7 +205,7 @@ internal class BotWireCapture(
                             dropped.addAndGet(item.rows)
                             continue
                         }
-                        line.setLength(0)
+                        val beforeRow = line.length
                         payloadHex.setLength(0)
                         item.bytes?.let { bytes ->
                             for (byte in bytes) {
@@ -212,19 +229,19 @@ internal class BotWireCapture(
                             }
                         }
                         if (bytesWritten + line.length + FINAL_STATUS_RESERVE > maxBytes) {
+                            line.setLength(beforeRow)
+                            writeBlock()
                             capped = true
                             dropped.addAndGet(item.rows)
-                        } else synchronized(io) {
-                            if (characters.size < line.length) characters = CharArray(line.capacity())
-                            line.toCharArray(characters, 0, 0, line.length)
-                            writer.write(characters, 0, line.length)
-                            bytesWritten += line.length
-                            if ((written.getAndAdd(item.rows) % 64L) + item.rows >= 64L) writer.flush()
+                        } else {
+                            pendingRows += item.rows
+                            if (remaining == 0 || includePayload || line.length >= blockLimit - 384) writeBlock()
                         }
                     }
-                    null -> Unit
+                    null -> writeBlock()
                 }
             }
+            writeBlock()
         } catch (_: Exception) {
             errors.incrementAndGet()
             accepting = false
@@ -234,7 +251,7 @@ internal class BotWireCapture(
                 when (val item = queue.poll() ?: break) {
                     is Item.Flush -> item.done.countDown()
                     is Item.Packet -> {
-                        bytesAvailable.release(item.payloadBytes)
+                        if (item.payloadBytes != 0) bytesAvailable.release(item.payloadBytes)
                         slots.release()
                         dropped.addAndGet(item.rows)
                     }
@@ -290,9 +307,12 @@ internal object BotWireRecorder {
         capture = runCatching {
             archive(file, File(context.filesDir, "bot_transport_previous.csv"))
             val app = context.applicationContext
-            BotWireCapture(file, includePayload = BotHeapRecording.enabledForRooms(app), onLateForward = { received, sent, tid ->
-                EngineHost.observeLateForward(app, received, sent, tid)
-            })
+            val detailed = BotHeapRecording.enabledForRooms(app)
+            BotWireCapture(file, includePayload = detailed,
+                timingBatchMs = if (!detailed && MatchWork.reduced(app)) 900L else 400L,
+                onLateForward = { received, sent, tid ->
+                    EngineHost.observeLateForward(app, received, sent, tid)
+                })
         }.onFailure {
             com.peerlink.app.core.AppState.appendLog("[BOT-WIRE] capture unavailable=${it.javaClass.simpleName}")
         }.getOrNull()

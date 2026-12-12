@@ -15,6 +15,25 @@ class BotPlayTest {
         return BotPlayState(100, 0, 6, owner, 0, 11, player, 0.1f, PitchPoint(0f, 0f), players)
     }
 
+    @Test fun cooldownRunCanOnlyComeFromTheSameSnapshot() {
+        val brain = BotBrain()
+        val open = scenario(PitchPoint(1f, 0f))
+        val blocked = open.copy(players = open.players.toMutableList().apply {
+            this[13] = PitchPoint(4f, 0f)
+            this[14] = PitchPoint(9f, 1f)
+        })
+        brain.decide(open)
+        val initial = brain.carryBetweenKicks(open)
+        assertTrue(initial.sprint)
+        val fresh = BotBrain().run { decide(blocked); carryBetweenKicks(blocked) }
+        assertNotEquals(initial, fresh)
+        assertEquals(fresh, brain.carryBetweenKicks(blocked))
+        brain.decide(blocked)
+        assertEquals(fresh, brain.carryBetweenKicks(blocked))
+        brain.resetDirection()
+        assertEquals(BotBrain().carryBetweenKicks(blocked), brain.carryBetweenKicks(blocked))
+    }
+
     @Test fun controlledPlayerCanKickOffImmediatelyAndWaitsForOpponentsRestart() {
         val state = scenario(PitchPoint(-0.9f, 0f)).copy(ball = PitchPoint(0f, 0f))
         assertEquals(BotAction.PASS, BotBrain().decide(state).action)

@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import com.peerlink.app.BuildConfig
 import com.peerlink.app.bot.BotRendering
+import com.peerlink.app.bot.MatchWork
 import com.peerlink.app.bot.BotHeapRecording
 import com.peerlink.app.R
 import androidx.compose.ui.text.font.FontFamily
@@ -1147,6 +1148,7 @@ private fun SettingsPage(
     val sustainedKey = com.peerlink.app.godmode.RoomDisplayActivity.SUSTAINED_MATCH_PREF
     var sustainedMatch by remember(ctx) { mutableStateOf(roomPrefs.getBoolean(sustainedKey, false)) }
     var skipBotPitch by remember { mutableStateOf(BotRendering.skipPitch(ctx)) }
+    var reducedMatchWork by remember(ctx) { mutableStateOf(MatchWork.reduced(ctx)) }
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(owner) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -1219,6 +1221,11 @@ private fun SettingsPage(
         item(key = "match") {
             SettingsGroup {
                 if (com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB) {
+                    PrimeSwitchRow("Reduce match CPU use", "Group timing logs and check background apps less often when stable. Prime may take longer to spot a new app. Applies from the next room.", reducedMatchWork) {
+                        reducedMatchWork = it
+                        MatchWork.setReduced(ctx, it)
+                    }
+                    HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
                     if (sustainedMatchSupported) {
                         PrimeSwitchRow("Sustained match performance", "Let Android balance speed and heat while the Prime room display is active. Applies from the next room.", sustainedMatch) {
                             sustainedMatch = it

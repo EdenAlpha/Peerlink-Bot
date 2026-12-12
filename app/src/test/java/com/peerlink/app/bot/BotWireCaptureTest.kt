@@ -8,6 +8,37 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BotWireCaptureTest {
+    @Test fun batchedRecordingCapsAtCompletePairsAndSnapshotFlushesThem() {
+        val folder = Files.createTempDirectory("bot-wire-block").toFile()
+        try {
+            val file = File(folder, "live.csv")
+            val snapshot = File(folder, "snapshot.csv")
+            BotWireCapture(file, includePayload = false, maxBytes = 25_000L,
+                queueCapacity = 2048, timingBatchMs = 10_000L).use { capture ->
+                repeat(650) { i ->
+                    val receipt = FerryReceipt(1000L + i, 2020L + i, 3000L + i, 0)
+                    capture.recordTransfer(PacketFlowTrace.Point.GAME_RX, false, null, receipt,
+                        3040L + i, 3050L + i, 3060L + i, 1, length = 64)
+                }
+                capture.snapshot(snapshot)
+            }
+            fun rows(f: File) = f.readLines().filter { it.firstOrNull()?.isDigit() == true }
+            val saved = rows(file)
+            assertTrue(file.length() in 16_384L..25_000L)
+            assertTrue(saved.size in 2 until 1300 && saved.size % 2 == 0)
+            assertEquals(saved, rows(snapshot))
+            assertTrue(file.readLines().last().contains("packets=${saved.size} queueOrCapDrops=${1300 - saved.size} writeErrors=0 capped=true"))
+            saved.chunked(2).forEachIndexed { i, pair ->
+                val rx = pair[0].split(',')
+                val tx = pair[1].split(',')
+                assertEquals("GAME_RX", rx[2])
+                assertEquals("ENGINE_TX", tx[2])
+                assertEquals((2020L + i).toString(), rx[7])
+                assertEquals(rx[7], tx[7])
+            }
+        } finally { folder.deleteRecursively() }
+    }
+
     @Test fun aRetryRetainsTheCompletedTraceAndItsStatus() {
         val folder = Files.createTempDirectory("bot-wire-retry").toFile()
         try {

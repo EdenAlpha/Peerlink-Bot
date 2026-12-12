@@ -206,6 +206,54 @@ esac
                          ["unfreeze 201"])
         self.assertFalse(self.work.exists())
 
+    def test_quiet_match_skips_inventories_but_still_detects_changes_and_stops(self):
+        # Each simulated three-second alarm ends only when the test releases
+        # it. Expiry and process-death checks must also run on skipped scans.
+        self.command("sleep", """
+if [ "$1" = 3 ]; then
+  echo tick >> ticks
+  while [ ! -e next ] && [ ! -e finish ]; do /bin/sleep 0.005; done
+  rm -f next
+else
+  exec /bin/sleep 0.02
+fi
+""")
+        self.addCleanup((self.root / "finish").touch)
+        ps = self.root / "ps"
+        ps.write_text(ps.read_text().replace("cat <<'LIST'", "echo scan >> scans\ncat <<'LIST'"))
+        self.start_hold()
+        def wait_tick(n):
+            ticks = self.root / "ticks"
+            self.wait_for(lambda: ticks.exists() and len(ticks.read_text().splitlines()) >= n)
+        wait_tick(1)
+        def advance(n):
+            (self.root / "next").touch()
+            wait_tick(n + 1)
+        def scans():
+            return len((self.root / "scans").read_text().splitlines())
+        # Standard rooms still use one inventory per alarm.
+        advance(1)
+        first = scans()
+        advance(2)
+        self.assertEqual(scans() - first, 1)
+        self.run_hold("renew-light")
+        before = scans()
+        for n in range(3, 10):
+            advance(n)
+        self.assertEqual(scans() - before, 3)
+        self.new_process(10400, 206, "com.example.quiet:second")
+        for n in range(10, 14):
+            advance(n)
+        self.assertIn("freeze 206", self.calls.read_text().splitlines())
+        after = scans()
+        advance(14)
+        self.assertEqual(scans() - after, 1)
+        self.stat(110, 999)
+        (self.root / "next").touch()
+        self.wait_for(lambda: "unfreeze 206" in self.calls.read_text().splitlines())
+        self.wait_for(lambda: not self.work.exists())
+        self.assertEqual(scans(), after + 1)
+
     def test_pauses_google_when_it_has_no_match_connection_and_thaws_it(self):
         self.env["GOOGLE_CLIENT"] = ""
         self.start_hold()

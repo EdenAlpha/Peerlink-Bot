@@ -373,6 +373,7 @@ object EngineHost {
         val owner = context ?: return false
         return request(EngineProtocol.SETUP_MATCH, Bundle().apply {
             putBoolean("detailedChecks", BotHeapRecording.enabledForRooms(owner))
+            putBoolean("reduceBackgroundWork", MatchWork.reduced(owner))
             putBoolean("skipPitch", installation.versionName == GameDatabaseSchema.CURRENT_VERSION && BotRendering.skipPitch(owner))
             putLong("peer", peer); putLong("gameId", gameId); putString("sid", sid)
             putString("keyword", GateCodec.sKeyword(protocol.clientVersion, protocol.build)); putByteArray("squad", squad)

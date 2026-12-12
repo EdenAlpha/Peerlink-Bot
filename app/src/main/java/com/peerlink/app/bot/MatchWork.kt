@@ -1,0 +1,31 @@
+package com.peerlink.app.bot
+
+import android.content.Context
+
+/** The app process reads the setting once for each room. */
+internal object MatchWork {
+    private const val KEY = "reduce_match_background_work"
+    private fun prefs(context: Context) = context.getSharedPreferences("peerlink_prefs", Context.MODE_PRIVATE)
+
+    fun reduced(context: Context) = prefs(context).getBoolean(KEY, true)
+
+    fun setReduced(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY, enabled).apply()
+    }
+}
+
+/** Only the optional startup dump is throttled. The live connection monitor
+ * and the checks for a finished round still run on every poll. */
+internal class StartupDiagnosticSchedule {
+    private var lastAt = -1L
+    private var wasPlaying = false
+
+    fun due(now: Long, stablePlay: Boolean): Boolean {
+        val leftPlay = wasPlaying && !stablePlay
+        wasPlaying = stablePlay
+        val interval = if (stablePlay) 30_000L else 5_000L
+        if (!leftPlay && lastAt >= 0 && now - lastAt in 0L until interval) return false
+        lastAt = now
+        return true
+    }
+}

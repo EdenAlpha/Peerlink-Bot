@@ -16,6 +16,8 @@ struct TickWindow {
     int64_t late_cpu_ns = 0, late_off_cpu_ns = 0;
     int64_t max_elapsed_ns = 0, max_gap_ns = 0, pacing_to_tick_ns = 0;
     uint32_t pacing_samples = 0, runqueue_attempts = 0, runqueue_samples = 0;
+    uint32_t pacing_cpu_samples = 0;
+    int64_t pacing_cpu_ns = 0, pacing_cpu_elapsed_ns = 0;
     int64_t runqueue_wait_ns = 0, runqueue_sampled_elapsed_ns = 0;
 };
 
@@ -35,7 +37,7 @@ public:
 
     void record(uint64_t token, uint64_t frame, int64_t pacing, int64_t start,
                 int64_t elapsed, int64_t budget, int64_t cpu, bool sampled_wait = false,
-                int64_t wait = -1) {
+                int64_t wait = -1, int64_t pacing_cpu = -1) {
         if (!static_cast<uint32_t>(token) || start <= 0 || elapsed <= 0 || budget <= 0) return;
         std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
         if (!lock || token != selection()) return;
@@ -65,6 +67,13 @@ public:
         if (pacing > 0 && start >= pacing) {
             ++w.pacing_samples;
             w.pacing_to_tick_ns += start - pacing;
+            // This interval includes the limiter and any other work before
+            // the tick. A sleep or a preemption costs wall time, not CPU.
+            if (pacing_cpu >= 0 && pacing_cpu <= start - pacing) {
+                ++w.pacing_cpu_samples;
+                w.pacing_cpu_ns += pacing_cpu;
+                w.pacing_cpu_elapsed_ns += start - pacing;
+            }
         }
         if (previous_start_ && frame == previous_frame_ + 1 && start > previous_start_) {
             const int64_t gap = start - previous_start_;

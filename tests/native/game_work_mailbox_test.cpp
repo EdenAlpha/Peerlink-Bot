@@ -13,8 +13,8 @@ static void test_tick_measurements() {
     peerlink::TickMeasurements timing;
     timing.select(19);
     const auto first = timing.selection();
-    timing.record(first, 40, 80, 100, 8, 20, 6, true, 1);
-    timing.record(first, 41, 110, 130, 22, 20, 12);
+    timing.record(first, 40, 80, 100, 8, 20, 6, true, 1, 0);
+    timing.record(first, 41, 110, 130, 22, 20, 12, false, -1, 9);
     assert(!timing.drain(20).ticks);
     auto w = timing.drain(19);
     assert(w.ticks == 2 && w.over_budget == 1 && w.elapsed_ns == 30 && w.budget_ns == 40);
@@ -24,16 +24,18 @@ static void test_tick_measurements() {
     assert(w.late_cpu_samples == 1 && w.late_cpu_over_budget == 0);
     assert(w.late_cpu_ns == 12 && w.late_off_cpu_ns == 10);
     assert(w.pacing_samples == 2 && w.pacing_to_tick_ns == 40);
+    assert(w.pacing_cpu_samples == 2 && w.pacing_cpu_ns == 9 && w.pacing_cpu_elapsed_ns == 40);
     assert(!timing.drain(19).ticks);
 
     timing.select(19);
     assert(timing.selection() == first);
     // A drain preserves the previous start and budget. Missing engine frames
     // are excluded from gap counts. An invalid CPU clock cannot alter wall statistics.
-    timing.record(first, 42, 0, 161, 5, 40, -1, true, -1);
+    timing.record(first, 42, 0, 161, 5, 40, -1, true, -1, 3);
     timing.record(first, 44, 300, 200, 17, 35, 18, true, 18);
     w = timing.drain(19);
     assert(w.ticks == 2 && !w.cpu_samples && !w.pacing_samples);
+    assert(!w.pacing_cpu_samples && !w.pacing_cpu_ns && !w.pacing_cpu_elapsed_ns);
     assert(w.runqueue_attempts == 2 && !w.runqueue_samples && !w.runqueue_wait_ns);
     assert(w.gap_samples == 1 && w.long_gaps == 1 && w.max_gap_ns == 31);
 
@@ -43,9 +45,10 @@ static void test_tick_measurements() {
     const auto second = timing.selection();
     assert(second != first && !timing.drain(19).ticks);
     timing.record(first, 45, 220, 230, 9, 20, 6);
-    timing.record(second, 46, 240, 260, 9, 15, 6);
+    timing.record(second, 46, 240, 260, 9, 15, 6, false, -1, 21);
     w = timing.drain(19);
     assert(w.ticks == 1 && !w.gap_samples && w.cpu_ns == 6);
+    assert(!w.pacing_cpu_samples && w.pacing_samples == 1);
     assert(!w.late_cpu_samples && !w.late_cpu_ns && !w.late_off_cpu_ns);
 
     // Equal to budget is on time. A missing or impossible CPU clock must
