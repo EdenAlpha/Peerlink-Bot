@@ -11,6 +11,21 @@ internal class MatchMedia(
     private val later: (Long, () -> Unit) -> Unit,
     private val record: (String) -> Unit,
 ) {
+    companion object {
+        fun preflight(mask: Int, timing: Boolean, record: (String) -> Unit): Boolean {
+            val audio = if (mask < 0) 0 else mask and 255
+            val video = if (mask < 0) 0 else (mask ushr 8) and 255
+            val reason = when {
+                mask < 0 -> "room_not_bound"
+                audio != 10 && video != 4 -> "missing_symbols"
+                !timing -> "timing_unavailable"
+                else -> "ready"
+            }
+            record("BOT_MEDIA status=preflight audio=$audio/10 video=$video/4 result=$reason")
+            return reason == "ready"
+        }
+    }
+
     private data class Point(val ms: Long, val frame: Long, val cpu: Long)
     private data class Block(
         val ms: Long = 0, val frames: Long = 0, val cpu: Long = 0, val ticks: Long = 0, val late: Long = 0,
@@ -112,15 +127,20 @@ internal class MatchMedia(
     private fun trim(now: Long): Boolean {
         val state = call(true)
         if (state < 0 || state and 6 == 0) {
-            finish("media_unavailable")
+            finish(when (state) {
+                -1 -> "room_not_bound"
+                -2 -> "media_control_failed"
+                else -> "media_not_initialized"
+            })
             return false
         }
         val requests = (state ushr 8) and 255
         val freed = (state ushr 16) and 255
         val earlierSkip = state and 1 != 0
         if (freed > 0 || earlierSkip) ++usefulReadings
-        if (freed > voiceFree || earlierSkip != video) {
-            log("status=observed withoutVoice=$freed requested=$requests videoThresholdAdjusted=$earlierSkip")
+        if (block.ms == 0L || freed > voiceFree || earlierSkip != video) {
+            log("status=observed audioReady=${state and 2 != 0} videoReady=${state and 4 != 0} " +
+                "withoutVoice=$freed requested=$requests videoThresholdAdjusted=$earlierSkip")
         }
         voiceFree = maxOf(voiceFree,freed)
         video = earlierSkip

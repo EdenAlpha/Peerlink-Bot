@@ -4,6 +4,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MatchMediaTest {
+    @Test fun preflightDistinguishesAnUnboundRoomFromAnIncompleteOrReadyBackend() {
+        val messages=mutableListOf<String>()
+        fun ready(mask:Int,timing:Boolean=true)=MatchMedia.preflight(mask,timing,messages::add)
+        assertFalse(ready(-1))
+        assertTrue(messages.last().endsWith("room_not_bound"))
+        assertFalse(ready(9 or (3 shl 8)))
+        assertTrue(messages.last().endsWith("missing_symbols"))
+        assertFalse(ready(10 or (4 shl 8),false))
+        assertTrue(messages.last().endsWith("timing_unavailable"))
+        assertTrue(ready(10))
+        assertTrue(ready(4 shl 8))
+        assertTrue(ready(10 or (4 shl 8)))
+        assertTrue(messages.last().endsWith("audio=10/10 video=4/4 result=ready"))
+    }
     private class Room {
         var ms=0L
         var cpu=0L

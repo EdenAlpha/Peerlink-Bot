@@ -11,6 +11,8 @@ Trim trim;
 Audio audio;
 Video video;
 bool bound = false;
+int audioBindings = 0;
+int videoBindings = 0;
 
 template<typename T>
 T symbol(void* library, void* image, const char* name) {
@@ -43,7 +45,19 @@ void peerlink_prepare_bot_media(void* library, void* image) {
     BIND(video.threshold,criMana_GetDecodeSkipThresholdFactor);
     BIND(video.setThreshold,criMana_SetDecodeSkipThresholdFactor);
 #undef BIND
+    audioBindings = !!audio.ready + !!audio.enumerate + !!audio.last + !!audio.status +
+        !!audio.elapsed + !!audio.voice + !!audio.readVolume + !!audio.readMode +
+        !!audio.setVolume + !!audio.setMode;
+    videoBindings = !!video.ready + !!video.skipEnabled + !!video.threshold + !!video.setThreshold;
     bound = true;
+}
+
+// A read-only preflight for the room. No middleware call is made here.
+extern "C" JNIEXPORT jint JNICALL
+Java_com_peerlink_app_bot_EngineRuntime_nativeBotMediaBindings(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lock(gate);
+    if (!bound || peerlink_engine_version()!=PEERLINK_ENGINE_1120) return -1;
+    return audioBindings | (videoBindings << 8);
 }
 
 extern "C" JNIEXPORT jint JNICALL
@@ -52,7 +66,7 @@ Java_com_peerlink_app_bot_EngineRuntime_nativeBotMedia(JNIEnv*, jobject, jboolea
     if (!bound || peerlink_engine_version()!=PEERLINK_ENGINE_1120) return active ? -1 : 0;
     if (!active) return trim.release(audio,video) ? 0 : -1;
     const auto s = trim.sample(audio,video);
-    if (s.failed) return -1;
+    if (s.failed) return -2;
     return s.earlierSkip | (s.audioAvailable << 1) | (s.videoAvailable << 2) |
         (s.voiceRequests << 8) | (s.withoutVoice << 16);
 }

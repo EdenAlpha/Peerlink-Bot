@@ -2589,16 +2589,22 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeBuildBlock
 }
 
 #ifdef PEERLINK_ENGINE_LAB
-// These entry points exist only in the isolated engine test build.
+// Both the normal room and the instrumentation test must finish the same
+// initialization. The original engine is pinned for this process lifetime.
+static jlong load_updated_engine(JNIEnv* env, jobject self, jstring path) {
+    if (g_base) {
+        if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return 0;
+    } else {
+        if (!Java_com_peerlink_app_bot_EngineRuntime_nativeLoad(env, self, path)) return 0;
+        g_engine_version.store(PEERLINK_ENGINE_1120, std::memory_order_relaxed);
+    }
+    peerlink_prepare_bot_media(g_bot_library, reinterpret_cast<void*>(g_base));
+    return static_cast<jlong>(g_base);
+}
+
 JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labLoad(
         JNIEnv *env, jobject self, jstring path) {
-    if (g_base) return 0;
-    const jlong base = Java_com_peerlink_app_bot_EngineRuntime_nativeLoad(env, self, path);
-    if (base) {
-        g_engine_version.store(PEERLINK_ENGINE_1120, std::memory_order_relaxed);
-        peerlink_prepare_bot_media(g_bot_library, reinterpret_cast<void*>(g_base));
-    }
-    return base;
+    return g_base ? 0 : load_updated_engine(env, self, path);
 }
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labEnableHeadless(
@@ -2726,10 +2732,7 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_l
 // These wrappers are only compiled into the isolated engine-lab build.
 JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeLoadUpdatedLab(
         JNIEnv *env, jobject self, jstring path) {
-    if (g_base) return peerlink_engine_version() == PEERLINK_ENGINE_1120 ? static_cast<jlong>(g_base) : 0;
-    const jlong base = Java_com_peerlink_app_bot_EngineRuntime_nativeLoad(env, self, path);
-    if (base) g_engine_version.store(PEERLINK_ENGINE_1120, std::memory_order_relaxed);
-    return base;
+    return load_updated_engine(env, self, path);
 }
 
 static bool matches_updated_database_lab(uint32_t expected_players) {

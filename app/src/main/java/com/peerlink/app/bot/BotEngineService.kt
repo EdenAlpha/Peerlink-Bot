@@ -287,7 +287,11 @@ class BotEngineService : Service() {
                     if (EngineRuntime.gameplayTimingAvailable) EngineRuntime.nativeSetHiddenPitchPlay(false)
                     reduceBackgroundWork = !detailedChecks && args.getBoolean("reduceBackgroundWork")
                     media?.close()
-                    media = if (args.getBoolean("trimMedia") && EngineRuntime.gameplayTimingAvailable) {
+                    val mediaReady = if (args.getBoolean("trimMedia")) {
+                        val bindings = runCatching { EngineRuntime.nativeBotMediaBindings() }.getOrDefault(-1)
+                        MatchMedia.preflight(bindings, EngineRuntime.gameplayTimingAvailable, EngineRuntime::journal)
+                    } else false
+                    media = if (mediaReady) {
                         val timer = Handler(Looper.getMainLooper())
                         MatchMedia(EngineRuntime::nativeBotMedia, SystemClock::elapsedRealtime,
                             { delay, callback -> timer.postDelayed({ callback() }, delay) }, EngineRuntime::journal)
