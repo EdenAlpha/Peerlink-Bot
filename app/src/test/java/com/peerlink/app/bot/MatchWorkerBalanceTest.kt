@@ -131,7 +131,15 @@ class MatchWorkerBalanceTest {
         b.engine.playing(0)
         assertFalse(b.activeNow)
         b.token = b.engine.playing(123)
-        repeat(13) { b.add() }
+        // Ten seconds of cooldown and a second busy sample start a new trial.
+        // A further two unimproved samples would correctly end it.
+        repeat(10) { b.add() }
+        assertFalse(b.activeNow)
+        b.add()
+        assertEquals(2,b.attempts)
+        assertTrue(b.activeNow)
+        repeat(2) { b.add(wait=100,late=8) }
+        assertTrue(b.log.any { "status=review improved=true" in it })
         assertTrue(b.activeNow)
         b.advanceTimer()
         assertTrue(b.activeNow)
