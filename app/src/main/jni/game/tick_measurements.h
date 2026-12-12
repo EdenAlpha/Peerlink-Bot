@@ -19,6 +19,8 @@ struct TickWindow {
     uint32_t pacing_cpu_samples = 0;
     int64_t pacing_cpu_ns = 0, pacing_cpu_elapsed_ns = 0;
     int64_t runqueue_wait_ns = 0, runqueue_sampled_elapsed_ns = 0;
+    uint32_t late_queue_samples = 0;
+    int64_t late_queue_cpu_ns = 0, late_queue_wait_ns = 0, late_queue_other_ns = 0;
 };
 
 // One selected engine thread produces these measurements. A sampler drains
@@ -63,6 +65,15 @@ public:
             ++w.runqueue_samples;
             w.runqueue_wait_ns += wait;
             w.runqueue_sampled_elapsed_ns += elapsed;
+            // Use only the same late ticks for all three buckets. A delayed
+            // procfs read can straddle a context switch outside this interval.
+            // Drop inconsistent samples instead of clamping the residual.
+            if (elapsed > budget && cpu >= 0 && cpu <= elapsed && wait <= elapsed - cpu) {
+                ++w.late_queue_samples;
+                w.late_queue_cpu_ns += cpu;
+                w.late_queue_wait_ns += wait;
+                w.late_queue_other_ns += elapsed - cpu - wait;
+            }
         }
         if (pacing > 0 && start >= pacing) {
             ++w.pacing_samples;

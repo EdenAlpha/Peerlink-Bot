@@ -464,6 +464,7 @@ class MainActivity : AppCompatActivity(), NsdDiscovery.NsdCallback {
                                             appendLine("App: ${com.peerlink.app.BuildConfig.VERSION_NAME} " +
                                                 "(${com.peerlink.app.BuildConfig.VERSION_CODE})")
                                             appendLine("Source: ${com.peerlink.app.BuildConfig.SOURCE_COMMIT}")
+                                            appendLine("Export power ${com.peerlink.app.bot.MatchPower.read(this@MainActivity)}")
                                             appendLine(
                                                 "Created: " + java.text.SimpleDateFormat(
                                                     "yyyy-MM-dd HH:mm:ss", java.util.Locale.US

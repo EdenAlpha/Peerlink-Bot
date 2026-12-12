@@ -1228,19 +1228,18 @@ private fun SettingsPage(
                         MatchWork.setReduced(ctx, it)
                     }
                     HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
-                    PrimeSwitchRow("Trim bot audio and video", "Experimental. Compare CPU use with and without lighter media processing during play. Applies from the next room. Pauses worker balancing.", trimBotMedia) {
+                    PrimeSwitchRow("Trim bot audio and video", "Experimental. Compare CPU use with and without lighter media processing during play. Applies from the next room.", trimBotMedia) {
                         trimBotMedia = it
                         MatchWork.setTrimMedia(ctx, it)
                     }
                     HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
-                    if (trimBotMedia) {
-                        Text("Worker balancing is paused for this comparison.", color = PL.muted, fontSize = 12.sp,
+                    PrimeSwitchRow("Balance bot workers", "Experimental. When play falls behind, try matching eight workers to the match thread’s priority. Reverts if timing fails to improve.", balanceWorkers) {
+                        balanceWorkers = it
+                        MatchWork.setBalance(ctx, it)
+                    }
+                    if (trimBotMedia && balanceWorkers) {
+                        Text("Worker balancing can start once PeerLink switches the media settings back after an unsuccessful test.", color = PL.muted, fontSize = 12.sp,
                             modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp))
-                    } else {
-                        PrimeSwitchRow("Balance bot workers", "Experimental. When play falls behind, give eight busy workers the same priority as the match thread. Reverts if timing fails to improve. Applies from the next room.", balanceWorkers) {
-                            balanceWorkers = it
-                            MatchWork.setBalance(ctx, it)
-                        }
                     }
                     HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
                     if (sustainedMatchSupported) {

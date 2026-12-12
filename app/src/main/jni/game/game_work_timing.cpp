@@ -167,14 +167,17 @@ void peerlink_observe_game_tick(uintptr_t engine, uint32_t idle, GameTick tick, 
     }
     budget = {};
     const int before_errno = errno;
-    // At most one actual tick per second in an explicitly detailed room.
-    // Open and close on this thread, so a restarted engine cannot reuse a stale TID.
-    thread_local int64_t last_queue_sample_ns = 0;
-    const bool check_queue = observe && sample_runqueue.load(std::memory_order_relaxed) &&
-        timing_sample.pacing_start_ns - last_queue_sample_ns >= 1'000'000'000;
+    // Sample only the bot's own thread. An uneven interval avoids locking
+    // onto one phase of the match. Ordinary rooms need no system-wide scan.
+    thread_local int64_t next_queue_ns = 0;
+    const bool check_queue = observe && timing_sample.pacing_start_ns >= next_queue_ns &&
+        (sample_runqueue.load(std::memory_order_relaxed) ||
+         (timing == &kTiming1120 && skip_live_pitch.load(std::memory_order_relaxed)));
     int queue_fd = -1;
+    const auto probe_start = check_queue ? read_clock_ns(CLOCK_MONOTONIC) : 0;
     if (check_queue) {
-        last_queue_sample_ns = timing_sample.pacing_start_ns;
+        next_queue_ns = timing_sample.pacing_start_ns + 200'000'000 +
+            static_cast<int64_t>(timing_sample.frame % 7) * 11'000'000;
         queue_fd = open("/proc/thread-self/schedstat", O_RDONLY | O_CLOEXEC);
     }
     const int64_t queue_before = read_runqueue_ns(queue_fd);
@@ -187,11 +190,22 @@ void peerlink_observe_game_tick(uintptr_t engine, uint32_t idle, GameTick tick, 
     const auto end = read_clock_ns(CLOCK_MONOTONIC);
     const int64_t queue_after = read_runqueue_ns(queue_fd);
     if (queue_fd >= 0) close(queue_fd);
+    bool valid_probe = false;
+    if (check_queue) {
+        const auto probe_end = read_clock_ns(CLOCK_MONOTONIC);
+        valid_probe = queue_before >= 0 && queue_after >= queue_before && probe_start > 0 &&
+            probe_end >= end && start >= probe_start && start - probe_start <= 250'000 &&
+            probe_end - end <= 250'000;
+        if (!valid_probe) {
+            // Do not keep probing at frame cadence on unsupported or slow kernels.
+            next_queue_ns = end + 15'000'000'000LL;
+        }
+    }
     if (start > 0 && end > start) {
         if (hint) work.publish(timing_sample.selection, {start, end - start, timing_sample.nanoseconds});
         if (observe) measurements.record(timing_sample.observation, timing_sample.frame, timing_sample.pacing_start_ns,
             start, end - start, timing_sample.nanoseconds, cpu_start && cpu_end >= cpu_start ? cpu_end - cpu_start : -1,
-            check_queue, queue_before >= 0 && queue_after >= queue_before ? queue_after - queue_before : -1,
+            check_queue, valid_probe ? queue_after - queue_before : -1,
             timing_sample.pacing_cpu_start_ns > 0 && cpu_start >= timing_sample.pacing_cpu_start_ns
                 ? cpu_start - timing_sample.pacing_cpu_start_ns : -1);
     }
@@ -316,21 +330,25 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_peerlink_app_bot_EngineRuntime_nat
         JNIEnv *env, jobject, jint tid) {
     const auto w = measurements.drain(tid > 0 ? static_cast<uint32_t>(tid) : 0);
     if (!w.ticks) return nullptr;
-    char line[1024];
+    char line[1280];
     std::snprintf(line, sizeof(line), "ticks=%u overBudget=%u tickWallUs=%" PRId64
         " tickBudgetUs=%" PRId64 " maxTickUs=%" PRId64 " cpuTicks=%u tickCpuUs=%" PRId64
         " tickOffCpuUs=%" PRId64 " gapSamples=%u startGapsOver1p5Budget=%u maxStartGapUs=%" PRId64
         " pacingSamples=%u pacingToTickUs=%" PRId64 " queueAttempts=%u queueTicks=%u"
         " queueSampledWallUs=%" PRId64 " tickRunnableWaitUs=%" PRId64
         " lateCpuTicks=%u lateCpuOverBudget=%u lateCpuUs=%" PRId64 " lateOffCpuUs=%" PRId64
-        " pacingCpuTicks=%u pacingCpuUs=%" PRId64 " pacingSampledWallUs=%" PRId64,
+        " pacingCpuTicks=%u pacingCpuUs=%" PRId64 " pacingSampledWallUs=%" PRId64
+        " lateQueueTicks=%u lateQueueCpuUs=%" PRId64 " lateQueueWaitUs=%" PRId64
+        " lateQueueOtherUs=%" PRId64,
         w.ticks, w.over_budget, w.elapsed_ns / 1000,
         w.budget_ns / 1000, w.max_elapsed_ns / 1000, w.cpu_samples, w.cpu_ns / 1000,
         (w.cpu_sampled_elapsed_ns - w.cpu_ns) / 1000, w.gap_samples, w.long_gaps, w.max_gap_ns / 1000,
         w.pacing_samples, w.pacing_to_tick_ns / 1000, w.runqueue_attempts, w.runqueue_samples,
         w.runqueue_sampled_elapsed_ns / 1000, w.runqueue_wait_ns / 1000,
         w.late_cpu_samples, w.late_cpu_over_budget, w.late_cpu_ns / 1000, w.late_off_cpu_ns / 1000,
-        w.pacing_cpu_samples, w.pacing_cpu_ns / 1000, w.pacing_cpu_elapsed_ns / 1000);
+        w.pacing_cpu_samples, w.pacing_cpu_ns / 1000, w.pacing_cpu_elapsed_ns / 1000,
+        w.late_queue_samples, w.late_queue_cpu_ns / 1000, w.late_queue_wait_ns / 1000,
+        w.late_queue_other_ns / 1000);
     return env->NewStringUTF(line);
 }
 

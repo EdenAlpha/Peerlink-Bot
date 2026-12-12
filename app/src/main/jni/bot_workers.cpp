@@ -1,3 +1,4 @@
+#include "bot_cpu_snapshot.h"
 #include <jni.h>
 #include <mutex>
 #include "bot_workers.h"
@@ -79,4 +80,14 @@ extern "C" JNIEXPORT jboolean JNICALL
 Java_com_peerlink_app_bot_LocalBotWorkers_restore(JNIEnv *, jobject) {
     const std::lock_guard<std::mutex> lock(guard);
     return pool.restore();
+}
+
+extern "C" JNIEXPORT jlongArray JNICALL
+Java_com_peerlink_app_bot_EngineRuntime_nativeBotCpuSnapshot(JNIEnv *env, jobject, jint tid) {
+    jlong result[2 + peerlink::cost::max_tasks * 4];
+    const int size = peerlink::cost::snapshot(result,tid);
+    if (!size) return nullptr;
+    jlongArray data = env->NewLongArray(size);
+    if (data) env->SetLongArrayRegion(data,0,size,result);
+    return data;
 }

@@ -379,7 +379,7 @@ object EngineHost {
             val trimMedia = privateBot && MatchWork.trimMedia(owner)
             putBoolean("trimMedia", trimMedia)
             // Avoid a simultaneous change to CPU weights during the media comparison.
-            putBoolean("balanceWorkers", privateBot && !trimMedia && MatchWork.balance(owner))
+            putBoolean("balanceWorkers", privateBot && MatchWork.balance(owner))
             putBoolean("skipPitch", installation.versionName == GameDatabaseSchema.CURRENT_VERSION && BotRendering.skipPitch(owner))
             putLong("peer", peer); putLong("gameId", gameId); putString("sid", sid)
             putString("keyword", GateCodec.sKeyword(protocol.clientVersion, protocol.build)); putByteArray("squad", squad)

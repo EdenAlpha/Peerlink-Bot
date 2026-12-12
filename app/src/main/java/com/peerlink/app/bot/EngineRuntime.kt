@@ -607,6 +607,7 @@ internal object EngineRuntime {
     private external fun nativeVerifyUpdatedDatabaseLab(base: Long, expectedPlayers: Int): Boolean
     private external fun nativeInstallGameplayTiming(base: Long): Boolean
     external fun nativeRoomWaiting(alone: Boolean, retiring: Boolean)
+    external fun nativeBotCpuSnapshot(tid: Int): LongArray?
     external fun nativeSelectTickThread(tid: Int, sampleRunQueue: Boolean)
     external fun nativeDrainTickTiming(tid: Int): String?
     external fun nativeSetHiddenPitchPlay(active: Boolean)

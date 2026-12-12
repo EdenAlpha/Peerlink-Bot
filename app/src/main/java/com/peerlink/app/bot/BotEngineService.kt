@@ -97,6 +97,7 @@ class BotEngineService : Service() {
     private val gameThreadWait = GameThreadWait()
     private val deadlineWatch = MatchDeadlineWatch()
     private val botThreadCpu = BotThreadCpu()
+    private val cpuSlices = BotCpuSlices(EngineRuntime::nativeBotCpuSnapshot)
     private val schedulerReader = TaskCounterReader()
     private var nextNativeSample = 0L
     private val startupSamples = StartupDiagnosticSchedule()
@@ -297,7 +298,7 @@ class BotEngineService : Service() {
                             { delay, callback -> timer.postDelayed({ callback() }, delay) }, EngineRuntime::journal)
                     } else null
                     balance?.close()
-                    balance = if (media == null && args.getBoolean("balanceWorkers") && EngineRuntime.gameplayTimingAvailable) {
+                    balance = if (args.getBoolean("balanceWorkers") && EngineRuntime.gameplayTimingAvailable) {
                         val watchdog = Handler(Looper.getMainLooper())
                         MatchWorkerBalance(LocalBotWorkers, SystemClock::elapsedRealtime,
                             { delayMs, callback -> check(watchdog.postDelayed({ callback() }, delayMs)) },
@@ -407,9 +408,11 @@ class BotEngineService : Service() {
         val needsMatchCpu = state.needsMatchCpu(enteredGameplay, matchEnded)
         val trial = balance
         val playable = needsMatchCpu && enteredGameplay && state.canTestPass && !state.matchAtBreak
-        val trialToken = trial?.playing(if (playable) tid.toInt() else 0)
         val mediaTrial = media
         val mediaToken = mediaTrial?.playing(if (playable && state.connected) tid.toInt() else 0)
+        val trialToken = trial?.playing(
+            if (playable && state.connected && mediaTrial?.releasedForWorkers() != false) tid.toInt() else 0
+        )
         matchPriority.update(if (needsMatchCpu) tid.toInt() else 0, now)
         if (EngineRuntime.gameplayTimingAvailable) {
             val needsHints = state.needsMatchHints(enteredGameplay, matchEnded)
@@ -480,7 +483,8 @@ class BotEngineService : Service() {
                         EngineRuntime.journal("BOT_CPU_POLICY tid=$tid sampledBootMs=$started frame=${state.commandFrame} " +
                             "nice=$nice oomAdj=${field(File("/proc/self/oom_score_adj"))} " +
                             "cpuset=${field(File(task, "cpuset"))} cgroups=${field(File(task, "cgroup"))} " +
-                            "allowedCpus=${allowed ?: "unknown"} thermalStatus=${thermal ?: "unknown"} inPlay=$inPlay")
+                            "allowedCpus=${allowed ?: "unknown"} thermalStatus=${thermal ?: "unknown"} inPlay=$inPlay " +
+                            MatchPower.read(this))
                         if (triggerPending) {
                             // Field 3 follows the parenthesized name. These are thread-local lifetime counters.
                             val stat = runCatching { File(task, "stat").readText().substringAfterLast(") ")
@@ -508,6 +512,11 @@ class BotEngineService : Service() {
                     // Reading every thread can take over a second under contention.
                     // Keep the per-thread scan with the requested detailed recording.
                     if (sampleThreadCpu) botThreadCpu.sample(state.commandFrame, tid.toInt())?.let(EngineRuntime::journal)
+                    else if (skipPitch && !detailedMemory) {
+                        cpuSlices.sample(started, state.commandFrame, processCpuMs, tid.toInt(),
+                            inPlay && playable && SystemClock.elapsedRealtime() - started < 100L)
+                            ?.let(EngineRuntime::journal)
+                    }
                 }
                 if (sampleMemory) {
                     // Keep page-table walks out of normal team loading on low-RAM phones.

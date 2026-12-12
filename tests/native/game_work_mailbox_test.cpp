@@ -23,6 +23,20 @@ static void test_tick_measurements() {
     assert(w.runqueue_samples == 1 && w.runqueue_attempts == 1 && w.runqueue_wait_ns == 1 && w.runqueue_sampled_elapsed_ns == 8);
     assert(w.late_cpu_samples == 1 && w.late_cpu_over_budget == 0);
     assert(w.late_cpu_ns == 12 && w.late_off_cpu_ns == 10);
+    assert(!w.late_queue_samples); // the only sampled tick was on time
+    peerlink::TickMeasurements split;
+    split.select(91);
+    for (auto wait : {6, 10, 11, -1}) {
+        split.record(split.selection(), 50, 100, 200, 22, 20, 12, true, wait);
+    }
+    split.record(split.selection(), 51, 200, 300, 22, 20, -1, true, 5);
+    split.record(split.selection(), 52, 300, 400, 22, 20, 12, false, 5);
+    split.record(split.selection(), 53, 400, 500, 20, 20, 12, true, 5);
+    auto sample = split.drain(91);
+    assert(sample.late_queue_samples == 2);
+    assert(sample.late_queue_cpu_ns == 24 && sample.late_queue_wait_ns == 16);
+    assert(sample.late_queue_other_ns == 4);
+    assert(split.drain(91).late_queue_samples == 0);
     assert(w.pacing_samples == 2 && w.pacing_to_tick_ns == 40);
     assert(w.pacing_cpu_samples == 2 && w.pacing_cpu_ns == 9 && w.pacing_cpu_elapsed_ns == 40);
     assert(!timing.drain(19).ticks);

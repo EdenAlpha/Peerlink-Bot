@@ -56,6 +56,35 @@ class MatchMediaTest {
         }
     }
 
+    @Test fun unsuccessfulFirstPairRestoresBeforeWorkerTrialAndNeverRepeats() {
+        val r = Room()
+        r.start()
+        assertFalse(r.trial.releasedForWorkers())
+        repeat(8) { r.next(cost = 2240) }
+        assertTrue(r.logs.any { "first_pair_no_gain" in it })
+        assertTrue(r.trial.releasedForWorkers())
+        repeat(30) { r.next() }
+        assertFalse(r.active)
+        assertEquals(1, r.changes)
+    }
+
+    @Test fun noWorkerTrialDuringComparisonOrAfterFailedRestore() {
+        val r = Room()
+        r.start()
+        repeat(8) { r.next(cost = 1800) }
+        assertFalse(r.active)
+        assertFalse(r.trial.releasedForWorkers())
+        repeat(8) { r.next() }
+        r.failRestore = true
+        repeat(8) { r.next(cost = 2150) }
+        assertFalse(r.trial.releasedForWorkers())
+        r.failRestore = false
+        r.fireTimer()
+        r.fireTimer()
+        r.fireTimer()
+        assertTrue(r.trial.releasedForWorkers())
+    }
+
     @Test fun keepsOnlyRepeatedSavingsThenStopsWhenTheBenefitIsLost() {
         val r=Room()
         r.start()

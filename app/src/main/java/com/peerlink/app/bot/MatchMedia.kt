@@ -49,6 +49,11 @@ internal class MatchMedia(
     private var enabled = false
     private var pending = false
     private var closed = false
+    private var finished = false
+
+    // Only a terminal result can release the worker trial. A pause, the
+    // second baseline or an unverified restore must never release it.
+    @Synchronized fun releasedForWorkers() = finished && !enabled && !pending
     private var deadline = 0L
     private var timer = 0L
     private var attempts = 0
@@ -108,6 +113,7 @@ internal class MatchMedia(
         closed = true
         log("status=stopped reason=$reason")
         interrupt(reason)
+        finished = true
     }
     private fun watch(id: Long, delay: Long, retries: Int = 0) {
         later(delay) {
@@ -217,6 +223,13 @@ internal class MatchMedia(
         if (usefulReadings < 2) return finish("no_confirmed_change")
         usefulReadings = 0
         if (comparisons == 0) {
+            // Both pairs have to improve independently. Once this pair
+            // fails there is no possible second result that can pass.
+            if (!current.improves(baseline)) {
+                log("status=comparison keep=false pairs=1 offCpuMs=${baseline.cpu} onCpuMs=${current.cpu} " +
+                    "offCommands=${baseline.frames} onCommands=${current.frames}")
+                return finish("first_pair_no_gain")
+            }
             firstBaseline = baseline
             firstTrim = current
             comparisons = 1
