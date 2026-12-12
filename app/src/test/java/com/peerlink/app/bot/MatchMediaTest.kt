@@ -80,7 +80,34 @@ class MatchMediaTest {
             r.start()
             repeat(2){bad(r)}
             assertFalse(r.active)
-            assertTrue(r.logs.any { "reason=regression" in it })
+            assertTrue(r.logs.any { "status=early_stop" in it })
+        }
+    }
+    @Test fun timingSwingAllowsOneFreshComparisonAfterAStableBaselineOnly() {
+        val r=Room()
+        r.start()
+        repeat(2) {r.next(cost=1800,late=19)}
+        assertFalse(r.active)
+        assertTrue(r.logs.any { "reason=timing_swing" in it })
+        repeat(15) {r.next()}
+        repeat(4) {r.next(steps=43)}
+        repeat(4) {r.next()}
+        assertFalse(r.active)
+        repeat(4) {r.next()}
+        assertTrue(r.active)
+        repeat(2) {r.next(cost=1800,late=19)}
+        repeat(45) {r.next()}
+        assertFalse(r.active)
+        assertEquals(2,r.changes)
+    }
+    @Test fun moreCPUOrSlowerCommandsRuleOutATimingRetry() {
+        for (bad in listOf<(Room)->Unit>({it.next(cost=2600)},{it.next(commands=21)})) {
+            val r=Room()
+            r.start()
+            repeat(2){bad(r)}
+            repeat(45){r.next()}
+            assertFalse(r.active)
+            assertEquals(1,r.changes)
         }
     }
     @Test fun stopsIfNoActualMediaChangeCanBeVerified() {

@@ -37,6 +37,8 @@ internal class MatchMedia(
     private var deadline = 0L
     private var timer = 0L
     private var attempts = 0
+    private var retryAfter = 0L
+    private var settling: Block? = null
     private var comparisons = 0
     private var prior: Point? = null
     private var block = Block()
@@ -69,6 +71,7 @@ internal class MatchMedia(
     }
     private fun interrupt(reason: String) {
         prior = null
+        settling = null
         block = Block()
         baseline = Block()
         firstTrim = Block()
@@ -139,6 +142,7 @@ internal class MatchMedia(
         if (closed || token != generation || tid <= 0 || tid != activeTid) return
         if (!live || clock()-now !in 0L..400L || timing == null) return interrupt("invalid_sample")
         if (enabled && now >= deadline) return finish("sample_timeout")
+        if (now < retryAfter) return
         val last = prior
         prior = Point(now,frame,cpu)
         if (last == null) return
@@ -152,8 +156,34 @@ internal class MatchMedia(
         if (interval.commandsPerMs < .020) return interrupt("slow_or_stopped")
         block += interval
         if (enabled) {
-            if (block.ms >= 2_000 && block.worse(baseline)) return finish("regression")
+            if (block.ms >= 2_000 && block.worse(baseline)) {
+                log("status=early_stop ${block.describe()}")
+                // Ordinary play can swing between two very different tick
+                // rates. Always undo immediately. Allow one new baseline for
+                // a timing swing alone, never for a CPU/command regression.
+                if (comparisons == 0 && retryAfter == 0L &&
+                    block.commandsPerMs >= baseline.commandsPerMs * .95 &&
+                    block.cpuPerCommand <= baseline.cpuPerCommand) {
+                    retryAfter = now + 15_000
+                    interrupt("timing_swing")
+                    return
+                }
+                return finish("regression")
+            }
             if (!trim(now)) return
+        } else if (retryAfter > 0L && comparisons == 0) {
+            // After a noisy opening require two consistent, non-overlapping
+            // four-second baseline readings before retrying.
+            if (block.ms < 4_000) return
+            val first = settling
+            val second = block
+            settling = second
+            block = Block()
+            if (first == null || second.stepsPerMs/first.stepsPerMs !in .92..1.08 ||
+                second.commandsPerMs/first.commandsPerMs !in .95..1.05 ||
+                kotlin.math.abs(second.misses-first.misses) > .06) return
+            block = first + second
+            settling = null
         }
         if (block.ms < 8_000) return
         val current = block
