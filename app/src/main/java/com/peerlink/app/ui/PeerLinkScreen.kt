@@ -1150,6 +1150,7 @@ private fun SettingsPage(
     var skipBotPitch by remember { mutableStateOf(BotRendering.skipPitch(ctx)) }
     var reducedMatchWork by remember(ctx) { mutableStateOf(MatchWork.reduced(ctx)) }
     var balanceWorkers by remember(ctx) { mutableStateOf(MatchWork.balance(ctx)) }
+    var trimBotMedia by remember(ctx) { mutableStateOf(MatchWork.trimMedia(ctx)) }
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(owner) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -1227,9 +1228,19 @@ private fun SettingsPage(
                         MatchWork.setReduced(ctx, it)
                     }
                     HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
-                    PrimeSwitchRow("Balance bot workers", "Experimental. When play falls behind, give eight busy workers the same priority as the match thread. Reverts if timing fails to improve. Applies from the next room.", balanceWorkers) {
-                        balanceWorkers = it
-                        MatchWork.setBalance(ctx, it)
+                    PrimeSwitchRow("Trim bot audio and video", "Experimental. Compare CPU use with and without lighter media processing during play. Applies from the next room. Pauses worker balancing.", trimBotMedia) {
+                        trimBotMedia = it
+                        MatchWork.setTrimMedia(ctx, it)
+                    }
+                    HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
+                    if (trimBotMedia) {
+                        Text("Worker balancing is paused for this comparison.", color = PL.muted, fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp))
+                    } else {
+                        PrimeSwitchRow("Balance bot workers", "Experimental. When play falls behind, give eight busy workers the same priority as the match thread. Reverts if timing fails to improve. Applies from the next room.", balanceWorkers) {
+                            balanceWorkers = it
+                            MatchWork.setBalance(ctx, it)
+                        }
                     }
                     HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
                     if (sustainedMatchSupported) {

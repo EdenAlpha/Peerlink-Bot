@@ -44,6 +44,7 @@ add_library(peerlinkbackend SHARED
         ferry_send.cpp
         engine_host.cpp
         bot_workers.cpp
+        bot_media.cpp
         game/squad_input.c
         game/database_input.c
         game/online_inputs.c

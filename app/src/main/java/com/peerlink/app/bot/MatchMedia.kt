@@ -1,0 +1,190 @@
+package com.peerlink.app.bot
+
+/**
+ * Compare total bot process CPU for comparable periods of advancing play.
+ * Reads the existing once-per-second samples. There is no work on the
+ * simulation thread and no change to its tick rate or controller.
+ */
+internal class MatchMedia(
+    private val control: (Boolean) -> Int,
+    private val clock: () -> Long,
+    private val later: (Long, () -> Unit) -> Unit,
+    private val record: (String) -> Unit,
+) {
+    private data class Point(val ms: Long, val frame: Long, val cpu: Long)
+    private data class Block(
+        val ms: Long = 0, val frames: Long = 0, val cpu: Long = 0, val ticks: Long = 0, val late: Long = 0,
+    ) {
+        operator fun plus(b: Block) = Block(ms+b.ms, frames+b.frames, cpu+b.cpu, ticks+b.ticks, late+b.late)
+        val stepsPerMs get() = ticks.toDouble()/ms
+        val commandsPerMs get() = frames.toDouble()/ms
+        val cpuPerMs get() = cpu.toDouble()/ms
+        val cpuPerCommand get() = cpu.toDouble()/frames
+        val cpuPerStep get() = cpu.toDouble()/ticks
+        val misses get() = late.toDouble()/ticks
+        fun describe() = "wallMs=$ms commands=$frames processCpuMs=$cpu ticks=$ticks late=$late"
+        fun comparable(b: Block) = commandsPerMs >= b.commandsPerMs * .95 &&
+            stepsPerMs >= b.stepsPerMs * .95 && misses <= b.misses + .03
+        fun improves(b: Block) = comparable(b) && cpuPerCommand <= b.cpuPerCommand * .97 &&
+            cpuPerStep <= b.cpuPerStep * .97 && cpuPerMs <= b.cpuPerMs * .97
+        fun worse(b: Block) = commandsPerMs < b.commandsPerMs * .85 ||
+            stepsPerMs < b.stepsPerMs * .85 || misses > b.misses + .12 ||
+            cpuPerCommand > b.cpuPerCommand * 1.15
+    }
+    private var enabled = false
+    private var pending = false
+    private var closed = false
+    private var deadline = 0L
+    private var timer = 0L
+    private var attempts = 0
+    private var comparisons = 0
+    private var prior: Point? = null
+    private var block = Block()
+    private var baseline = Block()
+    private var firstBaseline = Block()
+    private var firstTrim = Block()
+    private var usefulReadings = 0
+    private var voiceFree = 0
+    private var video = false
+    private var activeTid = 0
+    private var generation = 0L
+
+    private fun log(s: String) = record("BOT_MEDIA $s")
+    private fun call(on: Boolean) = try { control(on) }
+        catch (_: LinkageError) { -1 } catch (_: RuntimeException) { -1 }
+
+    @Synchronized fun playing(tid: Int): Long {
+        if (!closed && activeTid != tid) {
+            ++generation
+            activeTid = tid
+            interrupt("play_changed")
+        }
+        return generation
+    }
+    @Synchronized fun close() {
+        ++generation
+        activeTid = 0
+        closed = true
+        interrupt("room_end")
+    }
+    private fun interrupt(reason: String) {
+        prior = null
+        block = Block()
+        baseline = Block()
+        firstTrim = Block()
+        firstBaseline = Block()
+        comparisons = 0
+        if (enabled || pending) restore(reason)
+    }
+    private fun restore(reason: String) {
+        ++timer
+        enabled = false
+        pending = call(false) != 0
+        log("status=restore reason=$reason verified=${!pending}")
+        if (pending) {
+            closed = true
+            watch(timer, 1_000, 2)
+        }
+    }
+    private fun finish(reason: String) {
+        closed = true
+        log("status=stopped reason=$reason")
+        interrupt(reason)
+    }
+    private fun watch(id: Long, delay: Long, retries: Int = 0) {
+        later(delay) {
+            synchronized(this) {
+                if (id != timer) return@synchronized
+                if (pending && retries > 0) {
+                    pending = call(false) != 0
+                    log("status=retry verified=${!pending}")
+                    if (pending && retries > 1) watch(id,1_000,retries-1)
+                } else if (enabled) {
+                    val remaining = deadline - clock()
+                    if (remaining <= 0) finish("sample_timeout") else watch(id, remaining)
+                }
+            }
+        }
+    }
+    private fun trim(now: Long): Boolean {
+        val state = call(true)
+        if (state < 0 || state and 6 == 0) {
+            finish("media_unavailable")
+            return false
+        }
+        val requests = (state ushr 8) and 255
+        val freed = (state ushr 16) and 255
+        val earlierSkip = state and 1 != 0
+        if (freed > 0 || earlierSkip) ++usefulReadings
+        if (freed > voiceFree || earlierSkip != video) {
+            log("status=observed withoutVoice=$freed requested=$requests videoThresholdAdjusted=$earlierSkip")
+        }
+        voiceFree = maxOf(voiceFree,freed)
+        video = earlierSkip
+        deadline = now + 3_500
+        return true
+    }
+    private fun start(now: Long) {
+        if (++attempts > 5) return finish("interrupted")
+        enabled = true
+        usefulReadings = 0
+        voiceFree = 0
+        video = false
+        if (!trim(now)) return
+        watch(++timer, 3_500)
+        log("status=testing pair=${comparisons+1} attempt=$attempts")
+    }
+
+    @Synchronized fun sample(token: Long, tid: Int, now: Long, frame: Long, cpu: Long, timing: String?, live: Boolean) {
+        if (closed || token != generation || tid <= 0 || tid != activeTid) return
+        if (!live || clock()-now !in 0L..400L || timing == null) return interrupt("invalid_sample")
+        if (enabled && now >= deadline) return finish("sample_timeout")
+        val last = prior
+        prior = Point(now,frame,cpu)
+        if (last == null) return
+        val ticks = timing.substringBefore(' ').removePrefix("ticks=").toLongOrNull()
+        val late = timing.substringAfter(" overBudget=", "").substringBefore(' ').toLongOrNull()
+        val duration = now-last.ms
+        if (duration !in 500L..2_000L || frame <= last.frame || cpu <= last.cpu ||
+            ticks == null || ticks !in 10L..500L || late == null || late !in 0L..ticks)
+            return interrupt("discontinuity")
+        val interval = Block(duration,frame-last.frame,cpu-last.cpu,ticks,late)
+        if (interval.commandsPerMs < .020) return interrupt("slow_or_stopped")
+        block += interval
+        if (enabled) {
+            if (block.ms >= 2_000 && block.worse(baseline)) return finish("regression")
+            if (!trim(now)) return
+        }
+        if (block.ms < 8_000) return
+        val current = block
+        block = Block()
+        log("status=window trimmed=$enabled pair=${comparisons+1} ${current.describe()}")
+        if (!enabled) {
+            baseline = current
+            start(now)
+            return
+        }
+        if (usefulReadings < 2) return finish("no_confirmed_change")
+        usefulReadings = 0
+        if (comparisons == 0) {
+            firstBaseline = baseline
+            firstTrim = current
+            comparisons = 1
+            restore("second_baseline")
+            return
+        }
+        if (comparisons == 1) {
+            val off = firstBaseline + baseline
+            val on = firstTrim + current
+            val better = firstTrim.improves(firstBaseline) && current.improves(baseline) && on.improves(off)
+            val saved = (1000 * (1 - on.cpuPerCommand/off.cpuPerCommand)).toInt()
+            log("status=comparison keep=$better cpuPerCommandSavedPermille=$saved " +
+                "offCpuMs=${off.cpu} onCpuMs=${on.cpu} offCommands=${off.frames} onCommands=${on.frames}")
+            if (!better) return finish("no_repeatable_gain")
+            comparisons = 2
+            baseline = off
+        } else if (!current.comparable(baseline) || current.cpuPerCommand >= baseline.cpuPerCommand ||
+            current.cpuPerStep >= baseline.cpuPerStep || current.cpuPerMs >= baseline.cpuPerMs)
+            finish("gain_lost")
+    }
+}

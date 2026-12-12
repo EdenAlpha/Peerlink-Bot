@@ -1,0 +1,58 @@
+#include "bot_media.h"
+#include "game/engine_version.h"
+#include <jni.h>
+#include <mutex>
+#include <dlfcn.h>
+
+namespace {
+using namespace peerlink::media;
+std::mutex gate;
+Trim trim;
+Audio audio;
+Video video;
+bool bound = false;
+
+template<typename T>
+T symbol(void* library, void* image, const char* name) {
+    void* ptr = dlsym(library,name);
+    Dl_info info{};
+    if (!ptr || !dladdr(ptr,&info) || info.dli_fbase != image) return nullptr;
+    return reinterpret_cast<T>(ptr);
+}
+}
+
+// The host pins this exact library for the lifetime of its own bot process.
+// Do not search the entire linker namespace or open another library.
+void peerlink_prepare_bot_media(void* library, void* image) {
+    if (!library || !image || peerlink_engine_version()!=PEERLINK_ENGINE_1120) return;
+    std::lock_guard<std::mutex> lock(gate);
+    if (bound) return;
+#define BIND(field, name) field = symbol<decltype(field)>(library,image,#name)
+    BIND(audio.ready,criAtomEx_IsInitialized);
+    BIND(audio.enumerate,criAtomExPlayer_EnumeratePlayers);
+    BIND(audio.last,criAtomExPlayer_GetLastPlaybackId);
+    BIND(audio.status,criAtomExPlayback_GetStatus);
+    BIND(audio.elapsed,criAtomExPlayback_GetTime);
+    BIND(audio.voice,criAtomExPlayback_GetAtomPlayer);
+    BIND(audio.readVolume,criAtomExPlayback_GetParameterFloat32);
+    BIND(audio.readMode,criAtomExPlayback_GetParameterUint32);
+    BIND(audio.setVolume,criAtomExPlayback_SetVolume);
+    BIND(audio.setMode,criAtomExPlayback_SetSilentMode);
+    BIND(video.ready,criMana_IsInitialized);
+    BIND(video.skipEnabled,criMana_GetDecodeSkipFlag);
+    BIND(video.threshold,criMana_GetDecodeSkipThresholdFactor);
+    BIND(video.setThreshold,criMana_SetDecodeSkipThresholdFactor);
+#undef BIND
+    bound = true;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_peerlink_app_bot_EngineRuntime_nativeBotMedia(JNIEnv*, jobject, jboolean active) {
+    std::lock_guard<std::mutex> lock(gate);
+    if (!bound || peerlink_engine_version()!=PEERLINK_ENGINE_1120) return active ? -1 : 0;
+    if (!active) return trim.release(audio,video) ? 0 : -1;
+    const auto s = trim.sample(audio,video);
+    if (s.failed) return -1;
+    return s.earlierSkip | (s.audioAvailable << 1) | (s.videoAvailable << 2) |
+        (s.voiceRequests << 8) | (s.withoutVoice << 16);
+}

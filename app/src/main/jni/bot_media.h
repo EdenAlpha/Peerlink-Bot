@@ -1,0 +1,187 @@
+#pragma once
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstddef>
+
+// Media belonging to the bot process only. No decoder hooks, frame number
+// changes, player ownership, raw player storage, or audio timer control.
+namespace peerlink::media {
+using Id = uint32_t;
+using Flag = int32_t;
+using EachPlayer = void (*)(void*, void*);
+constexpr Id none = UINT32_MAX;
+constexpr uint32_t volumeParam = 0, modeParam = 32;
+constexpr uint32_t ordinary = 0, virtualVoice = 2;
+constexpr int playing = 2, removed = 3;
+
+struct Audio {
+    Flag (*ready)(){};
+    void (*enumerate)(EachPlayer, void*){};
+    Id (*last)(void*){};
+    int32_t (*status)(Id){};
+    int64_t (*elapsed)(Id){};
+    void* (*voice)(Id){};
+    Flag (*readVolume)(Id, uint32_t, float*){};
+    Flag (*readMode)(Id, uint32_t, uint32_t*){};
+    void (*setVolume)(Id, float){};
+    void (*setMode)(Id, uint32_t){};
+    bool available() const {
+        return ready && enumerate && last && status && elapsed && voice &&
+            readVolume && readMode && setVolume && setMode && ready() == 1;
+    }
+};
+struct Video {
+    Flag (*ready)(){};
+    Flag (*skipEnabled)(){};
+    float (*threshold)(){};
+    void (*setThreshold)(float){};
+    bool available() const { return ready && skipEnabled && threshold && setThreshold && ready() == 1; }
+};
+
+struct Snapshot {
+    int audioAvailable{}, videoAvailable{}, voiceRequests{}, withoutVoice{}, earlierSkip{}, failed{};
+};
+
+class Trim {
+    struct Saved {
+        Id id = none;
+        float volume{};
+        int64_t at{};
+        bool modeChanged{}, volumeChanged{};
+        int checks{};
+    };
+    std::array<Saved,8> voices{};
+    // Enumeration holds middleware locks. Copy only the IDs while each
+    // handle is valid. Call the playback API after enumeration returns.
+    struct List {
+        const Audio* api;
+        std::array<Id,32> ids{};
+        size_t size{};
+    };
+    static void collect(void* user, void* player) {
+        auto& list = *static_cast<List*>(user);
+        if (!player || list.size == list.ids.size()) return;
+        const auto id = list.api->last(player);
+        if (id != none) list.ids[list.size++] = id;
+    }
+    bool ownsVideo = false;
+    bool triedVideo = false;
+    bool stopAudio = false;
+    int searches = 0;
+    static constexpr float normalFrames = 5.f, headlessFrames = 1.f;
+    static bool read(const Audio& a, Id id, float& volume, uint32_t& mode) {
+        return a.readVolume(id,volumeParam,&volume) == 1 && std::isfinite(volume) &&
+               a.readMode(id,modeParam,&mode) == 1;
+    }
+    static bool undo(const Audio& a, Saved& s) {
+        if (s.id == none) return true;
+        if (!a.available()) return false;
+        if (a.status(s.id) == removed) { s = {}; return true; }
+        float volume{};
+        uint32_t mode{};
+        if (!read(a,s.id,volume,mode)) return false;
+        // Only undo a value still equal to the one PeerLink applied.
+        if (s.volumeChanged && volume == 0.f) a.setVolume(s.id,s.volume);
+        if (s.modeChanged && mode == virtualVoice) a.setMode(s.id,ordinary);
+        if (a.status(s.id) != removed) {
+            if (!read(a,s.id,volume,mode) || (s.volumeChanged && volume == 0.f) ||
+                (s.modeChanged && mode == virtualVoice)) return false;
+        }
+        s = {};
+        return true;
+    }
+    void discover(const Audio& a) {
+        List list{&a};
+        a.enumerate(collect, &list);
+        for (size_t i=0; i<list.size; ++i) {
+            Id id = list.ids[i];
+            Saved* free = nullptr;
+            bool tracked = false;
+            for (auto& s : voices) {
+                if (s.id == id) tracked = true;
+                if (s.id == none) free = &s;
+            }
+            if (tracked) continue;
+            if (!free) break;
+            if (a.status(id) != playing) continue;
+            const auto at = a.elapsed(id);
+            float volume{};
+            uint32_t mode{};
+            // Ignore short effects, empty voices, unknown settings and any
+            // playback already using its own silence/stop/retrigger policy.
+            if (at < 1000 || !a.voice(id) || !read(a,id,volume,mode) ||
+                mode != ordinary || volume <= 0 || volume > 1) continue;
+            *free = {id,volume,at,true,false,0};
+            a.setMode(id,virtualVoice);
+            uint32_t value{};
+            if (a.readMode(id,modeParam,&value) == 1 && value == virtualVoice) {
+                free->volumeChanged = true;
+                a.setVolume(id,0.f);
+                if (read(a,id,volume,mode) && volume == 0 && mode == virtualVoice) continue;
+            }
+            // A partial change is never accepted.
+            stopAudio = true;
+            break;
+        }
+    }
+public:
+    bool release(const Audio& a, const Video& v) {
+        bool ok = true;
+        for (auto& s : voices) if (!undo(a,s)) ok = false;
+        if (ownsVideo && v.available()) {
+            if (v.threshold() == headlessFrames) v.setThreshold(normalFrames);
+            ownsVideo = v.threshold() == headlessFrames;
+        }
+        stopAudio = false;
+        searches = 0;
+        triedVideo = false;
+        return ok && !ownsVideo;
+    }
+    Snapshot sample(const Audio& a, const Video& v) {
+        Snapshot r{};
+        r.videoAvailable = v.available();
+        r.audioAvailable = a.available();
+        if (!triedVideo) {
+            triedVideo = true;
+            // Never enable auto-skip on a player configured for manual skip.
+            // Only shorten the existing five-frame late-video allowance.
+            if (r.videoAvailable && v.skipEnabled() == 1 && v.threshold() == normalFrames) {
+                v.setThreshold(headlessFrames);
+                ownsVideo = v.threshold() == headlessFrames;
+            }
+        }
+        if (ownsVideo) {
+            if (!r.videoAvailable) r.failed = 1;
+            else if (v.threshold() != headlessFrames) ownsVideo = false;
+            else if (v.skipEnabled()!=1) r.failed = 1;
+            else r.earlierSkip = 1;
+        }
+        for (auto& s : voices) {
+            if (s.id == none) continue;
+            if (!r.audioAvailable) { r.failed = 1; break; }
+            if (a.status(s.id) == removed) { s = {}; continue; }
+            float volume{};
+            uint32_t mode{};
+            const auto now = a.elapsed(s.id);
+            // If a clock stalls, the middleware reconfigures a sound, or
+            // virtualization does not release a voice, back out of audio.
+            if (now <= s.at || !read(a,s.id,volume,mode) || mode != virtualVoice ||
+                volume != 0.f || a.status(s.id)!=playing) {
+                stopAudio = true;
+                break;
+            }
+            s.at = now;
+            if (!a.voice(s.id)) { ++r.withoutVoice; s.checks=0; }
+            else if (++s.checks >= 2) { stopAudio = true; break; }
+        }
+        if (r.audioAvailable && !stopAudio && !r.failed && searches++ % 4 == 0) discover(a);
+        if (stopAudio) {
+            for (auto& s : voices) if (!undo(a,s)) r.failed = 1;
+            r.withoutVoice = 0;
+        }
+        for (const auto& s : voices) if (s.id != none) ++r.voiceRequests;
+        return r;
+    }
+};
+} // namespace peerlink::media
