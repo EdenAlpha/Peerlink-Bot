@@ -204,7 +204,11 @@ object BotMatchDriver {
             status(if (previous == null) "room $roomNumber open -- join it from eFootball now"
                 else "Bot is back in room $roomNumber. Getting ready for the next match…")
 
-            val oppSeen = waitForSeat(flow, gate, rid, self)
+            val oppSeen = try {
+                waitForSeat(flow, gate, rid, self, pid)
+            } finally {
+                EngineHost.roomOccupancy(pid, RoomWaiting.FINISHED)
+            }
             if (!running) return null
             lostEngine()?.let { return it }
             var opp = if (oppSeen < 0) 0L else oppSeen
@@ -454,12 +458,13 @@ object BotMatchDriver {
      * here is what left the user's game waiting forever (v1's 10-minute
      * timeout). Runs until the driver is stopped; heartbeats meanwhile.
      */
-    private fun waitForSeat(flow: BotMatchFlow, gate: KgsGate, rid: Long, self: Long): Long {
+    private fun waitForSeat(flow: BotMatchFlow, gate: KgsGate, rid: Long, self: Long, pid: Int): Long {
         var lastStatusAt = 0L
         while (running) {
             val info = flow.roomState(gate, rid)
             val n = (info["num_users"] as? Number)?.toInt() ?: 0
             if (n >= 2) return findOpponentUid(info, self) ?: 0L
+            if (running) EngineHost.roomOccupancy(pid, n)
             val now = System.currentTimeMillis()
             if (now - lastStatusAt >= STATUS_EVERY_MS) {
                 lastStatusAt = now

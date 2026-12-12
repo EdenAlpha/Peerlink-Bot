@@ -13,7 +13,6 @@ import com.peerlink.app.R
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
-import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
@@ -27,7 +26,10 @@ class BotEngineService : Service() {
     }
 
     @Volatile private var foregroundStatus = "bound"
-    private val worker = ScheduledThreadPoolExecutor(1) { Thread(it, "bot-engine-service") }
+    private val worker = EngineRuntime.newControls()
+    private val waitingRoom = RoomWaiting { alone, retiring ->
+        if (EngineRuntime.gameplayTimingAvailable) EngineRuntime.nativeRoomWaiting(alone, retiring)
+    }
     private val memoryWorker = Executors.newSingleThreadExecutor {
         Thread(it, "bot-memory-sampler").apply { priority = Thread.MIN_PRIORITY }
     }
@@ -154,7 +156,17 @@ class BotEngineService : Service() {
         val result = Bundle()
         try {
             val args = message.data
+            // The room driver normally restores full cadence before Ready.
+            // Independently shut off idle pacing on the first connection command.
             when (message.what) {
+                EngineProtocol.PEER_RECORD, EngineProtocol.SET_PEERS, EngineProtocol.OPEN_SESSION,
+                EngineProtocol.BEGIN_INTRODUCTION, EngineProtocol.PREPARE_CHANNELS,
+                EngineProtocol.SETUP_MATCH, EngineProtocol.STOP -> waitingRoom.finish()
+            }
+            when (message.what) {
+                EngineProtocol.ROOM_OCCUPANCY -> if (message.arg1 == Process.myPid() && !pollStarted) {
+                    waitingRoom.observe(message.arg2, SystemClock.elapsedRealtime() - args.getLong("observedAt", -1))
+                }
                 EngineProtocol.PROCESS_INFO -> {
                     val memory = ActivityManager.RunningAppProcessInfo()
                     ActivityManager.getMyMemoryState(memory)
@@ -170,7 +182,10 @@ class BotEngineService : Service() {
                     result.putString("savedDatabaseSha256", EngineRuntime.savedDatabasePack?.fingerprint?.sha256)
                     diagnostic("ENGINE_FOREGROUND state=$foregroundStatus pid=${Process.myPid()}")
                     if (!result.getBoolean("ok")) result.putString("reason", lastStatus.ifBlank { "Bot simulation could not start" })
-                    if (result.getBoolean("ok")) diagnostic(EngineRuntime.networkStartupDiagnostics())
+                    if (result.getBoolean("ok")) {
+                        worker.prepared()
+                        diagnostic(EngineRuntime.networkStartupDiagnostics())
+                    }
                 }
                 EngineProtocol.PEER_RECORD -> {
                     val addresses = requireNotNull(args.getStringArray("addresses"))
@@ -262,7 +277,7 @@ class BotEngineService : Service() {
                     EngineRuntime.nativeSetDetailedMatchChecks(detailedChecks)
                     skipPitch = args.getBoolean("skipPitch") && EngineRuntime.gameplayTimingAvailable
                     if (EngineRuntime.gameplayTimingAvailable) EngineRuntime.nativeSetHiddenPitchPlay(false)
-                    EngineRuntime.journal("BOT_MATCH_WORK detailedChecks=$detailedChecks skipHiddenPitch=$skipPitch")
+                    EngineRuntime.journal("BOT_MATCH_WORK detailedChecks=$detailedChecks skipHiddenPitch=$skipPitch controllerTid=${Process.myTid()}")
                     val ok = EngineRuntime.setupMatch(args.getLong("peer"), args.getLong("gameId"),
                         requireNotNull(args.getString("sid")), "MYCLUB_LOBBY_ROOM_MATCH_1VS1",
                         requireNotNull(args.getString("keyword")), requireNotNull(args.getByteArray("squad")),
@@ -841,7 +856,10 @@ class BotEngineService : Service() {
         if (foregroundStatus == "active") stopForeground(STOP_FOREGROUND_REMOVE)
         diagnostic("PEERLINK_STOP component=engine_service reason=android_onDestroy action=close_host_and_exit")
         diagnosticTask?.cancel(false)
-        worker.shutdownNow()
+        worker.close()
+        pollTask?.cancel(false)
+        playTask?.cancel(false)
+        keyRelease?.cancel(false)
         memoryWorker.shutdownNow()
         runCatching { EngineRuntime.neutral() }
         EngineRuntime.closeHost()

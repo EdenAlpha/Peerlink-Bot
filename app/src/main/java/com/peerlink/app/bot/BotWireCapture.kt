@@ -28,7 +28,9 @@ internal class BotWireCapture(
     private val schedulerFile: (Int) -> File = { tid -> File("/proc/self/task/$tid/schedstat") },
     private val onLateForward: (Long, Long, Int) -> Unit = { _, _, _ -> },
     val includePayload: Boolean = true,
-    private val timingBatchMs: Long = 100L,
+    // This is only the writer's sleep. Forwarding already finished on the
+    // socket thread. Export, close and a filling queue wake it immediately.
+    private val timingBatchMs: Long = 400L,
 ) : Closeable {
     private sealed interface Item {
         class Packet(val point: PacketFlowTrace.Point, val vpn: Boolean,

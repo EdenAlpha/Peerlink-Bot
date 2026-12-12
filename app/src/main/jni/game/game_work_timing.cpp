@@ -1,6 +1,7 @@
 #include "game_work_mailbox.h"
 #include "tick_measurements.h"
 #include "hidden_pitch.h"
+#include "idle_room_pacer.h"
 #include "diagnostic_journal.h"
 #include "engine_version.h"
 #include "executable_patch.h"
@@ -22,6 +23,7 @@ peerlink::GameWorkMailbox work;
 peerlink::TickMeasurements measurements;
 std::atomic<bool> sample_runqueue{false};
 std::atomic<bool> skip_live_pitch{false};
+peerlink::IdleRoomPacer empty_room;
 
 #if defined(__aarch64__)
 struct TimingProfile {
@@ -68,6 +70,12 @@ extern "C" __attribute__((used, noinline, visibility("hidden")))
 uintptr_t peerlink_observe_pacing_budget(float frames_per_second) {
     const auto token = work.selection();
     const auto observation = measurements.selection();
+    if (!static_cast<uint32_t>(token) && !static_cast<uint32_t>(observation) &&
+        empty_room.active() && peerlink::IdleRoomPacer::eligible(frames_per_second)) {
+        const int saved_errno = errno;
+        empty_room.pace(read_clock_ns(CLOCK_THREAD_CPUTIME_ID));
+        errno = saved_errno;
+    }
     if (static_cast<uint32_t>(token) || static_cast<uint32_t>(observation)) {
         const int saved_errno = errno;
         const auto tid = static_cast<uint32_t>(gettid());
@@ -272,6 +280,21 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_na
     (void)base;
     return JNI_FALSE;
 #endif
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeRoomWaiting(
+        JNIEnv *, jobject, jboolean alone, jboolean retiring) {
+    if (alone && !retiring) {
+        if (empty_room.renew()) peerlink_journal("BOT_ROOM_IDLE state=waiting targetHz=30");
+    } else {
+        const auto s = empty_room.release(retiring);
+        if (s.window_ns > 0)
+            peerlink_journal("BOT_ROOM_IDLE state=released elapsedMs=%" PRId64
+                             " callbacks=%" PRIu64 " rests=%" PRIu64 " restMs=%" PRId64
+                             " threadCpuMs=%" PRId64 " retired=%d",
+                             s.window_ns / 1000000, s.callbacks, s.rests, s.rest_ns / 1000000,
+                             s.thread_cpu_ns / 1000000, int(retiring));
+    }
 }
 
 extern "C" JNIEXPORT void JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSetHiddenPitchPlay(

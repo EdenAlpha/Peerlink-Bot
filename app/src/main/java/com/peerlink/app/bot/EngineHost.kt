@@ -304,6 +304,19 @@ object EngineHost {
             putIntArray("ports", intArrayOf(v4HostPort, v4ReflexivePort, v6HostPort, v6ReflexivePort))
             putLongArray("nat", longArrayOf(v4NatType, v6NatType))
         }).getByteArray("record")
+    // Best effort, no blocking request on the room driver. A delayed report
+    // for a previous process must never slow a new match.
+    internal fun roomOccupancy(pid: Int, users: Int) {
+        val endpoint = service ?: return
+        if (pid <= 0 || pid != enginePid || !isReady || stopRequestedAt != 0L) return
+        try {
+            endpoint.send(Message.obtain(null, EngineProtocol.ROOM_OCCUPANCY, pid, users).apply {
+                data = Bundle().apply { putLong("observedAt", SystemClock.elapsedRealtime()) }
+            })
+        } catch (_: RemoteException) {
+            // The automatic expiry and the connection commands also cancel it.
+        }
+    }
     fun setPeers(record: ByteArray): Boolean = record.size == RECORD_SIZE &&
         request(EngineProtocol.SET_PEERS, Bundle().apply { putByteArray("record", record) }).getBoolean("ok")
     fun openSession(peerUid: Long, connectingStart: Long): Boolean = request(EngineProtocol.OPEN_SESSION,
@@ -475,6 +488,7 @@ internal object EngineProtocol {
     const val LAB_PREVIEW = 35
     const val LAB_INTRO = 36
     const val LAB_PASS = 37
+    const val ROOM_OCCUPANCY = 38
     const val NATIVE_STATE = 101
     const val DIAGNOSTIC = 102
     const val ROUND_ENDED = 103

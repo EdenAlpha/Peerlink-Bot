@@ -5,8 +5,6 @@ import android.app.ActivityManager
 import com.peerlink.app.core.AppState
 import java.io.File
 import java.security.MessageDigest
-import java.util.concurrent.Callable
-import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
 
@@ -47,13 +45,8 @@ internal object EngineRuntime {
         private set
     @Volatile var savedDatabasePack: GameDatabaseUpdate.Pack? = null
         private set
-    @Volatile private var runtimeThread: Thread? = null
-    private val runtime = ScheduledThreadPoolExecutor(1) { action ->
-        Thread(action, "engine-runtime").apply {
-            isDaemon = true
-            runtimeThread = this
-        }
-    }
+    private val runtime = EngineWorkLoop()
+    fun newControls() = runtime.Controls()
     private var heartbeatStarted = false
     @Volatile private var memoryPolicy = EngineMemoryPolicy.DEFAULT
     @Volatile var reusingFreedMemory = false
@@ -67,10 +60,7 @@ internal object EngineRuntime {
         false
     }
 
-    private fun <T> onRuntime(action: () -> T): T {
-        if (Thread.currentThread() === runtimeThread) return action()
-        return runtime.submit(Callable { action() }).get(60, TimeUnit.SECONDS)
-    }
+    private fun <T> onRuntime(action: () -> T): T = runtime.call(action)
 
     /** A small, version-pinned set of player edit records bundled with the app. */
     private fun stageEditSupplement(context: Context): File {
@@ -616,6 +606,7 @@ internal object EngineRuntime {
     private external fun nativeApplyUpdatedDatabaseLab(base: Long, expectedPlayers: Int): Int
     private external fun nativeVerifyUpdatedDatabaseLab(base: Long, expectedPlayers: Int): Boolean
     private external fun nativeInstallGameplayTiming(base: Long): Boolean
+    external fun nativeRoomWaiting(alone: Boolean, retiring: Boolean)
     external fun nativeSelectTickThread(tid: Int, sampleRunQueue: Boolean)
     external fun nativeDrainTickTiming(tid: Int): String?
     external fun nativeSetHiddenPitchPlay(active: Boolean)
