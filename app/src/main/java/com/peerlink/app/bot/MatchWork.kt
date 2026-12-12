@@ -5,6 +5,14 @@ import android.content.Context
 /** The app process reads the setting once for each room. */
 internal object MatchWork {
     private const val KEY = "reduce_match_background_work"
+    private const val BALANCE = "balance_bot_workers"
+
+    // Do not change scheduler weights just by upgrading.
+    fun balance(context: Context) = prefs(context).getBoolean(BALANCE, false)
+    fun setBalance(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(BALANCE, enabled).apply()
+    }
+
     private fun prefs(context: Context) = context.getSharedPreferences("peerlink_prefs", Context.MODE_PRIVATE)
 
     fun reduced(context: Context) = prefs(context).getBoolean(KEY, true)

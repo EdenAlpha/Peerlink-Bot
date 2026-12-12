@@ -374,6 +374,9 @@ object EngineHost {
         return request(EngineProtocol.SETUP_MATCH, Bundle().apply {
             putBoolean("detailedChecks", BotHeapRecording.enabledForRooms(owner))
             putBoolean("reduceBackgroundWork", MatchWork.reduced(owner))
+            putBoolean("balanceWorkers", com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB &&
+                installation.versionName == GameDatabaseSchema.CURRENT_VERSION &&
+                BotRendering.headless(owner) && MatchWork.balance(owner))
             putBoolean("skipPitch", installation.versionName == GameDatabaseSchema.CURRENT_VERSION && BotRendering.skipPitch(owner))
             putLong("peer", peer); putLong("gameId", gameId); putString("sid", sid)
             putString("keyword", GateCodec.sKeyword(protocol.clientVersion, protocol.build)); putByteArray("squad", squad)

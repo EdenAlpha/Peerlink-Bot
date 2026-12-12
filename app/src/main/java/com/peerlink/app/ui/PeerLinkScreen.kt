@@ -1149,6 +1149,7 @@ private fun SettingsPage(
     var sustainedMatch by remember(ctx) { mutableStateOf(roomPrefs.getBoolean(sustainedKey, false)) }
     var skipBotPitch by remember { mutableStateOf(BotRendering.skipPitch(ctx)) }
     var reducedMatchWork by remember(ctx) { mutableStateOf(MatchWork.reduced(ctx)) }
+    var balanceWorkers by remember(ctx) { mutableStateOf(MatchWork.balance(ctx)) }
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(owner) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -1224,6 +1225,11 @@ private fun SettingsPage(
                     PrimeSwitchRow("Reduce match CPU use", "Group timing logs and check background apps less often when stable. Prime may take longer to spot a new app. Applies from the next room.", reducedMatchWork) {
                         reducedMatchWork = it
                         MatchWork.setReduced(ctx, it)
+                    }
+                    HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
+                    PrimeSwitchRow("Balance bot workers", "Experimental. When play falls behind, give eight busy workers the same priority as the match thread. Reverts if timing fails to improve. Applies from the next room.", balanceWorkers) {
+                        balanceWorkers = it
+                        MatchWork.setBalance(ctx, it)
                     }
                     HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
                     if (sustainedMatchSupported) {

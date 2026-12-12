@@ -80,6 +80,7 @@ class BotEngineService : Service() {
 
     @Synchronized
     private fun updateTickThread(tid: Int) {
+        if (tid == 0) balance?.playing(0)
         val runQueue = tid > 0 && detailedTickTiming
         if (measuredTickTid == tid && measuringTickRunQueue == runQueue) return
         measuredTickTid = tid
@@ -93,8 +94,10 @@ class BotEngineService : Service() {
     private val gameThreadWait = GameThreadWait()
     private val deadlineWatch = MatchDeadlineWatch()
     private val botThreadCpu = BotThreadCpu()
+    private val schedulerReader = TaskCounterReader()
     private var nextNativeSample = 0L
     private val startupSamples = StartupDiagnosticSchedule()
+    private var balance: MatchWorkerBalance? = null
     private var reduceBackgroundWork = false
     private var nextMemoryReclaim = 0L
     private var nextHostStall = 0L
@@ -279,8 +282,15 @@ class BotEngineService : Service() {
                     skipPitch = args.getBoolean("skipPitch") && EngineRuntime.gameplayTimingAvailable
                     if (EngineRuntime.gameplayTimingAvailable) EngineRuntime.nativeSetHiddenPitchPlay(false)
                     reduceBackgroundWork = !detailedChecks && args.getBoolean("reduceBackgroundWork")
+                    balance?.close()
+                    balance = if (args.getBoolean("balanceWorkers") && EngineRuntime.gameplayTimingAvailable) {
+                        val watchdog = Handler(Looper.getMainLooper())
+                        MatchWorkerBalance(LocalBotWorkers, SystemClock::elapsedRealtime,
+                            { delayMs, callback -> check(watchdog.postDelayed({ callback() }, delayMs)) },
+                            EngineRuntime::journal)
+                    } else null
                     EngineRuntime.journal("BOT_MATCH_WORK detailedChecks=$detailedChecks skipHiddenPitch=$skipPitch " +
-                        "controllerTid=${Process.myTid()} reduceBackgroundWork=$reduceBackgroundWork")
+                        "controllerTid=${Process.myTid()} reduceBackgroundWork=$reduceBackgroundWork balanceWorkers=${balance != null}")
                     val ok = EngineRuntime.setupMatch(args.getLong("peer"), args.getLong("gameId"),
                         requireNotNull(args.getString("sid")), "MYCLUB_LOBBY_ROOM_MATCH_1VS1",
                         requireNotNull(args.getString("keyword")), requireNotNull(args.getByteArray("squad")),
@@ -380,6 +390,9 @@ class BotEngineService : Service() {
         val matchEnded = reportedRoundEnd != null || pollTask?.isCancelled == true
         if (skipPitch) EngineRuntime.nativeSetHiddenPitchPlay(!matchEnded && state.roundEnd == null && state.canTestPass)
         val needsMatchCpu = state.needsMatchCpu(enteredGameplay, matchEnded)
+        val trial = balance
+        val playable = needsMatchCpu && enteredGameplay && state.canTestPass && !state.matchAtBreak
+        val trialToken = trial?.playing(if (playable) tid.toInt() else 0)
         matchPriority.update(if (needsMatchCpu) tid.toInt() else 0, now)
         if (EngineRuntime.gameplayTimingAvailable) {
             val needsHints = state.needsMatchHints(enteredGameplay, matchEnded)
@@ -414,7 +427,7 @@ class BotEngineService : Service() {
                         checkedExclusiveCores = true
                     }
                     val counters = runCatching {
-                        File("/proc/self/task/$tid/schedstat").bufferedReader().use { it.readLine() }
+                        schedulerReader.read(File("/proc/self/task/$tid/schedstat"))
                     }.getOrNull()
                     val ticks = if (EngineRuntime.gameplayTimingAvailable)
                         EngineRuntime.nativeDrainTickTiming(tid.toInt()) else null
@@ -423,6 +436,10 @@ class BotEngineService : Service() {
                         "frame=${state.commandFrame} schedstat=${counters?.trim()?.replace(' ', ',') ?: "unavailable"}" +
                         (ticks?.let { " $it" } ?: "") + " processCpuMs=$processCpuMs")
                     val waitNs = counters?.trim()?.split(SCHEDSTAT_FIELDS, limit = 3)?.getOrNull(1)?.toLongOrNull()
+                    if (trial != null && trialToken != null) {
+                        trial.sample(trialToken, tid.toInt(), started, state.commandFrame, waitNs, processCpuMs,
+                            ticks, inPlay && playable)
+                    }
                     val stall = gameThreadWait.sample(tid, started, waitNs, state.commandFrame)
                     val pressure = deadlineWatch.sample(tid, started, state.commandFrame, inPlay, ticks)
                     val triggerPending = stall != null || pressure != null
@@ -855,6 +872,7 @@ class BotEngineService : Service() {
         return true
     }
     override fun onDestroy() {
+        balance?.close()
         updateTickThread(0)
         performanceHints?.close()
         if (foregroundStatus == "active") stopForeground(STOP_FOREGROUND_REMOVE)

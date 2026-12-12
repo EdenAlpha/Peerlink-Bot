@@ -6,8 +6,26 @@ import android.system.Os
 import android.system.OsConstants
 import java.io.File
 
+/** A single sampler owns this scratch buffer. Discard oversized and incomplete
+ * kernel readings instead of accepting a truncated counter. */
+internal class TaskCounterReader {
+    private val scratch = ByteArray(2048)
+
+    fun read(file: File): String? = file.inputStream().use { input ->
+        var used = 0
+        while (used < scratch.size) {
+            val n = input.read(scratch, used, scratch.size - used)
+            if (n <= 0) break
+            used += n
+            if (scratch[used-1] == 10.toByte()) return@use String(scratch, 0, used-1, Charsets.UTF_8)
+        }
+        null
+    }
+}
+
 /** One early-match CPU breakdown from counters owned by the bot process. */
 internal class BotThreadCpu {
+    private val reader = TaskCounterReader()
     internal data class ThreadCounter(val name: String, val startTicks: Long, val cpuTicks: Long)
 
     private data class Sample(
@@ -65,7 +83,8 @@ internal class BotThreadCpu {
         val tasks = runCatching { File("/proc/self/task").listFiles() }.getOrNull() ?: return null
         val threads = tasks.mapNotNull { task ->
             val tid = task.name.toIntOrNull() ?: return@mapNotNull null
-            val counter = runCatching { parse(File(task, "stat").readText()) }.getOrNull() ?: return@mapNotNull null
+            val counter = runCatching { reader.read(File(task, "stat"))?.let { parse(it) } }
+                .getOrNull() ?: return@mapNotNull null
             tid to counter
         }.toMap()
         return if (threads.isEmpty()) null else Sample(now, frame, processCpuMs, threads, SystemClock.uptimeMillis() - now)
@@ -78,13 +97,27 @@ internal class BotThreadCpu {
             if (nameStart < 0 || nameEnd <= nameStart) return null
             // The first field after comm is field 3. Fields 14, 15 and 22
             // are user CPU, system CPU and the thread's creation time.
-            val fields = stat.substring(nameEnd + 2).split(' ', limit = 21)
-            val user = fields.getOrNull(11)?.toLongOrNull() ?: return null
-            val system = fields.getOrNull(12)?.toLongOrNull() ?: return null
-            val start = fields.getOrNull(19)?.toLongOrNull() ?: return null
-            val name = stat.substring(nameStart + 1, nameEnd).map {
-                if (it.isLetterOrDigit() || it == '-' || it == '_') it else '_'
-            }.joinToString("").ifEmpty { "unnamed" }
+            var pos = nameEnd + 2
+            var user = 0L
+            var system = 0L
+            var start = 0L
+            for (field in 3..22) {
+                val end = stat.indexOf(' ', pos).let { if (it < 0) stat.length else it }
+                if (end <= pos) return null
+                when (field) {
+                    14 -> user = stat.substring(pos, end).toLongOrNull() ?: return null
+                    15 -> system = stat.substring(pos, end).toLongOrNull() ?: return null
+                    22 -> start = stat.substring(pos, end).toLongOrNull() ?: return null
+                }
+                pos = end + 1
+            }
+            if (user < 0 || system < 0 || start < 0 || user > Long.MAX_VALUE - system) return null
+            val name = buildString {
+                for (i in nameStart + 1 until nameEnd) {
+                    val ch = stat[i]
+                    append(if (ch.isLetterOrDigit() || ch == '-' || ch == '_') ch else '_')
+                }
+            }.ifEmpty { "unnamed" }
             return ThreadCounter(name, start, user + system)
         }
     }
