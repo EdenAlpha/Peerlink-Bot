@@ -1,6 +1,7 @@
 #include "game_work_mailbox.h"
 #include "tick_measurements.h"
 #include "hidden_pitch.h"
+#include "frame_rest.h"
 #include "idle_room_pacer.h"
 #include "diagnostic_journal.h"
 #include "engine_version.h"
@@ -24,6 +25,7 @@ peerlink::TickMeasurements measurements;
 std::atomic<bool> sample_runqueue{false};
 std::atomic<bool> skip_live_pitch{false};
 peerlink::IdleRoomPacer empty_room;
+std::atomic<uint32_t> rests{0}, rest_late{0}, rest_errors{0}, rest_guard_us{0}, rest_cooling{0};
 
 #if defined(__aarch64__)
 struct TimingProfile {
@@ -53,6 +55,57 @@ int64_t read_clock_ns(clockid_t clock) {
     if (clock_gettime(clock, &now) != 0) return 0;
     return static_cast<int64_t>(now.tv_sec) * 1'000'000'000 + now.tv_nsec;
 }
+
+#if defined(PEERLINK_ENGINE_LAB)
+// Only the private, pinned 11.2 ARM64 bot process reaches this callback.
+// Its long wait receives the coarse seconds in s0. The engine has already
+// computed the absolute CLOCK_MONOTONIC deadline in d10. The final time
+// check and every simulation step remain in the original loop.
+constexpr uintptr_t kCoarseCall = 0x617cecc;
+constexpr uintptr_t kOriginalSleep = 0x43f76e0;
+
+extern "C" __attribute__((used, noinline, visibility("hidden")))
+void peerlink_rest_before_tick(float seconds, double deadline_seconds) {
+    auto original = reinterpret_cast<void (*)(float)>(engine_base + kOriginalSleep);
+    if (!budget.observation || budget.observation != measurements.selection() ||
+        budget.frame != engine_frame() || !(seconds > 0.f && seconds < .042f) ||
+        !(deadline_seconds > 0. && deadline_seconds < 4.0e9)) {
+        original(seconds);
+        return;
+    }
+    const int saved_errno = errno;
+    const auto deadline = static_cast<int64_t>(deadline_seconds * 1.0e9);
+    const auto coarse = static_cast<int64_t>(static_cast<double>(seconds) * 1.0e9);
+    thread_local peerlink::FrameRest rest;
+    const auto now = read_clock_ns(CLOCK_MONOTONIC);
+    const auto target = rest.plan(now, deadline, coarse, budget.nanoseconds);
+    if (!target) {
+        errno = saved_errno;
+        original(seconds);
+        return;
+    }
+    const timespec wake{static_cast<time_t>(target / 1'000'000'000), static_cast<long>(target % 1'000'000'000)};
+    const auto status = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &wake, nullptr);
+    const auto woke = read_clock_ns(CLOCK_MONOTONIC);
+    rest.complete(target, woke, deadline, status == 0);
+    rests.fetch_add(1, std::memory_order_relaxed);
+    if (woke >= deadline) rest_late.fetch_add(1, std::memory_order_relaxed);
+    rest_guard_us.store(static_cast<uint32_t>(rest.guard() / 1000), std::memory_order_relaxed);
+    rest_cooling.store(rest.cooling(), std::memory_order_relaxed);
+    errno = saved_errno;
+    if (status || woke < target) {
+        rest_errors.fetch_add(1, std::memory_order_relaxed);
+        // If interrupted, only finish the unelapsed portion of the stock
+        // coarse wait. The engine independently rechecks its deadline.
+        if (woke >= now && woke - now < coarse)
+            original(static_cast<float>((coarse - (woke - now)) * 1.0e-9));
+    }
+}
+
+__attribute__((naked)) void rest_before_tick() {
+    __asm__ volatile("fmov d1, d10\nb peerlink_rest_before_tick");
+}
+#endif
 
 // Linux schedstat field 2 is time runnable on a run queue, in nanoseconds.
 // Procfs never writes to storage. Unavailable or malformed counters are omitted.
@@ -233,7 +286,28 @@ constexpr uint32_t branch_link(uintptr_t from, uintptr_t to) {
     return 0x94000000 | (static_cast<uint32_t>(distance / 4) & 0x03ffffff);
 }
 
-bool install_timing(uintptr_t base, const TimingProfile &profile, peerlink::CodePatchFailure &failure) {
+#if defined(PEERLINK_ENGINE_LAB)
+bool install_rest(uintptr_t base, uintptr_t thunk, peerlink::CodePatchFailure &failure) {
+    // Verify the monotonic clock reads, deadline addition, >5 ms condition,
+    // 2 ms reserve and both distinct calls. Never change the final yield.
+    constexpr uint32_t setup[] = {
+        0x529ae148,0x1e22c160,0x72a77468,0x1e270101,0x1e60294a,0x1e212160,0x540000cd,
+        0x52824de8,0x72b76068,0x1e270100,0x1e202960,branch_link(kCoarseCall, kOriginalSleep),
+        0x910063e1,0x52800020,branch_link(0x617ced8,0x8e567c0)
+    };
+    constexpr uint32_t tail[] = {0x1e6a2000,0x54000225,0xd2d9acb7,0xf2e839b7,0x2f00e400,
+        branch_link(0x617cf14,kOriginalSleep)};
+    constexpr uint32_t clock[] = {0x52800020,branch_link(0x617ce3c,0x8e567c0)};
+    const uint32_t call = branch_link(base + kCoarseCall, thunk);
+    if (!call || std::memcmp(reinterpret_cast<const void *>(base + 0x617cea0), setup, sizeof(setup)) ||
+        std::memcmp(reinterpret_cast<const void *>(base + 0x617cf00), tail, sizeof(tail)) ||
+        std::memcmp(reinterpret_cast<const void *>(base + 0x617ce38), clock, sizeof(clock))) return false;
+    return peerlink::replace_executable_bytes(base + kCoarseCall, &call, sizeof(call), &failure);
+}
+#endif
+
+bool install_timing(uintptr_t base, const TimingProfile &profile, peerlink::CodePatchFailure &failure,
+                    bool frame_rest) {
     const uint32_t rate_code[] = {0x395e9268, 0x2f00e40b, 0xbd47aa61, 0x721a011f,
         0x1e210c08, 0x1e202108, 0x540000ed, 0x1e2e1000, 0x2f00e401,
         0x1e281800, 0x1e293800, 0x1e202008, 0x1e21ac0b, branch_link(profile.rate_call, profile.console_manager)};
@@ -254,6 +328,9 @@ bool install_timing(uintptr_t base, const TimingProfile &profile, peerlink::Code
     const Thunk thunks[] = {
         {0x58000050, 0xd61f0200, reinterpret_cast<uintptr_t>(&observe_pacing_budget)},
         {0x58000050, 0xd61f0200, reinterpret_cast<uintptr_t>(&observe_game_tick)},
+#if defined(PEERLINK_ENGINE_LAB)
+        {0x58000050, 0xd61f0200, reinterpret_cast<uintptr_t>(&rest_before_tick)},
+#endif
     };
     std::memcpy(page, thunks, sizeof(thunks));
     const auto entry = reinterpret_cast<uintptr_t>(page);
@@ -270,7 +347,19 @@ bool install_timing(uintptr_t base, const TimingProfile &profile, peerlink::Code
         if (peerlink::replace_executable_bytes(rate, &pacing_branch, sizeof(pacing_branch), &failure)) {
             // The first branch owns this mapping. If the second fails, no
             // samples are requested and the first wrapper only forwards.
-            return peerlink::replace_executable_bytes(tick, &tick_branch, sizeof(tick_branch), &failure);
+            if (!peerlink::replace_executable_bytes(tick, &tick_branch, sizeof(tick_branch), &failure))
+                return false;
+#if defined(PEERLINK_ENGINE_LAB)
+            if (frame_rest && &profile == &kTiming1120) {
+                peerlink::CodePatchFailure reason{"wait_instruction_check", 0, 0};
+                const bool ok = install_rest(base, entry + 2 * sizeof(Thunk), reason);
+                peerlink_journal("BOT_FRAME_REST installed=%u operation=%s errno=%d",
+                                 unsigned(ok), ok ? "none" : reason.operation, reason.error);
+            }
+#else
+            (void)frame_rest;
+#endif
+            return true;
         }
     }
     munmap(page, page_size);
@@ -280,7 +369,7 @@ bool install_timing(uintptr_t base, const TimingProfile &profile, peerlink::Code
 } // namespace
 
 extern "C" JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeInstallGameplayTiming(
-        JNIEnv *, jobject, jlong base) {
+        JNIEnv *, jobject, jlong base, jboolean frame_rest) {
 #if defined(__aarch64__)
     static bool attempted = false, installed = false;
     if (!attempted) {
@@ -289,7 +378,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_na
         const auto *profile = version == PEERLINK_ENGINE_1111 ? &kTiming1111 :
             version == PEERLINK_ENGINE_1120 ? &kTiming1120 : nullptr;
         peerlink::CodePatchFailure failure{profile ? "instruction_check" : "engine_version", 0, 0};
-        if (profile) installed = install_timing(static_cast<uintptr_t>(base), *profile, failure);
+        if (profile) installed = install_timing(static_cast<uintptr_t>(base), *profile, failure, frame_rest == JNI_TRUE);
         peerlink_journal("BOT_CPU_HINT_TIMING available=%u operation=%s errno=%d",
             unsigned(installed), failure.operation, failure.error);
     }
@@ -330,7 +419,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_peerlink_app_bot_EngineRuntime_nat
         JNIEnv *env, jobject, jint tid) {
     const auto w = measurements.drain(tid > 0 ? static_cast<uint32_t>(tid) : 0);
     if (!w.ticks) return nullptr;
-    char line[1280];
+    char line[1536];
     std::snprintf(line, sizeof(line), "ticks=%u overBudget=%u tickWallUs=%" PRId64
         " tickBudgetUs=%" PRId64 " maxTickUs=%" PRId64 " cpuTicks=%u tickCpuUs=%" PRId64
         " tickOffCpuUs=%" PRId64 " gapSamples=%u startGapsOver1p5Budget=%u maxStartGapUs=%" PRId64
@@ -339,7 +428,8 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_peerlink_app_bot_EngineRuntime_nat
         " lateCpuTicks=%u lateCpuOverBudget=%u lateCpuUs=%" PRId64 " lateOffCpuUs=%" PRId64
         " pacingCpuTicks=%u pacingCpuUs=%" PRId64 " pacingSampledWallUs=%" PRId64
         " lateQueueTicks=%u lateQueueCpuUs=%" PRId64 " lateQueueWaitUs=%" PRId64
-        " lateQueueOtherUs=%" PRId64,
+        " lateQueueOtherUs=%" PRId64
+        " restsTotal=%u lateRestsTotal=%u restErrorsTotal=%u restGuardUs=%u restCooldown=%u",
         w.ticks, w.over_budget, w.elapsed_ns / 1000,
         w.budget_ns / 1000, w.max_elapsed_ns / 1000, w.cpu_samples, w.cpu_ns / 1000,
         (w.cpu_sampled_elapsed_ns - w.cpu_ns) / 1000, w.gap_samples, w.long_gaps, w.max_gap_ns / 1000,
@@ -348,7 +438,10 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_peerlink_app_bot_EngineRuntime_nat
         w.late_cpu_samples, w.late_cpu_over_budget, w.late_cpu_ns / 1000, w.late_off_cpu_ns / 1000,
         w.pacing_cpu_samples, w.pacing_cpu_ns / 1000, w.pacing_cpu_elapsed_ns / 1000,
         w.late_queue_samples, w.late_queue_cpu_ns / 1000, w.late_queue_wait_ns / 1000,
-        w.late_queue_other_ns / 1000);
+        w.late_queue_other_ns / 1000,
+        rests.load(std::memory_order_relaxed), rest_late.load(std::memory_order_relaxed),
+        rest_errors.load(std::memory_order_relaxed), rest_guard_us.load(std::memory_order_relaxed),
+        rest_cooling.load(std::memory_order_relaxed));
     return env->NewStringUTF(line);
 }
 

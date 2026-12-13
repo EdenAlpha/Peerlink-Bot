@@ -14,6 +14,13 @@ internal object MatchWork {
     fun singleAvailable(context: Context) = EngineBridge.updatedRoomLab(context) &&
         context.packageName == "com.peerlink.app.preview.enginetest" && BotRendering.headless(context)
 
+    private const val REST = "match_frame_rest_preview36"
+    fun frameRest(context: Context) = singleAvailable(context) && prefs(context).getBoolean(REST, true)
+
+    fun setFrameRest(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(REST, enabled).apply()
+    }
+
     fun single(context: Context) = singleAvailable(context) && prefs(context).getBoolean(SINGLE, true)
 
     fun setSingle(context: Context, enabled: Boolean) {

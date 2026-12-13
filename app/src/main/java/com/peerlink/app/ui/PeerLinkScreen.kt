@@ -1150,6 +1150,7 @@ private fun SettingsPage(
     var skipBotPitch by remember { mutableStateOf(BotRendering.skipPitch(ctx)) }
     var reducedMatchWork by remember(ctx) { mutableStateOf(MatchWork.reduced(ctx)) }
     val showSingleWorker = remember(ctx) { MatchWork.singleAvailable(ctx) }
+    var frameRest by remember(ctx) { mutableStateOf(MatchWork.frameRest(ctx)) }
     var singleWorker by remember(ctx) { mutableStateOf(MatchWork.single(ctx)) }
     var balanceWorkers by remember(ctx) { mutableStateOf(MatchWork.balance(ctx)) }
     var extraSetupTime by remember(ctx) { mutableStateOf(MatchWork.extraSetupTime(ctx)) }
@@ -1241,6 +1242,11 @@ private fun SettingsPage(
                     }
                     HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
                     if (showSingleWorker) {
+                        PrimeSwitchRow("Rest between updates", "Let the bot sleep closer to its next update. It switches back if it wakes late repeatedly. Applies from the next room.", frameRest) {
+                            frameRest = it
+                            MatchWork.setFrameRest(ctx, it)
+                        }
+                        HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
                         PrimeSwitchRow("One match worker", "Experimental. Start the bot with one worker for match calculations. Heavy plays may take longer. Replaces worker balancing and the media test. Close the room and start a new one to apply.", singleWorker) {
                             singleWorker = it
                             MatchWork.setSingle(ctx, it)

@@ -151,7 +151,8 @@ internal object EngineRuntime {
     }
 
     @Synchronized
-    fun prepare(context: Context, uid: Long, singleWorker: Boolean = false): Boolean {
+    fun prepare(context: Context, uid: Long, singleWorker: Boolean = false,
+                frameRest: Boolean = false): Boolean {
         startupRetryable = true
         if (!nativeAvailable || uid !in 1..0xffffffffL) return false
         val app = context.applicationContext ?: context
@@ -261,7 +262,7 @@ internal object EngineRuntime {
                 audit(detail)
                 journal(detail)
             }
-            if (headless) gameplayTimingAvailable = nativeInstallGameplayTiming(base)
+            if (headless) gameplayTimingAvailable = nativeInstallGameplayTiming(base, updatedLab && frameRest)
             report("Starting bot simulation")
             check(nativeConfigureFiles(base, File(files.root, "assets").absolutePath)) { "Bot asset directory is unavailable" }
             // NativeActivity creates its own NativeCode. Its surface belongs
@@ -628,7 +629,7 @@ internal object EngineRuntime {
     private external fun nativeLoadUpdatedLab(path: String): Long
     private external fun nativeApplyUpdatedDatabaseLab(base: Long, expectedPlayers: Int): Int
     private external fun nativeVerifyUpdatedDatabaseLab(base: Long, expectedPlayers: Int): Boolean
-    private external fun nativeInstallGameplayTiming(base: Long): Boolean
+    private external fun nativeInstallGameplayTiming(base: Long, frameRest: Boolean): Boolean
     external fun nativeRoomWaiting(alone: Boolean, retiring: Boolean)
     external fun nativeBotCpuSnapshot(tid: Int): LongArray?
     external fun nativeSelectTickThread(tid: Int, sampleRunQueue: Boolean)

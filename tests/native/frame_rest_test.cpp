@@ -1,0 +1,55 @@
+#include "../../app/src/main/jni/game/frame_rest.h"
+#include <cassert>
+#include <limits>
+
+int main() {
+    using peerlink::FrameRest;
+    constexpr int64_t now = 100000000000000LL;
+    constexpr int64_t period = 16666666;
+    constexpr int64_t deadline = now + 15000000;
+    constexpr int64_t coarse = 13000000;
+    FrameRest r;
+    assert(!r.plan(0, deadline, coarse, period));
+    assert(!r.plan(now, now, coarse, period));
+    assert(!r.plan(now, deadline, coarse, 0));
+    assert(!r.plan(now, deadline, coarse, 1000000000));
+    assert(!r.plan(now, deadline, coarse, 14000000));
+    assert(!r.plan(now, deadline, 1000000, period));
+    assert(!r.plan(now, deadline, coarse + 1900000, period));
+    assert(!r.plan(now, deadline, coarse - 100000, period));
+    assert(!r.plan(now, std::numeric_limits<int64_t>::max(), coarse, period));
+    for (int i=0;i<500;i++) {
+        const auto t = r.plan(now, deadline, coarse, period);
+        assert(t >= now + coarse + 150000 && t <= deadline - 330000);
+        r.complete(t,t + 80000,deadline,true);
+    }
+    assert(r.guard()==330000);
+    auto t=r.plan(now,deadline,coarse,period);
+    r.complete(t,deadline-10000,deadline,true);
+    assert(r.guard()>330000);
+    for (int miss=1;miss<=3;++miss) {
+        t=r.plan(now,deadline,coarse,period);
+        assert(t>0);
+        r.complete(t,deadline+1,deadline,true);
+        assert(r.guard()==1750000);
+        for(int k=0;k<120;++k) assert(!r.plan(now,deadline,coarse,period));
+    }
+    for(int k=0;k<10000;++k) assert(!r.plan(now,deadline,coarse,period));
+    assert(r.cooling()==UINT32_MAX);
+    for (int failure=0;failure<2;++failure) {
+        FrameRest f;
+        const auto target=f.plan(now,deadline,coarse,period);
+        f.complete(target,failure ? target-1 : target+10,deadline,failure!=0);
+        assert(f.cooling()==UINT32_MAX);
+        assert(!f.plan(now,deadline,coarse,period));
+    }
+    for (int i=0;i<40000;i+=7) {
+        FrameRest f;
+        for (int jitter=0;jitter<2200;jitter+=53) {
+            const auto req=static_cast<int64_t>(i)*1000;
+            const auto end=now+req+2000000;
+            const auto t=f.plan(now+jitter*1000,end,req,period);
+            if(t) assert(t>=now+jitter*1000+req+150000 && t<=end-330000 && end<=now+jitter*1000+period+20000);
+        }
+    }
+}

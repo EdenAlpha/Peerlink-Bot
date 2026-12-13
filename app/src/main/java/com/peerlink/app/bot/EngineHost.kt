@@ -273,6 +273,8 @@ object EngineHost {
                 putBoolean("detailedMemory", BotHeapRecording.requested)
                 putBoolean("singleWorker", installation.versionName == GameDatabaseSchema.CURRENT_VERSION &&
                     MatchWork.single(owner))
+                putBoolean("frameRest", installation.versionName == GameDatabaseSchema.CURRENT_VERSION &&
+                    MatchWork.frameRest(owner))
             }, 300)
             EngineBridge.checkInstallation(owner, installation)
             startupRetryable = result.getBoolean("retryable", true)

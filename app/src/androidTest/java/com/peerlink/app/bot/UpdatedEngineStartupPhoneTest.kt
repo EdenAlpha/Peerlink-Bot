@@ -147,7 +147,13 @@ class UpdatedEngineStartupPhoneTest {
         check(!inspectIntro || inspectPreview) { "Introduction test requires the preview test" }
         check(!inspectKickoff || inspectIntro) { "Kickoff test requires the introduction test" }
         check(!inspectPass || inspectKickoff) { "Pass test requires the kickoff test" }
-        val pair = if (authenticatedPair) UpdatedAuthenticatedPair.login(context) else null
+        val profile = args.getString("profilePair") == "true"
+        if (profile) {
+            check(EngineBridge.updatedRoomLab(context) && MatchWork.singleAvailable(context))
+            check(authenticatedPair && !ownedSquadFixture && verifyMetadata &&
+                listOf("normalSetupProbe", "normalFlowProbe", "automationProbe").all { args.getString(it) == "true" })
+        }
+        val pair = if (authenticatedPair) UpdatedAuthenticatedPair.login(context, profile) else null
         val firstUid = pair?.owner?.uid ?: 123L
         val secondUid = pair?.guest?.uid ?: 456L
         check(firstUid in 1..0xffffffffL && secondUid in 1..0xffffffffL && firstUid != secondUid)
@@ -190,7 +196,23 @@ class UpdatedEngineStartupPhoneTest {
                     listOf(GameDatabaseUpdate.updated))
             }
             assertTrue("The updated engine could not be staged", EngineBridge.stageEngine(context))
-            assertTrue("The second bot engine could not start", EngineHost.prepare(context, secondUid))
+            val prepared = if (!profile) EngineHost.prepare(context, secondUid) else {
+                val originalOne = MatchWork.single(context)
+                val originalRest = MatchWork.frameRest(context)
+                val one = requireNotNull(args.getString("oneWorker")?.toBooleanStrictOrNull())
+                val rest = requireNotNull(args.getString("frameRest")?.toBooleanStrictOrNull())
+                try {
+                    MatchWork.setSingle(context, one)
+                    MatchWork.setFrameRest(context, rest)
+                    check(MatchWork.single(context) == one && MatchWork.frameRest(context) == rest)
+                    Log.i("PeerlinkUpdatedEngineTest", "LOCAL_PAIR_PROFILE oneWorker=$one frameRest=$rest")
+                    EngineHost.prepare(context, secondUid)
+                } finally {
+                    MatchWork.setSingle(context, originalOne)
+                    MatchWork.setFrameRest(context, originalRest)
+                }
+            }
+            assertTrue("The second bot engine could not start", prepared)
             Log.i("PeerlinkUpdatedEngineTest", "UPDATED_SECOND_ENGINE_READY")
         }
         check(!verifyTurn || (combinedRoom && args.getString("verifySquad") == "true")) {
@@ -338,7 +360,7 @@ class UpdatedEngineStartupPhoneTest {
                 val uid = session?.first?.userId ?: firstUid
                 check(uid in 1..0xffffffffL) { "The disposable bot ID is not supported by the engine" }
                 val otherUid = if (uid == 0xffffffffL) uid - 1 else uid + 1
-                if (args.getString("cacheProbe") == "true" || args.getString("halftimeProbe") == "true") {
+                if (profile || args.getString("cacheProbe") == "true" || args.getString("halftimeProbe") == "true") {
                     assertTrue("Could not open the match-frame observation journal",
                         labOpenRestart(File(context.cacheDir, "restart-frame-probe-${SystemClock.elapsedRealtimeNanos()}.log").absolutePath))
                 }
@@ -1233,6 +1255,7 @@ class UpdatedEngineStartupPhoneTest {
         val firstA = requireNotNull(labSnapshot(base))[30]
         val firstB = EngineHost.snapshot().values[30]
         val args = InstrumentationRegistry.getArguments()
+        val profile = args.getString("profilePair") == "true"
         val checkHalftime = args.getString("halftimeProbe") == "true"
         val naturalHalftime = checkHalftime && BuildConfig.NATURAL_HALFTIME_TEST
         val durationSeconds = args.getString("automationDurationSec")
@@ -1258,6 +1281,7 @@ class UpdatedEngineStartupPhoneTest {
         val firstTracker = BotControlTracker()
         val firstActionWindow = BotActionWindow()
         val firstCelebration = GoalCelebration()
+        var nextSample = 0L
         var firstLastFrame = 0
         var firstHeld: BotAction? = null
         var firstRelease = 0L
@@ -1276,7 +1300,11 @@ class UpdatedEngineStartupPhoneTest {
             assertTrue("A data channel stopped during automatic play", (2..4).all { a[it] == 4L && b[it] == 4L })
             lastA = a[30]; lastB = b[30]
             val now = SystemClock.elapsedRealtime()
-            if (checkHalftime) {
+            if (profile && now >= nextSample) {
+                Log.i("PeerlinkUpdatedEngineTest", "LOCAL_PAIR_FRAME ms=$now home=$lastA away=$lastB phases=${a[8]},${b[8]}")
+                nextSample = now + 500
+            }
+            if (checkHalftime || profile) {
                 firstHeld?.let { held ->
                     if (now >= firstRelease || a[8] != 17L) {
                         labNormalInput(base, held.key, false)
@@ -1305,6 +1333,8 @@ class UpdatedEngineStartupPhoneTest {
                         }
                     }
                 }
+            }
+            if (checkHalftime) {
                 if (a[8] == 21L) {
                     sawBreakA = true
                     lastBreakFrame = maxOf(lastBreakFrame, a[30])
@@ -1346,7 +1376,7 @@ class UpdatedEngineStartupPhoneTest {
                     "halfA=${a[8]},${a[32]} halfB=${b[8]},${b[32]} relay=${relay?.diagnostic()}")
                 nextReport = now + 3000
             }
-            Thread.sleep(250)
+            Thread.sleep(if (profile) 40 else 250)
         }
         firstHeld?.let { labNormalInput(base, it.key, false) }
         val lines = journal.readLines().filter { it.contains("BOT_PLAY_STATE ") || it.contains("BOT_PLAY_ACTION ") ||

@@ -1,6 +1,7 @@
 package com.peerlink.app.bot
 
 import android.content.Context
+import android.content.ContextWrapper
 import android.os.SystemClock
 import android.util.Log
 
@@ -34,10 +35,23 @@ internal object UpdatedAuthenticatedPair {
         return value
     }
 
-    fun login(context: Context): UpdatedLabPair {
-        check(context.packageName == "com.peerlink.app.enginetest")
-        val (ownerIdentity, owner) = UpdatedRoomLab.login(context)
-        val guestIdentity = requireNotNull(BotMinter.mint(GateProtocol.EFOOTBALL_11_2))
+    fun login(context: Context, profile: Boolean = false): UpdatedLabPair {
+        if (profile) {
+            check(context.packageName == "com.peerlink.app.preview.enginetest" &&
+                EngineBridge.updatedRoomLab(context) && com.peerlink.app.BuildConfig.DEBUG)
+        } else check(context.packageName == "com.peerlink.app.enginetest")
+        // Keep both test identities separate from room preferences. Reuse the
+        // same two squads for every run of the profiler on this lab device.
+        fun lab(slot: String) = object : ContextWrapper(context) {
+            override fun getSharedPreferences(name: String, mode: Int) =
+                context.getSharedPreferences("cpu_lab_${slot}_$name", mode)
+        }
+        fun provision(slot: Context) = BotIdentity.load(slot)
+            ?: requireNotNull(BotMinter.mint(GateProtocol.EFOOTBALL_11_2)).also { BotIdentity.save(slot, it) }
+        val home = if (profile) lab("home").also { provision(it) } else context
+        val (ownerIdentity, owner) = UpdatedRoomLab.login(home)
+        val guestIdentity = if (profile) provision(lab("away")) else
+            requireNotNull(BotMinter.mint(GateProtocol.EFOOTBALL_11_2))
         check(ownerIdentity.userId != guestIdentity.userId)
         val ownerNat = KgsGate.NatProfile("127.0.0.1", 1162, BotMode.BOT_FAB_IP, 1162,
             KgsGate.NatProfile.NAT_P2P_A)

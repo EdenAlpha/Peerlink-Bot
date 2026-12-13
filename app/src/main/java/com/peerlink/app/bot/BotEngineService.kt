@@ -185,7 +185,8 @@ class BotEngineService : Service() {
                 }
                 EngineProtocol.PREPARE -> {
                     detailedMemory = args.getBoolean("detailedMemory")
-                    result.putBoolean("ok", EngineRuntime.prepare(this, args.getLong("uid"), args.getBoolean("singleWorker")))
+                    result.putBoolean("ok", EngineRuntime.prepare(this, args.getLong("uid"), args.getBoolean("singleWorker"),
+                        args.getBoolean("frameRest")))
                     result.putInt("pid", Process.myPid())
                     result.putBoolean("retryable", EngineRuntime.startupRetryable)
                     result.putString("savedDatabaseSha256", EngineRuntime.savedDatabasePack?.fingerprint?.sha256)
