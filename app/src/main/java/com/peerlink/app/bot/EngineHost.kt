@@ -275,8 +275,8 @@ object EngineHost {
                     MatchWork.single(owner))
                 putBoolean("frameRest", installation.versionName == GameDatabaseSchema.CURRENT_VERSION &&
                     MatchWork.frameRest(owner))
-                putBoolean("quietVideo", installation.versionName == GameDatabaseSchema.CURRENT_VERSION &&
-                    MatchWork.single(owner) && BotRendering.skipPitch(owner) && MatchWork.quietVideo(owner))
+                putBoolean("lightGraphics", installation.versionName == GameDatabaseSchema.CURRENT_VERSION &&
+                    MatchWork.single(owner) && BotRendering.skipPitch(owner) && MatchWork.lightGraphics(owner))
             }, 300)
             EngineBridge.checkInstallation(owner, installation)
             startupRetryable = result.getBoolean("retryable", true)

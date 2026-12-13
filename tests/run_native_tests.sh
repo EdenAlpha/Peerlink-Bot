@@ -10,3 +10,8 @@ g++ -std=c++17 -Wall -Wextra -Werror -pthread \
   -I"$test_root/app/src/main/jni/game" "$test_root/tests/native/game_work_mailbox_test.cpp" \
   -o "$test_build/game_work_mailbox_test"
 "$test_build/game_work_mailbox_test"
+for test in hidden_video hidden_pitch frame_rest; do
+  g++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined \
+    "$test_root/tests/native/${test}_test.cpp" -o "$test_build/$test"
+  "$test_build/$test"
+done

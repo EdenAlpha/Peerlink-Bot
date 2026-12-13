@@ -61,7 +61,7 @@ class BotEngineService : Service() {
     private var nextPlaySample = 0L
     private var detailedMemory = false
     private var skipPitch = false
-    private var quietVideo = false
+    private var lightGraphics = false
     private val matchDisplay = MatchDisplay()
     @Volatile private var pss = -1L
     @Volatile private var memoryReserveKiB = 0L
@@ -187,9 +187,9 @@ class BotEngineService : Service() {
                 }
                 EngineProtocol.PREPARE -> {
                     detailedMemory = args.getBoolean("detailedMemory")
-                    quietVideo = args.getBoolean("quietVideo") && args.getBoolean("singleWorker")
+                    lightGraphics = args.getBoolean("lightGraphics") && args.getBoolean("singleWorker")
                     result.putBoolean("ok", EngineRuntime.prepare(this, args.getLong("uid"), args.getBoolean("singleWorker"),
-                        args.getBoolean("frameRest")))
+                        args.getBoolean("frameRest"), lightGraphics))
                     result.putInt("pid", Process.myPid())
                     result.putBoolean("retryable", EngineRuntime.startupRetryable)
                     result.putString("savedDatabaseSha256", EngineRuntime.savedDatabasePack?.fingerprint?.sha256)
@@ -312,7 +312,7 @@ class BotEngineService : Service() {
                     } else null
                     EngineRuntime.journal("BOT_MATCH_WORK detailedChecks=$detailedChecks skipHiddenPitch=$skipPitch " +
                         "controllerTid=${Process.myTid()} reduceBackgroundWork=$reduceBackgroundWork balanceWorkers=${balance != null} trimMedia=${media != null} " +
-                        "singleWorkerInstalled=${EngineRuntime.singleWorkerInstalled}")
+                        "singleWorkerInstalled=${EngineRuntime.singleWorkerInstalled} lightGraphics=$lightGraphics")
                     val ok = EngineRuntime.setupMatch(args.getLong("peer"), args.getLong("gameId"),
                         requireNotNull(args.getString("sid")), "MYCLUB_LOBBY_ROOM_MATCH_1VS1",
                         requireNotNull(args.getString("keyword")), requireNotNull(args.getByteArray("squad")),
@@ -414,7 +414,7 @@ class BotEngineService : Service() {
         val matchEnded = reportedRoundEnd != null || pollTask?.isCancelled == true
         if (skipPitch) {
             val active = !matchEnded && state.roundEnd == null
-            if (quietVideo) {
+            if (lightGraphics) {
                 val frame = matchDisplay.update(
                     active && state.matchConstructed && state.connected && !waitingAfterGoal,
                     state.canTestPass, state.commandFrame, now
@@ -825,7 +825,7 @@ class BotEngineService : Service() {
             val afterGoal = celebration.observingGoal(state)
             if (afterGoal != waitingAfterGoal) {
                 waitingAfterGoal = afterGoal
-                if (afterGoal && skipPitch && quietVideo) {
+                if (afterGoal && skipPitch && lightGraphics) {
                     matchDisplay.reset()
                     EngineRuntime.nativeSetHiddenPitchPlay(false)
                 }

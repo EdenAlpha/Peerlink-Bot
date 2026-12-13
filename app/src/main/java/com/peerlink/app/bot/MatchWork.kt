@@ -14,11 +14,11 @@ internal object MatchWork {
     fun singleAvailable(context: Context) = EngineBridge.updatedRoomLab(context) &&
         context.packageName == "com.peerlink.app.preview.enginetest" && BotRendering.headless(context)
 
-    private const val VIDEO = "pause_bot_video_preview37"
-    fun quietVideo(context: Context) = prefs(context).getBoolean(VIDEO, true)
+    private const val LIGHT_GRAPHICS = "light_bot_graphics_preview37"
+    fun lightGraphics(context: Context) = prefs(context).getBoolean(LIGHT_GRAPHICS, true)
 
-    fun setQuietVideo(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean(VIDEO, enabled).apply()
+    fun setLightGraphics(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(LIGHT_GRAPHICS, enabled).apply()
     }
 
     private const val REST = "match_frame_rest_preview36"

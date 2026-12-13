@@ -152,7 +152,7 @@ internal object EngineRuntime {
 
     @Synchronized
     fun prepare(context: Context, uid: Long, singleWorker: Boolean = false,
-                frameRest: Boolean = false): Boolean {
+                frameRest: Boolean = false, lightGraphics: Boolean = false): Boolean {
         startupRetryable = true
         if (!nativeAvailable || uid !in 1..0xffffffffL) return false
         val app = context.applicationContext ?: context
@@ -227,7 +227,8 @@ internal object EngineRuntime {
                             }
                         }
                     }
-                }, engineVersion = checkNotNull(installation.versionName))
+                }, engineVersion = checkNotNull(installation.versionName),
+                lightGraphics = headless && singleWorker && lightGraphics)
             journal("BOT_MEMORY_CACHE phase=verification_read advisedBytes=$readCacheAdvised")
             check(EngineBridge.installedGame(app) == installation) { "eFootball changed during bot startup." }
             val installedEngine = files.game.applicationInfo.nativeLibraryDir?.let { File(it, "libUE4.so") }

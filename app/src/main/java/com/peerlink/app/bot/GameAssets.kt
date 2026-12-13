@@ -22,13 +22,14 @@ internal object GameAssets {
                 allowMissingMatchResources: Boolean = false,
                 releaseVerifiedCache: (File) -> Long = { 0 },
                 fingerprintPrivateFile: (File) -> GameFileIntegrity.Fingerprint = GameFileIntegrity::fingerprintFile,
-                engineVersion: String = GameDatabaseSchema.LEGACY_VERSION): Prepared {
+                engineVersion: String = GameDatabaseSchema.LEGACY_VERSION,
+                lightGraphics: Boolean = false): Prepared {
         val report = StringBuilder("PeerLink startup file audit\nstartedAtMillis=${System.currentTimeMillis()}\n" +
             "This is the last startup audit; exporting or reusing an engine does not rerun it.\n")
         val record: (String) -> Unit = { line -> report.appendLine(line); audit(line) }
         try {
             return prepareChecked(owner, status, record, allowMissingMatchResources, releaseVerifiedCache,
-                fingerprintPrivateFile, engineVersion)
+                fingerprintPrivateFile, engineVersion, lightGraphics)
         } catch (error: Exception) {
             record("[BOT-FILES] SUMMARY result=FAIL error=${error.javaClass.simpleName}: ${error.message}")
             throw error
@@ -69,7 +70,7 @@ internal object GameAssets {
                                allowMissingMatchResources: Boolean,
                                releaseVerifiedCache: (File) -> Long,
                                fingerprintPrivateFile: (File) -> GameFileIntegrity.Fingerprint,
-                               engineVersion: String): Prepared {
+                               engineVersion: String, lightGraphics: Boolean): Prepared {
         val tableStrides = GameDatabaseSchema.stridesFor(engineVersion)
         val legacy = engineVersion == GameDatabaseSchema.LEGACY_VERSION
         val installed = checkNotNull(EngineBridge.installedGame(owner)) { "Installed eFootball package files are unavailable" }
@@ -201,9 +202,12 @@ internal object GameAssets {
                     "recordStride=${stride ?: "not_in_native_builder"} records=${records ?: "not_checked"} container=VALID")
             }
         }
-        val serialRender = com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB &&
-            android.app.Application.getProcessName().endsWith(":botengine") && BotRendering.headless(owner) &&
-            File(owner.filesDir, "early-channel-test/serial-render").isFile
+        // These switches affect only the private engine launched by the bot
+        // service. The installed game and the paired reference process keep
+        // their own startup options.
+        val serialRender = lightGraphics && com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB &&
+            engineVersion == GameDatabaseSchema.CURRENT_VERSION && BotRendering.headless(owner) &&
+            android.app.Application.getProcessName() == owner.packageName + ":botengine"
         val render = if (serialRender) "-norenderthread -norhithread " else ""
         val command = render + "-opengl -nosound -unattended -NoSplash -culture=en -featureleveles31 " +
             "-ResX=320 -ResY=180 -ProjectDir=${prepared.project.absolutePath}/\n"

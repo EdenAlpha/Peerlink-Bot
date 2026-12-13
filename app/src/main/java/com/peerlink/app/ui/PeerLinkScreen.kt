@@ -1150,7 +1150,7 @@ private fun SettingsPage(
     var skipBotPitch by remember { mutableStateOf(BotRendering.skipPitch(ctx)) }
     var reducedMatchWork by remember(ctx) { mutableStateOf(MatchWork.reduced(ctx)) }
     val showSingleWorker = remember(ctx) { MatchWork.singleAvailable(ctx) }
-    var quietVideo by remember(ctx) { mutableStateOf(MatchWork.quietVideo(ctx)) }
+    var lightGraphics by remember(ctx) { mutableStateOf(MatchWork.lightGraphics(ctx)) }
     var frameRest by remember(ctx) { mutableStateOf(MatchWork.frameRest(ctx)) }
     var singleWorker by remember(ctx) { mutableStateOf(MatchWork.single(ctx)) }
     var balanceWorkers by remember(ctx) { mutableStateOf(MatchWork.balance(ctx)) }
@@ -1249,9 +1249,9 @@ private fun SettingsPage(
                         }
                         HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
                         if (singleWorker && skipBotPitch) {
-                            PrimeSwitchRow("Pause hidden videos", "Pause the bot’s videos during active play. Videos resume at breaks. Applies from the next room.", quietVideo) {
-                                quietVideo = it
-                                MatchWork.setQuietVideo(ctx, it)
+                            PrimeSwitchRow("Lighter bot graphics", "Use fewer graphics threads and pause hidden videos while the ball is in play. Restart the room to apply.", lightGraphics) {
+                                lightGraphics = it
+                                MatchWork.setLightGraphics(ctx, it)
                             }
                             HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
                         }
