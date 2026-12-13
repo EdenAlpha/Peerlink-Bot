@@ -288,6 +288,7 @@ class MatchBatchTest {
         assertTrue("balancing test ran" in skip.summary(true,true,triedBalance=true))
         assertTrue("media test ran" in skip.summary(true,true,triedMedia=true))
         assertTrue("ran separately" in skip.summary(true,true,true,true))
-        assertFalse("available" in BatchOutcome.BLOCKED.summary(true,true))
+        assertEquals("One worker is unavailable. Optional changes paused for safety.",
+            BatchOutcome.BLOCKED.summary(true,true))
     }
 }
