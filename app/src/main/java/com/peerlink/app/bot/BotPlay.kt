@@ -48,11 +48,19 @@ internal data class BotPlayState(
     fun forControl(): BotPlayState {
         val reported = players.getOrNull(owner)
         val keeperHasReach = owner >= 0 && (owner == ownKeeper || owner == opposingKeeper)
-        val inReach = reported != null && reported.distance(ball) <= (if (keeperHasReach) 3.2f else 2.8f)
+        val reportedDistance = reported?.distance(ball) ?: Float.POSITIVE_INFINITY
+        val inReach = reportedDistance <= (if (keeperHasReach) 3.2f else 2.8f)
         // A named player can remain in the native field after the ball has moved away.
         // Only infer a new carrier for a slow, reachable ball with clear separation.
         val complete = players.all { it != null }
         val carrier = when {
+            // A stale owner can still be inside the broad reach radius
+            // after a tackle. Only change it on a decisive grounded touch.
+            inReach && reportedDistance > 1.7f && complete && height <= .7f && velocity.length() < 4.5f -> {
+                val candidate = closestCarrier()
+                if (candidate >= 0 && reportedDistance - players[candidate]!!.distance(ball) >= 1.1f)
+                    candidate else owner
+            }
             inReach -> owner
             owner == -1 -> -1
             complete && height <= 1.35f && velocity.length() <= 7.5f -> closestCarrier()
@@ -134,6 +142,21 @@ internal class BotControlTracker {
         val control = raw.forControl()
         val old = previous
         previous = control
+        // Reject an inferred touch if the ball is already travelling past
+        // that player on its way out. Do not delay a ball coming to feet.
+        if (control.owner >= 0 && control.owner != raw.owner && old != null &&
+            old.side == control.side && control.frame - old.frame in 1..6 &&
+            control.velocity.dot(control.velocity) > 20.25f) {
+            val point = control.players[control.owner]!!
+            val before = old.players.getOrNull(control.owner)
+            val offset = control.ball - point
+            if (before != null && offset.dot(control.velocity) > 2f &&
+                offset.length() > before.distance(old.ball) + .3f) {
+                val free = control.copy(owner = -2)
+                previous = free
+                return free
+            }
+        }
         if (control.owner != -2 || old == null || old.side != control.side ||
             control.frame - old.frame !in 1..8 || control.height > 1.1f || old.height > 1.1f ||
             control.velocity.length() > 9.5f || control.players.any { it == null }) return control
@@ -279,10 +302,12 @@ internal class BotBrain(private val openingSeed: Int = 0) {
     private var opening = 0
     private var lastPasser = -1
     private var lastPassFrame = -1
+    private var lastReceiver = -1
 
     // Track actual presses, never a pass which was blocked by the cooldown.
-    fun kicked(frame: Int, passer: Int) {
+    fun kicked(frame: Int, passer: Int, receiver: Int) {
         lastPasser = passer
+        lastReceiver = receiver
         lastPassFrame = frame
     }
     private var currentRun: Run? = null
@@ -305,6 +330,10 @@ internal class BotBrain(private val openingSeed: Int = 0) {
         currentRun = null
         val onBall = state.selected >= 0 && state.owner == state.selected
         if (!onBall) carrier = -1
+        if (state.owner in state.opponents || previous?.side != state.side) {
+            lastReceiver = -1
+            lastPasser = -1
+        }
         val player = state.players.getOrNull(state.selected)
             ?: return BotPlay(action = BotAction.PRESS.takeIf { state.owner in state.opponents && state.height < 1.7f })
         val toBall = player.distance(state.ball)
@@ -465,7 +494,11 @@ internal class BotBrain(private val openingSeed: Int = 0) {
                 advance < 3f && closingPressure > 3.5f) 5f else 0f
             val progress = advance.coerceIn(-14f, 19f) * .57f + openingBias +
                 (if (insideBox) 3f else 0f) + centralGain * (if (cutback) .8f else .10f)
-            val cost = distance * .19f + returnCost
+            // If the controller still shows the same carrier soon after
+            // a kick, prefer another safe lane over repeatedly tapping pass.
+            val retryCost = if (state.selected == lastPasser && id == lastReceiver &&
+                state.frame - lastPassFrame in 1..34) 5.5f else 0f
+            val cost = distance * .19f + returnCost + retryCost
             if (progress + 7f * 1.1f + 9f * 0.6f - cost <= bestScore) continue
             // Assisted ground passes can go to the receiver's feet even when the stick leads them.
             // Both the direct line and the aimed line must be playable from the actual ball.
@@ -509,9 +542,11 @@ internal class BotBrain(private val openingSeed: Int = 0) {
             val worthPassing = advance >= (if (inStride) 12f else 7f) ||
                 advance >= 3f && receiver.x * attackDirection >= 34f && abs(receiver.z) < 12f
             val threatened = closingPressure <= 6f && (advance > -5f || closingPressure <= 3.5f || forwardRun < 3f)
-            if (isKeeper || attackDirection == 0 || crossToCentre ||
-                stalled && (advance >= -5f || closingPressure < 5f || forwardRun < 3f) ||
-                !breakaway && !escapingChaser && (threatened || worthPassing || runClearance < 2f)) {
+            val retryWithSpace = receiverId == lastReceiver && state.selected == lastPasser &&
+                state.frame - lastPassFrame in 1..22 && canBurst && closingPressure >= 5f
+            if (isKeeper || attackDirection == 0 || crossToCentre || !retryWithSpace &&
+                (stalled && (advance >= -5f || closingPressure < 5f || forwardRun < 3f) ||
+                !breakaway && !escapingChaser && (threatened || worthPassing || runClearance < 2f))) {
                 // Through-ball checks affect only the final pass type and aim.
                 // Never perform them for a discarded candidate or a dribble.
                 val target = state.players[receiverId]!!

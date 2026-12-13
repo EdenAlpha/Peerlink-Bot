@@ -122,4 +122,45 @@ class BotTacticsTest {
         assertNotEquals(8, p.receiver)
         assertFalse(p.stick.sprint)
     }
+
+    @Test fun staleNearbyOwnerLosesToADecisiveTouchButNotAContest() {
+        val ball = PitchPoint(3f, 1f)
+        val actual = shape(ball) { this[12] = PitchPoint(5f, 1f) }.copy(owner = 12)
+        assertEquals(6, actual.forControl().owner)
+        val lost = actual.copy(owner = 6, players = actual.players.toMutableList().apply {
+            this[6] = PitchPoint(5f, 1f)
+            this[12] = ball
+        })
+        assertEquals(12, lost.forControl().owner)
+        assertEquals(6, lost.copy(height = 1.1f).forControl().owner)
+        assertEquals(6, lost.copy(players = lost.players.toMutableList().apply {
+            this[12] = PitchPoint(4.45f, 1f)
+        }).forControl().owner)
+        assertEquals(-1, lost.copy(owner = -1).forControl().owner)
+    }
+
+    @Test fun inferredTouchTracksWhetherAFastBallIsArrivingOrLeaving() {
+        val s = shape().copy(owner = -2, velocity = PitchPoint(6f, 0f))
+        val tracker = BotControlTracker()
+        tracker.resolve(s.copy(frame = 197, ball = PitchPoint(4.2f, 0f)))
+        assertEquals(6, tracker.resolve(s).owner)
+        assertEquals(-2, tracker.resolve(s.copy(frame = 203, ball = PitchPoint(5.8f, 0f))).owner)
+    }
+
+    @Test fun reconsidersAPreviousPassWhileTheSameCarrierStillHasTheBall() {
+        val s = shape {
+            this[7] = PitchPoint(18f, -6f)
+            this[8] = PitchPoint(18f, 6f)
+        }
+        val brain = BotBrain()
+        val first = brain.decide(s)
+        assertEquals(7, first.receiver)
+        brain.kicked(s.frame, 6, first.receiver)
+        assertEquals(8, brain.decide(s.copy(frame = 214)).receiver)
+        val only = s.copy(frame = 215, players = s.players.toMutableList().apply { this[8] = PitchPoint(-35f, 5f) })
+        val carry = brain.decide(only)
+        assertNull(carry.action)
+        assertTrue(carry.stick.sprint)
+        assertEquals(7, brain.decide(only.copy(frame = 237)).receiver)
+    }
 }

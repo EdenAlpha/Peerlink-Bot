@@ -838,10 +838,13 @@ class BotEngineService : Service() {
             if (canPress && action != null) {
                 if (!pressButton(action, movement)) return
                 actionWindow.sent(SystemClock.elapsedRealtime(), action, control.selected, control.centreRestart)
-                if (action == BotAction.PASS || action == BotAction.THROUGH) brain.kicked(state.frame, control.selected)
+                if (action == BotAction.PASS || action == BotAction.THROUGH) brain.kicked(state.frame, control.selected, plan.receiver)
                 EngineRuntime.journal("BOT_PLAY_ACTION frame=${state.frame} action=${action.name} " +
                     "selected=${state.selected} owner=${state.owner} side=${state.side} " +
-                    "controlPlayer=${control.selected} controlOwner=${control.owner} intendedReceiver=${plan.receiver}")
+                    "controlPlayer=${control.selected} controlOwner=${control.owner} intendedReceiver=${plan.receiver} " +
+                    "ballX=${state.ball.x} ballZ=${state.ball.z} height=${state.height} " +
+                    "touchDistance=${control.players.getOrNull(control.selected)?.distance(state.ball)} " +
+                    "direction=${state.direction} speed=${state.velocity.length()}")
             } else if (!setStick(movement)) return
             if (now >= nextPlaySample) {
                 nextPlaySample = now + 3000
@@ -913,7 +916,7 @@ class BotEngineService : Service() {
         if (!pressButton(BotAction.PASS, plan?.stick ?: BotStick())) return false
         val passer = state?.run { if (owner in ownPlayers) owner else selected } ?: -1
         actionWindow.sent(SystemClock.elapsedRealtime(), BotAction.PASS, passer, !manual)
-        if (state != null) brain.kicked(state.frame, passer)
+        if (state != null) brain.kicked(state.frame, passer, plan?.receiver ?: -1)
         if (manual) {
             diagnostic("BOT_INPUT key=96 action=down nativeAccepted=true destination=private_bot_engine")
             report("Bot Pass input sent — check the response in eFootball")
