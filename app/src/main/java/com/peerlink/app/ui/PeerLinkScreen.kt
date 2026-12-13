@@ -1149,6 +1149,7 @@ private fun SettingsPage(
     var sustainedMatch by remember(ctx) { mutableStateOf(roomPrefs.getBoolean(sustainedKey, false)) }
     var skipBotPitch by remember { mutableStateOf(BotRendering.skipPitch(ctx)) }
     var reducedMatchWork by remember(ctx) { mutableStateOf(MatchWork.reduced(ctx)) }
+    var singleBatch by remember(ctx) { mutableStateOf(MatchWork.single(ctx)) }
     var balanceWorkers by remember(ctx) { mutableStateOf(MatchWork.balance(ctx)) }
     var extraSetupTime by remember(ctx) { mutableStateOf(MatchWork.extraSetupTime(ctx)) }
     var trimBotMedia by remember(ctx) { mutableStateOf(MatchWork.trimMedia(ctx)) }
@@ -1238,18 +1239,28 @@ private fun SettingsPage(
                         MatchWork.setReduced(ctx, it)
                     }
                     HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
-                    PrimeSwitchRow("Trim bot audio and video", "Try releasing silent bot sounds and skipping late video frames. Keep changes only if CPU use improves twice. Your game audio stays unchanged.", trimBotMedia) {
-                        trimBotMedia = it
-                        MatchWork.setTrimMedia(ctx, it)
+                    PrimeSwitchRow("Single bot worker", "Experimental. Run each batch of bot jobs on one worker. Keep it only if CPU use drops and play stays on pace. Applies from the next room.", singleBatch) {
+                        singleBatch = it
+                        MatchWork.setSingle(ctx, it)
                     }
-                    HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
-                    PrimeSwitchRow("Balance bot workers", "Experimental. When play falls behind, try matching eight workers to the match thread’s priority. Reverts if timing fails to improve.", balanceWorkers) {
-                        balanceWorkers = it
-                        MatchWork.setBalance(ctx, it)
-                    }
-                    if (trimBotMedia && balanceWorkers) {
-                        Text("Worker balancing can start once PeerLink switches the media settings back after an unsuccessful test.", color = PL.muted, fontSize = 12.sp,
+                    if (singleBatch) {
+                        Text("Worker balancing and media tests are paused while this is on.", color = PL.muted, fontSize = 12.sp,
                             modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp))
+                    } else {
+                        HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
+                        PrimeSwitchRow("Trim bot audio and video", "Try releasing silent bot sounds and skipping late video frames. Keep changes only if CPU use improves twice. Your game audio stays unchanged.", trimBotMedia) {
+                            trimBotMedia = it
+                            MatchWork.setTrimMedia(ctx, it)
+                        }
+                        HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
+                        PrimeSwitchRow("Balance bot workers", "Experimental. When play falls behind, try matching eight workers to the match thread’s priority. Reverts if timing fails to improve.", balanceWorkers) {
+                            balanceWorkers = it
+                            MatchWork.setBalance(ctx, it)
+                        }
+                        if (trimBotMedia && balanceWorkers) {
+                            Text("Worker balancing can start once PeerLink switches the media settings back after an unsuccessful test.", color = PL.muted, fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp))
+                        }
                     }
                     HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
                     if (sustainedMatchSupported) {

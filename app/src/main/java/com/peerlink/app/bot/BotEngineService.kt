@@ -83,6 +83,7 @@ class BotEngineService : Service() {
     @Synchronized
     private fun updateTickThread(tid: Int) {
         if (tid == 0) {
+            singleBatch?.playing(0)
             balance?.playing(0)
             media?.playing(0)
         }
@@ -105,6 +106,7 @@ class BotEngineService : Service() {
     private var nextNativeSample = 0L
     private val startupSamples = StartupDiagnosticSchedule()
     private var balance: MatchWorkerBalance? = null
+    @Volatile private var singleBatch: MatchBatch? = null
     @Volatile private var media: MatchMedia? = null
     private var reduceBackgroundWork = false
     private var nextMemoryReclaim = 0L
@@ -292,7 +294,15 @@ class BotEngineService : Service() {
                     reduceBackgroundWork = !detailedChecks && args.getBoolean("reduceBackgroundWork")
                     retainPitch = skipPitch && reduceBackgroundWork && args.getBoolean("retainPitch")
                     media?.close()
-                    val mediaReady = if (args.getBoolean("trimMedia")) {
+                    balance?.close()
+                    singleBatch?.close()
+                    val singleRequested = args.getBoolean("singleBatch")
+                    singleBatch = if (singleRequested && EngineRuntime.gameplayTimingAvailable) {
+                        val timer = Handler(Looper.getMainLooper())
+                        MatchBatch(LocalBatch, SystemClock::elapsedRealtime,
+                            { delay, fn -> check(timer.postDelayed({ fn() }, delay)) }, EngineRuntime::journal)
+                    } else null
+                    val mediaReady = if (!singleRequested && args.getBoolean("trimMedia")) {
                         val bindings = runCatching { EngineRuntime.nativeBotMediaBindings() }.getOrDefault(-1)
                         MatchMedia.preflight(bindings, EngineRuntime.gameplayTimingAvailable, EngineRuntime::journal)
                     } else false
@@ -301,15 +311,14 @@ class BotEngineService : Service() {
                         MatchMedia(EngineRuntime::nativeBotMedia, SystemClock::elapsedRealtime,
                             { delay, callback -> timer.postDelayed({ callback() }, delay) }, EngineRuntime::journal)
                     } else null
-                    balance?.close()
-                    balance = if (args.getBoolean("balanceWorkers") && EngineRuntime.gameplayTimingAvailable) {
+                    balance = if (!singleRequested && args.getBoolean("balanceWorkers") && EngineRuntime.gameplayTimingAvailable) {
                         val watchdog = Handler(Looper.getMainLooper())
                         MatchWorkerBalance(LocalBotWorkers, SystemClock::elapsedRealtime,
                             { delayMs, callback -> check(watchdog.postDelayed({ callback() }, delayMs)) },
                             EngineRuntime::journal)
                     } else null
                     EngineRuntime.journal("BOT_MATCH_WORK detailedChecks=$detailedChecks skipHiddenPitch=$skipPitch retainPitch=$retainPitch " +
-                        "controllerTid=${Process.myTid()} reduceBackgroundWork=$reduceBackgroundWork balanceWorkers=${balance != null} trimMedia=${media != null}")
+                        "controllerTid=${Process.myTid()} reduceBackgroundWork=$reduceBackgroundWork balanceWorkers=${balance != null} trimMedia=${media != null} singleRequested=$singleRequested singleBatch=${singleBatch != null}")
                     val ok = EngineRuntime.setupMatch(args.getLong("peer"), args.getLong("gameId"),
                         requireNotNull(args.getString("sid")), "MYCLUB_LOBBY_ROOM_MATCH_1VS1",
                         requireNotNull(args.getString("keyword")), requireNotNull(args.getByteArray("squad")),
@@ -380,6 +389,7 @@ class BotEngineService : Service() {
 
     private fun reportRoundEnd(end: RoomRoundEnd) {
         if (reportedRoundEnd == end || reportedRoundEnd == RoomRoundEnd.RESULT) return
+        singleBatch?.close()
         media?.close()
         clearPitch()
         val recipient = observer ?: return
@@ -419,6 +429,9 @@ class BotEngineService : Service() {
             EngineRuntime.nativeSetHiddenPitchPlay(live, until)
         }
         val needsMatchCpu = state.needsMatchCpu(enteredGameplay, matchEnded)
+        val batch = singleBatch
+        val inBatch = needsMatchCpu && enteredGameplay && state.canControlMatch && !state.matchAtBreak
+        val batchToken = batch?.playing(if (inBatch) tid.toInt() else 0)
         val trial = balance
         val playable = needsMatchCpu && enteredGameplay && state.canTestPass && !state.matchAtBreak
         val mediaTrial = media
@@ -489,6 +502,10 @@ class BotEngineService : Service() {
                     if (trial != null && trialToken != null) {
                         trial.sample(trialToken, tid.toInt(), started, state.commandFrame, waitNs, processCpuMs,
                             ticks, inPlay && playable)
+                    }
+                    if (batch != null && batchToken != null) {
+                        batch.sample(batchToken, tid.toInt(), started, state.commandFrame, processCpuMs, waitNs,
+                            ticks, inBatch && started - now in 0L..400L)
                     }
                     val stall = gameThreadWait.sample(tid, started, waitNs, state.commandFrame)
                     val triggerPending = stall != null || pressure != null
@@ -937,6 +954,7 @@ class BotEngineService : Service() {
         return true
     }
     override fun onDestroy() {
+        singleBatch?.close()
         media?.close()
         balance?.close()
         updateTickThread(0)

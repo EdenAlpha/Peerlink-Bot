@@ -6,6 +6,13 @@ import android.content.Context
 internal object MatchWork {
     private const val KEY = "reduce_match_background_work"
     private const val BALANCE = "balance_bot_workers"
+    // Changing the dispatcher is a separate opt-in from matching priorities.
+    private const val SINGLE = "bot_single_listener"
+    fun single(context: Context) = prefs(context).getBoolean(SINGLE, false)
+    fun setSingle(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(SINGLE, enabled).apply()
+    }
+
     private const val MEDIA = "trim_headless_bot_media"
     private const val EXTRA_SETUP = "extra_team_setup_time"
 

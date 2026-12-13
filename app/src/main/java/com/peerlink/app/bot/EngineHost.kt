@@ -383,10 +383,12 @@ object EngineHost {
             putBoolean("extraSetupTime", com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB &&
                 installation.versionName == GameDatabaseSchema.CURRENT_VERSION && MatchWork.extraSetupTime(owner))
             putBoolean("retainPitch", privateBot)
-            val trimMedia = privateBot && MatchWork.trimMedia(owner)
+            val single = privateBot && MatchWork.single(owner)
+            putBoolean("singleBatch", single)
+            val trimMedia = privateBot && !single && MatchWork.trimMedia(owner)
             putBoolean("trimMedia", trimMedia)
             // Avoid a simultaneous change to CPU weights during the media comparison.
-            putBoolean("balanceWorkers", privateBot && MatchWork.balance(owner))
+            putBoolean("balanceWorkers", privateBot && !single && MatchWork.balance(owner))
             putBoolean("skipPitch", installation.versionName == GameDatabaseSchema.CURRENT_VERSION && BotRendering.skipPitch(owner))
             putLong("peer", peer); putLong("gameId", gameId); putString("sid", sid)
             putString("keyword", GateCodec.sKeyword(protocol.clientVersion, protocol.build)); putByteArray("squad", squad)

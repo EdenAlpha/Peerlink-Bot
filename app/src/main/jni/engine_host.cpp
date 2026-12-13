@@ -85,6 +85,7 @@ const char *peerlink_null_client_rhi_diagnostics();
 
 #define TAG "PeerlinkEngineHost"
 void peerlink_prepare_bot_media(void* library, void* image);
+void peerlink_prepare_bot_batch(uintptr_t image);
 namespace {
 constexpr uint64_t kEngineSize = 161937720ULL;
 uintptr_t g_base = 0;
@@ -2612,6 +2613,7 @@ static jlong load_updated_engine(JNIEnv* env, jobject self, jstring path) {
         g_engine_version.store(PEERLINK_ENGINE_1120, std::memory_order_relaxed);
     }
     peerlink_prepare_bot_media(g_bot_library, reinterpret_cast<void*>(g_base));
+    peerlink_prepare_bot_batch(g_base);
     return static_cast<jlong>(g_base);
 }
 
