@@ -118,11 +118,14 @@ def run(apk,old):
             continue
         if not old:
             assert room.call(PREFLIGHT)==0x40a
-        assert len(set(room.lookups))==15 and len(room.lookups)==15
+        count = 15 if old else 17
+        assert len(set(room.lookups)) == count and len(room.lookups) == count
+        if not old:
+            assert {'criMana_GetAllPauseFlag','criMana_SetAllPauseFlag'} <= set(room.lookups)
         assert room.call(CONTROL)==7 and room.threshold==1
         assert room.call(CONTROL,0)==0 and room.threshold==5
-        assert room.call(NORMAL)==IMAGE and len(room.lookups)==15
-        print(entry, 'passed load, 14 bindings, sample, restore, reuse')
+        assert room.call(NORMAL)==IMAGE and len(room.lookups)==count
+        print(entry, f'passed load, {count-1} bindings, sample, restore, reuse')
     if not old:
         other=Room(library,missing=['criMana_GetDecodeSkipFlag'])
         assert other.call(NORMAL)==IMAGE and other.call(PREFLIGHT)==0x30a

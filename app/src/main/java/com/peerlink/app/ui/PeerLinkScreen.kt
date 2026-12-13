@@ -1248,7 +1248,7 @@ private fun SettingsPage(
                             MatchWork.setFrameRest(ctx, it)
                         }
                         HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
-                        if (singleWorker) {
+                        if (singleWorker && skipBotPitch) {
                             PrimeSwitchRow("Pause hidden videos", "Pause the bot’s videos during active play. Videos resume at breaks. Applies from the next room.", quietVideo) {
                                 quietVideo = it
                                 MatchWork.setQuietVideo(ctx, it)

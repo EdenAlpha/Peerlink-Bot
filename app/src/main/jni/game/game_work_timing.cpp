@@ -215,12 +215,12 @@ void update_hidden_video(bool idle) {
     static peerlink::HiddenVideo policy;
     const auto frame = idle ? 0u : movie_frame.load(std::memory_order_acquire);
     if (!frame && !policy.held()) {
-        policy.update({}, 0);
+        policy.update({}, 0, 0);
         return;
     }
     const int saved = errno;
     using Event = peerlink::HiddenVideo::Event;
-    const auto change = policy.update(peerlink_bot_video(), frame);
+    const auto change = policy.update(peerlink_bot_video(), frame, read_clock_ns(CLOCK_MONOTONIC));
     if (change != Event::None) {
         const char *message = change == Event::Paused ? "paused" :
             change == Event::Resumed ? "resumed" : change == Event::Stalled ? "released_stall" :

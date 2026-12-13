@@ -13,26 +13,27 @@ struct VideoControl {
 // Only the game thread reads or changes the bot's movie subsystem.
 class HiddenVideo {
     uint32_t first = 0, last = 0;
-    unsigned unchanged = 0;
+    // Match snapshots arrive every 500 ms. Allow two polls plus jitter.
+    static constexpr int64_t staleNs = 1'250'000'000LL;
+    int64_t changedAt = 0;
     bool owns = false, blocked = false;
 public:
     enum class Event { None, Paused, Resumed, Unavailable, Lost, Stalled, Failed };
     bool held() const { return owns; }
-    Event update(const VideoControl& api, uint32_t frame) {
+    Event update(const VideoControl& api, uint32_t frame, int64_t now) {
         if (blocked && !owns) return Event::None;
-        const bool reset = !frame || frame < last;
+        const bool reset = !frame || frame < last || now <= 0 || now < changedAt;
         if (reset) {
-            first = last = unchanged = 0;
-        } else if (frame == last) {
-            if (unchanged < 15) ++unchanged;
-        } else {
+            first = last = 0;
+            changedAt = 0;
+        } else if (frame != last) {
             if (!first) first = frame;
             last = frame;
-            unchanged = 0;
+            changedAt = now;
         }
         // A missed signal or stopped match must release even when no
         // fresh service snapshots arrive. Never keep retrying a stalled pause.
-        const bool stale = unchanged >= 15;
+        const bool stale = !reset && now - changedAt >= staleNs;
         if (stale && !owns) { first = 0; return Event::None; }
         if (!owns && (reset || frame - first < 8)) return Event::None;
         if (!api.available()) {

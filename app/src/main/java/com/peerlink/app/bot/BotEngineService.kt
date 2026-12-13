@@ -341,6 +341,7 @@ class BotEngineService : Service() {
                 EngineProtocol.STOP -> {
                     diagnostic("PEERLINK_STOP component=engine_service reason=stop_command")
                     sampleDiagnostics()
+                    if (skipPitch) EngineRuntime.nativeSetHiddenPitchPlay(false)
                     diagnosticTask?.cancel(false)
                     automaticPlay = false
                     pollTask?.cancel(false)
@@ -411,8 +412,7 @@ class BotEngineService : Service() {
         val matchEnded = reportedRoundEnd != null || pollTask?.isCancelled == true
         if (skipPitch) {
             val live = !matchEnded && state.roundEnd == null && state.canTestPass
-            val frame = if (quietVideo && live && values.getOrNull(8) == 17L &&
-                state.connected && !state.matchAtBreak) state.commandFrame else 0L
+            val frame = if (quietVideo && live && !waitingAfterGoal) state.commandFrame else 0L
             EngineRuntime.nativeSetHiddenPitchPlay(live, frame)
         }
         val needsMatchCpu = state.needsMatchCpu(enteredGameplay, matchEnded)
@@ -816,6 +816,7 @@ class BotEngineService : Service() {
             val afterGoal = celebration.observingGoal(state)
             if (afterGoal != waitingAfterGoal) {
                 waitingAfterGoal = afterGoal
+                if (afterGoal && skipPitch && quietVideo) EngineRuntime.nativeSetHiddenPitchPlay(true)
                 EngineRuntime.journal("BOT_GOAL_INPUT frame=${state.frame} paused=$afterGoal ballX=${state.ball.x} ballZ=${state.ball.z}")
             }
             if (afterGoal) {

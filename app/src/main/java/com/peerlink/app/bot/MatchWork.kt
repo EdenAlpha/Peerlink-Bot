@@ -15,8 +15,7 @@ internal object MatchWork {
         context.packageName == "com.peerlink.app.preview.enginetest" && BotRendering.headless(context)
 
     private const val VIDEO = "pause_bot_video_preview37"
-    fun quietVideo(context: Context) = single(context) && BotRendering.skipPitch(context) &&
-        prefs(context).getBoolean(VIDEO, true)
+    fun quietVideo(context: Context) = prefs(context).getBoolean(VIDEO, true)
 
     fun setQuietVideo(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(VIDEO, enabled).apply()
