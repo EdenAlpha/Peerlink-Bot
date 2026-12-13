@@ -610,7 +610,7 @@ internal object EngineRuntime {
     external fun nativeBotCpuSnapshot(tid: Int): LongArray?
     external fun nativeSelectTickThread(tid: Int, sampleRunQueue: Boolean)
     external fun nativeDrainTickTiming(tid: Int): String?
-    external fun nativeSetHiddenPitchPlay(active: Boolean)
+    external fun nativeSetHiddenPitchPlay(active: Boolean, retainUntilMs: Long)
     external fun nativeBotMediaBindings(): Int
     external fun nativeBotMedia(active: Boolean): Int
     external fun nativeSetDetailedMatchChecks(enabled: Boolean)

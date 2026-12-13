@@ -376,6 +376,7 @@ object EngineHost {
             putBoolean("reduceBackgroundWork", MatchWork.reduced(owner))
             val privateBot = com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB &&
                 installation.versionName == GameDatabaseSchema.CURRENT_VERSION && BotRendering.headless(owner)
+            putBoolean("retainPitch", privateBot)
             val trimMedia = privateBot && MatchWork.trimMedia(owner)
             putBoolean("trimMedia", trimMedia)
             // Avoid a simultaneous change to CPU weights during the media comparison.
@@ -521,6 +522,10 @@ data class EngineSnapshot(val values: LongArray) {
     val connected get() = sessionConnected && field(3) == 4L && field(4) == 4L
     val metadataReady get() = field(5) == 5L && field(6) == 1L && field(7) == 0L
     val matchConstructed get() = field(8) == 17L && field(9) == 54L && field(10) == 22L
+    // Preserve an existing offscreen skip through recorded restart phases
+    // only. A restart never authorizes inputs or starts a drawing skip.
+    internal val pitchRestart get() = field(10) == 22L &&
+        ((field(8) == 20L && field(9) == 54L) || (field(8) == 17L && field(9) == 108L))
     internal fun needsMatchCpu(played: Boolean, terminal: Boolean): Boolean =
         !terminal && roundEnd == null && (matchConstructed || played && connected)
     internal fun needsMatchHints(played: Boolean, terminal: Boolean): Boolean =

@@ -63,6 +63,8 @@ class BotEngineService : Service() {
     private var nextPlaySample = 0L
     private var detailedMemory = false
     private var skipPitch = false
+    private val pitchWindow = HiddenPitchWindow()
+    private var retainPitch = false
     @Volatile private var pss = -1L
     @Volatile private var memoryReserveKiB = 0L
     private var memorySample: Future<*>? = null
@@ -286,8 +288,9 @@ class BotEngineService : Service() {
                     detailedTickTiming = detailedChecks
                     EngineRuntime.nativeSetDetailedMatchChecks(detailedChecks)
                     skipPitch = args.getBoolean("skipPitch") && EngineRuntime.gameplayTimingAvailable
-                    if (EngineRuntime.gameplayTimingAvailable) EngineRuntime.nativeSetHiddenPitchPlay(false)
+                    if (EngineRuntime.gameplayTimingAvailable) EngineRuntime.nativeSetHiddenPitchPlay(false, pitchWindow.clear())
                     reduceBackgroundWork = !detailedChecks && args.getBoolean("reduceBackgroundWork")
+                    retainPitch = skipPitch && reduceBackgroundWork && args.getBoolean("retainPitch")
                     media?.close()
                     val mediaReady = if (args.getBoolean("trimMedia")) {
                         val bindings = runCatching { EngineRuntime.nativeBotMediaBindings() }.getOrDefault(-1)
@@ -305,7 +308,7 @@ class BotEngineService : Service() {
                             { delayMs, callback -> check(watchdog.postDelayed({ callback() }, delayMs)) },
                             EngineRuntime::journal)
                     } else null
-                    EngineRuntime.journal("BOT_MATCH_WORK detailedChecks=$detailedChecks skipHiddenPitch=$skipPitch " +
+                    EngineRuntime.journal("BOT_MATCH_WORK detailedChecks=$detailedChecks skipHiddenPitch=$skipPitch retainPitch=$retainPitch " +
                         "controllerTid=${Process.myTid()} reduceBackgroundWork=$reduceBackgroundWork balanceWorkers=${balance != null} trimMedia=${media != null}")
                     val ok = EngineRuntime.setupMatch(args.getLong("peer"), args.getLong("gameId"),
                         requireNotNull(args.getString("sid")), "MYCLUB_LOBBY_ROOM_MATCH_1VS1",
@@ -340,6 +343,7 @@ class BotEngineService : Service() {
                     diagnosticTask?.cancel(false)
                     automaticPlay = false
                     pollTask?.cancel(false)
+                    clearPitch()
                     updateTickThread(0)
                     matchPriority.update(0, SystemClock.elapsedRealtime())
                     stopPlaying()
@@ -370,10 +374,14 @@ class BotEngineService : Service() {
         }
         message.recycle()
     }
+    private fun clearPitch() {
+        if (skipPitch) EngineRuntime.nativeSetHiddenPitchPlay(false, pitchWindow.clear())
+    }
+
     private fun reportRoundEnd(end: RoomRoundEnd) {
         if (reportedRoundEnd == end || reportedRoundEnd == RoomRoundEnd.RESULT) return
         media?.close()
-        if (skipPitch) EngineRuntime.nativeSetHiddenPitchPlay(false)
+        clearPitch()
         val recipient = observer ?: return
         runCatching { recipient.send(Message.obtain(null, EngineProtocol.ROUND_ENDED).apply {
             data = Bundle().apply { putInt("pid", Process.myPid()); putString("end", end.name) }
@@ -405,7 +413,11 @@ class BotEngineService : Service() {
         val playing = enteredGameplay || state.matchConstructed
         val tid = values.getOrNull(33) ?: 0L
         val matchEnded = reportedRoundEnd != null || pollTask?.isCancelled == true
-        if (skipPitch) EngineRuntime.nativeSetHiddenPitchPlay(!matchEnded && state.roundEnd == null && state.canTestPass)
+        if (skipPitch) {
+            val live = !matchEnded && state.roundEnd == null && state.canTestPass
+            val until = pitchWindow.retainUntil(state, now, retainPitch && enteredGameplay && !matchEnded)
+            EngineRuntime.nativeSetHiddenPitchPlay(live, until)
+        }
         val needsMatchCpu = state.needsMatchCpu(enteredGameplay, matchEnded)
         val trial = balance
         val playable = needsMatchCpu && enteredGameplay && state.canTestPass && !state.matchAtBreak
@@ -761,6 +773,7 @@ class BotEngineService : Service() {
         } catch (error: Exception) {
             automaticPlay = false
             pollTask?.cancel(false)
+            clearPitch()
             updateTickThread(0)
             matchPriority.update(0, SystemClock.elapsedRealtime())
             stopPlaying()

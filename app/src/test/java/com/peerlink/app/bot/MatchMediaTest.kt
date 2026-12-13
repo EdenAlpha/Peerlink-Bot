@@ -210,4 +210,20 @@ class MatchMediaTest {
         assertFalse(r.active)
         assertTrue(r.logs.any { "status=retry verified=true" in it })
     }
+
+    @Test fun recordsAlreadySilentAndIndividuallyRestoredVoices() {
+        val r = Room()
+        r.response = 7 or (1 shl 3) or (2 shl 8)
+        r.start()
+        assertTrue(r.logs.any { "requested=2" in it && "alreadySilent=1" in it })
+        r.response = 7 or (1 shl 3) or (1 shl 8) or (1 shl 16) or (1 shl 24)
+        r.next()
+        assertTrue(r.logs.any { "withoutVoice=1 requested=1" in it && "restoredStillMixing=1" in it })
+        r.response = 7 or (2 shl 24)
+        r.next()
+        r.next()
+        assertEquals(1, r.logs.count { "withoutVoice=0 requested=0" in it && "restoredStillMixing=2" in it })
+        r.trial.close()
+        assertFalse(r.active)
+    }
 }

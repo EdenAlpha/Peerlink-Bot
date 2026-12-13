@@ -66,7 +66,7 @@ internal class MatchMedia(
     private var firstBaseline = Block()
     private var firstTrim = Block()
     private var usefulReadings = 0
-    private var voiceFree = 0
+    private var lastAudio = -1
     private var video = false
     private var activeTid = 0
     private var generation = 0L
@@ -142,13 +142,17 @@ internal class MatchMedia(
         }
         val requests = (state ushr 8) and 255
         val freed = (state ushr 16) and 255
+        val alreadySilent = (state ushr 3) and 15
+        val stillMixing = (state ushr 24) and 15
+        val audio = state ushr 3
         val earlierSkip = state and 1 != 0
         if (freed > 0 || earlierSkip) ++usefulReadings
-        if (block.ms == 0L || freed > voiceFree || earlierSkip != video) {
+        if (audio != lastAudio || earlierSkip != video) {
             log("status=observed audioReady=${state and 2 != 0} videoReady=${state and 4 != 0} " +
-                "withoutVoice=$freed requested=$requests videoThresholdAdjusted=$earlierSkip")
+                "withoutVoice=$freed requested=$requests videoThresholdAdjusted=$earlierSkip " +
+                "alreadySilent=$alreadySilent restoredStillMixing=$stillMixing")
         }
-        voiceFree = maxOf(voiceFree,freed)
+        lastAudio = audio
         video = earlierSkip
         deadline = now + 3_500
         return true
@@ -157,7 +161,7 @@ internal class MatchMedia(
         if (++attempts > 5) return finish("interrupted")
         enabled = true
         usefulReadings = 0
-        voiceFree = 0
+        lastAudio = -1
         video = false
         if (!trim(now)) return
         watch(++timer, 3_500)

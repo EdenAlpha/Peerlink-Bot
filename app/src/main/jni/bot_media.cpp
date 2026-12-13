@@ -68,5 +68,6 @@ Java_com_peerlink_app_bot_EngineRuntime_nativeBotMedia(JNIEnv*, jobject, jboolea
     const auto s = trim.sample(audio,video);
     if (s.failed) return -2;
     return s.earlierSkip | (s.audioAvailable << 1) | (s.videoAvailable << 2) |
-        (s.voiceRequests << 8) | (s.withoutVoice << 16);
+        (s.alreadySilent << 3) | (s.voiceRequests << 8) | (s.withoutVoice << 16) |
+        (s.stillMixing << 24);
 }

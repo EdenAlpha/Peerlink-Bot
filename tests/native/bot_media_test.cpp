@@ -58,7 +58,7 @@ int main(){
             case 2:t.status=removed;break;
             case 3:t.mode=1;break;
             case 4:t.hasVoice=false;break;
-            case 5:t.volume=0;break;
+            case 5:t.volume=-.25f;break;
             case 6:failedRead=true;break;
             case 7:t.status=1;break;
         }
@@ -112,6 +112,61 @@ int main(){
         p.sample(a,v);reject=true;
         assert(!p.release(a,v));reject=false;
         assert(p.release(a,v) && t.volume==.75f);
+    }
+    {
+        init(); Trim p;
+        t.volume=0.f;
+        auto r=p.sample(a,v);
+        assert(r.voiceRequests==1 && r.alreadySilent==1 && !r.withoutVoice && calls==1);
+        assert(t.mode==virtualVoice && t.volume==0.f);
+        ++t.at; t.hasVoice=false;
+        assert(p.sample(a,v).withoutVoice==1);
+        assert(p.release(a,v) && t.mode==ordinary && t.volume==0.f && calls==2);
+    }
+    {
+        init(); Trim p;
+        t.volume=0.f;
+        assert(p.sample(a,v).alreadySilent==1);
+        ++t.at; t.volume=.8f;
+        assert(p.sample(a,v).voiceRequests==0);
+        assert(t.mode==ordinary && t.volume==.8f && calls==2);
+        assert(p.release(a,v));
+    }
+    {
+        // One sound continues mixing despite silence, the other has a
+        // running clock and gave up its voice. Keep only the second change.
+        init(); Trim p;
+        static Track tracks[2];
+        tracks[0].id=0;
+        tracks[1].id=1;
+        tracks[1].volume=0.f;
+        Audio mixed=a;
+        mixed.enumerate=[](EachPlayer cb,void* user){for (auto& item:tracks) cb(user,&item);};
+        mixed.status=[](Id id){return tracks[id].status;};
+        mixed.elapsed=[](Id id){return tracks[id].at;};
+        mixed.voice=[](Id id)->void*{return tracks[id].hasVoice ? &tracks[id] : nullptr;};
+        mixed.readVolume=[](Id id,uint32_t,float* out){*out=tracks[id].volume;return 1;};
+        mixed.readMode=[](Id id,uint32_t,uint32_t* out){*out=tracks[id].mode;return 1;};
+        mixed.setVolume=[](Id id,float value){++calls;tracks[id].volume=value;};
+        mixed.setMode=[](Id id,uint32_t value){++calls;tracks[id].mode=value;};
+        auto r=p.sample(mixed,v);
+        assert(r.voiceRequests==2 && r.alreadySilent==1 && calls==3);
+        tracks[1].hasVoice=false;
+        for (int i=1; i<=12; ++i) {
+            ++tracks[0].at; ++tracks[1].at;
+            r=p.sample(mixed,v);
+            assert(!r.failed && r.withoutVoice==1 && r.alreadySilent==1);
+            if (i>=2) {
+                assert(r.voiceRequests==1 && r.stillMixing==1 && calls==5);
+                assert(tracks[0].volume==.75f && tracks[0].mode==ordinary);
+                assert(tracks[1].volume==0.f && tracks[1].mode==virtualVoice);
+            }
+        }
+        assert(p.release(mixed,v) && tracks[1].volume==0.f && tracks[1].mode==ordinary);
+        assert(calls==6 && threshold==5.f);
+        tracks[1].hasVoice=true;
+        assert(p.sample(mixed,v).voiceRequests==2); // new comparison, fresh state
+        assert(p.release(mixed,v));
     }
     std::puts("media controls OK");
 }

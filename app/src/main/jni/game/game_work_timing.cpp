@@ -22,7 +22,7 @@ namespace {
 peerlink::GameWorkMailbox work;
 peerlink::TickMeasurements measurements;
 std::atomic<bool> sample_runqueue{false};
-std::atomic<bool> skip_live_pitch{false};
+std::atomic<int64_t> pitch_request{0};
 peerlink::IdleRoomPacer empty_room;
 
 #if defined(__aarch64__)
@@ -108,16 +108,23 @@ void update_hidden_pitch(uintptr_t game_engine) {
     if (timing != &kTiming1120) return;
     static peerlink::HiddenPitch policy;
     static unsigned until_probe = 0;
-    static bool last_live = false;
+    using Mode = peerlink::PitchRequest::Mode;
+    static Mode last_mode = Mode::Restore;
+    static uintptr_t skipped_world = 0;
     static uintptr_t last_reported_viewport = 0;
-    const bool live = skip_live_pitch.load(std::memory_order_relaxed);
-    const bool transition = live != last_live;
-    last_live = live;
-    if (transition) last_reported_viewport = 0;
-    if (!live && !policy.changed_viewport) return;
-    if (!transition && until_probe) { --until_probe; return; }
-    until_probe = 26;
     const int saved_errno = errno;
+    const auto request = pitch_request.load(std::memory_order_relaxed);
+    // CLOCK_BOOTTIME matches SystemClock.elapsedRealtime. Check expiry even
+    // between viewport probes, including when the service stops polling.
+    const auto mode = peerlink::PitchRequest::read(request,
+        request > 0 ? read_clock_ns(CLOCK_BOOTTIME) / 1'000'000 : 0);
+    const bool live = mode == Mode::Live;
+    const bool transition = mode != last_mode;
+    last_mode = mode;
+    if (transition) last_reported_viewport = 0;
+    if (!live && !policy.changed_viewport) { errno = saved_errno; return; }
+    if (!transition && until_probe) { --until_probe; errno = saved_errno; return; }
+    until_probe = 26;
     // These UGameplayStatics accessors and UWorld::GetGameViewport belong to
     // the SHA-verified 11.2.0 engine. The timing hook is headless-only.
     const uintptr_t world = *reinterpret_cast<const uintptr_t *>(engine_base + 0xa627e60);
@@ -129,17 +136,23 @@ void update_hidden_pitch(uintptr_t game_engine) {
         const uintptr_t viewport = viewport_for(world);
         if (viewport) {
             const bool before = drawing(world);
-            const auto action = policy.action(viewport, live, before);
+            const bool retain = mode == Mode::Retain && world == skipped_world &&
+                                viewport == policy.changed_viewport;
+            const auto action = policy.action(viewport, live, before, retain);
             if (action != peerlink::HiddenPitch::Action::None) {
                 const bool enable = action == peerlink::HiddenPitch::Action::Restore;
                 set_drawing(world, enable);
                 const bool after = drawing(world);
-                if (after == enable) policy.applied(viewport, action);
+                if (after == enable) {
+                    policy.applied(viewport, action);
+                    skipped_world = enable ? 0 : world;
+                }
                 if (after == enable || last_reported_viewport != viewport)
                     peerlink_journal("BOT_PITCH_DRAW live=%u before=%u after=%u verified=%u",
                         unsigned(live), unsigned(before), unsigned(after), unsigned(after == enable));
             } else if (last_reported_viewport != viewport) {
-                peerlink_journal("BOT_PITCH_DRAW live=%u alreadyDrawing=%u", unsigned(live), unsigned(before));
+                peerlink_journal("BOT_PITCH_DRAW live=%u alreadyDrawing=%u retained=%u",
+                    unsigned(live), unsigned(before), unsigned(retain && !before));
             }
             last_reported_viewport = viewport;
         } else if (transition) {
@@ -172,7 +185,7 @@ void peerlink_observe_game_tick(uintptr_t engine, uint32_t idle, GameTick tick, 
     thread_local int64_t next_queue_ns = 0;
     const bool check_queue = observe && timing_sample.pacing_start_ns >= next_queue_ns &&
         (sample_runqueue.load(std::memory_order_relaxed) ||
-         (timing == &kTiming1120 && skip_live_pitch.load(std::memory_order_relaxed)));
+         (timing == &kTiming1120 && pitch_request.load(std::memory_order_relaxed) == peerlink::PitchRequest::live));
     int queue_fd = -1;
     const auto probe_start = check_queue ? read_clock_ns(CLOCK_MONOTONIC) : 0;
     if (check_queue) {
@@ -316,8 +329,9 @@ extern "C" JNIEXPORT void JNICALL Java_com_peerlink_app_bot_EngineRuntime_native
 }
 
 extern "C" JNIEXPORT void JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSetHiddenPitchPlay(
-        JNIEnv *, jobject, jboolean active) {
-    skip_live_pitch.store(active == JNI_TRUE, std::memory_order_relaxed);
+        JNIEnv *, jobject, jboolean active, jlong retain_until_ms) {
+    pitch_request.store(peerlink::PitchRequest::encode(active == JNI_TRUE, retain_until_ms),
+                        std::memory_order_relaxed);
 }
 
 extern "C" JNIEXPORT void JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSelectTickThread(

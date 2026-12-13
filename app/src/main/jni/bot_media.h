@@ -41,6 +41,7 @@ struct Video {
 
 struct Snapshot {
     int audioAvailable{}, videoAvailable{}, voiceRequests{}, withoutVoice{}, earlierSkip{}, failed{};
+    int alreadySilent{}, stillMixing{};
 };
 
 class Trim {
@@ -69,6 +70,10 @@ class Trim {
     bool triedVideo = false;
     bool stopAudio = false;
     int searches = 0;
+    // Do not keep muting a playback which retained a real mixer voice.
+    // Bound discovery even when the scene keeps replacing the sounds.
+    std::array<Id,8> declined{};
+    size_t declineCount = 0;
     static constexpr float normalFrames = 5.f, headlessFrames = 1.f;
     static bool read(const Audio& a, Id id, float& volume, uint32_t& mode) {
         return a.readVolume(id,volumeParam,&volume) == 1 && std::isfinite(volume) &&
@@ -102,6 +107,9 @@ class Trim {
                 if (s.id == id) tracked = true;
                 if (s.id == none) free = &s;
             }
+            for (size_t j = 0; j < declineCount; ++j) {
+                if (declined[j] == id) tracked = true;
+            }
             if (tracked) continue;
             if (!free) break;
             if (a.status(id) != playing) continue;
@@ -111,13 +119,17 @@ class Trim {
             // Ignore short effects, empty voices, unknown settings and any
             // playback already using its own silence/stop/retrigger policy.
             if (at < 1000 || !a.voice(id) || !read(a,id,volume,mode) ||
-                mode != ordinary || volume <= 0 || volume > 1) continue;
+                mode != ordinary || volume < 0 || volume > 1) continue;
             *free = {id,volume,at,true,false,0};
             a.setMode(id,virtualVoice);
             uint32_t value{};
             if (a.readMode(id,modeParam,&value) == 1 && value == virtualVoice) {
-                free->volumeChanged = true;
-                a.setVolume(id,0.f);
+                // A zero gain can still consume a voice in normal mode. For
+                // those sounds change only the mode, never the original gain.
+                if (free->volume > 0.f) {
+                    free->volumeChanged = true;
+                    a.setVolume(id,0.f);
+                }
                 if (read(a,id,volume,mode) && volume == 0 && mode == virtualVoice) continue;
             }
             // A partial change is never accepted.
@@ -135,6 +147,7 @@ public:
         }
         stopAudio = false;
         searches = 0;
+        declineCount = 0;
         triedVideo = false;
         return ok && !ownsVideo;
     }
@@ -164,8 +177,8 @@ public:
             float volume{};
             uint32_t mode{};
             const auto now = a.elapsed(s.id);
-            // If a clock stalls, the middleware reconfigures a sound, or
-            // virtualization does not release a voice, back out of audio.
+            // A stalled clock, lost parameter or scene change still aborts
+            // all audio changes. A healthy but ineffective voice is local.
             if (now <= s.at || !read(a,s.id,volume,mode) || mode != virtualVoice ||
                 volume != 0.f || a.status(s.id)!=playing) {
                 stopAudio = true;
@@ -173,14 +186,23 @@ public:
             }
             s.at = now;
             if (!a.voice(s.id)) { ++r.withoutVoice; s.checks=0; }
-            else if (++s.checks >= 2) { stopAudio = true; break; }
+            else if (++s.checks >= 2) {
+                if (declineCount < declined.size()) declined[declineCount++] = s.id;
+                if (!undo(a,s)) { r.failed = 1; break; }
+            }
         }
-        if (r.audioAvailable && !stopAudio && !r.failed && searches++ % 4 == 0) discover(a);
+        if (r.audioAvailable && !stopAudio && !r.failed && declineCount < declined.size() &&
+            searches++ % 4 == 0) discover(a);
         if (stopAudio) {
             for (auto& s : voices) if (!undo(a,s)) r.failed = 1;
             r.withoutVoice = 0;
         }
-        for (const auto& s : voices) if (s.id != none) ++r.voiceRequests;
+        r.stillMixing = static_cast<int>(declineCount);
+        for (const auto& s : voices) {
+            if (s.id == none) continue;
+            ++r.voiceRequests;
+            if (s.volume == 0.f) ++r.alreadySilent;
+        }
         return r;
     }
 };

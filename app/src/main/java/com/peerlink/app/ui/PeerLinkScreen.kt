@@ -1223,12 +1223,12 @@ private fun SettingsPage(
         item(key = "match") {
             SettingsGroup {
                 if (com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB) {
-                    PrimeSwitchRow("Reduce match CPU use", "Group timing logs and check background apps less often when stable. Prime may take longer to spot a new app. Applies from the next room.", reducedMatchWork) {
+                    PrimeSwitchRow("Reduce match CPU use", "Keep the hidden pitch off through short breaks when pitch skipping is on. Group logs and check background apps less often. Applies from the next room.", reducedMatchWork) {
                         reducedMatchWork = it
                         MatchWork.setReduced(ctx, it)
                     }
                     HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
-                    PrimeSwitchRow("Trim bot audio and video", "Experimental. Compare CPU use with and without lighter media processing during play. Applies from the next room.", trimBotMedia) {
+                    PrimeSwitchRow("Trim bot audio and video", "Try releasing silent bot sounds and skipping late video frames. Keep changes only if CPU use improves twice. Your game audio stays unchanged.", trimBotMedia) {
                         trimBotMedia = it
                         MatchWork.setTrimMedia(ctx, it)
                     }
