@@ -11,30 +11,37 @@ internal class NativeConnectionTrace {
 
     fun sample(state: EngineSnapshot, observedAtMs: Long): List<Event> {
         val before = previous
-        val changed = before == null || state.connectionFields() != before.connectionFields()
+        val changed = before == null || !state.sameConnection(before)
         val firstFailure = state.nativeFailed && !failed
-        val events = mutableListOf<Event>()
+        val report = changed || observedAtMs - lastReportAt >= 5000
+        val events = if (report || firstFailure) ArrayList<Event>(2) else null
         if (firstFailure) {
             failed = true
-            events += Event("FIRST_NATIVE_FAILURE observedAtMs=$observedAtMs " +
+            checkNotNull(events).add(Event("FIRST_NATIVE_FAILURE observedAtMs=$observedAtMs " +
                 "previousSampleGapMs=${if (before == null) -1 else observedAtMs - previousAt} " +
                 "observedIn=bot_engine disconnectInitiator=unresolved " +
                 "reason=${state.nativeFailureReason}; ${state.connectionDetails()} " +
-                "previous={${before?.connectionDetails() ?: "unavailable"}}", true)
+                "previous={${before?.connectionDetails() ?: "unavailable"}}", true))
         }
-        if (changed || observedAtMs - lastReportAt >= 5000) {
-            events += Event("NATIVE_STATE observedAtMs=$observedAtMs ${state.connectionDetails()}")
+        if (report) {
+            checkNotNull(events).add(Event("NATIVE_STATE observedAtMs=$observedAtMs ${state.connectionDetails()}"))
             lastReportAt = observedAtMs
         }
-        previous = EngineSnapshot(state.values.copyOf())
+        // Preserve a private copy even when the caller reuses the input buffer.
+        if (before != null && before.values.size == state.values.size) state.values.copyInto(before.values)
+        else previous = EngineSnapshot(state.values.copyOf())
         previousAt = observedAtMs
-        return events
+        return events ?: emptyList()
     }
 }
 
 private fun EngineSnapshot.number(index: Int) = values.getOrElse(index) { 0 }
-internal fun EngineSnapshot.connectionFields() =
-    (listOf(0, 1, 2, 3, 4, 5, 6, 7, 19, 21, 22) + (23..28)).map { number(it) }
+private fun EngineSnapshot.sameConnection(other: EngineSnapshot): Boolean {
+    for (i in 0..7) if (number(i) != other.number(i)) return false
+    if (number(19) != other.number(19)) return false
+    for (i in 21..28) if (number(i) != other.number(i)) return false
+    return true
+}
 
 internal val EngineSnapshot.nativeFailed: Boolean
     get() = number(7) != 0L || number(5) == 6L || number(3) == 6L || number(4) == 6L

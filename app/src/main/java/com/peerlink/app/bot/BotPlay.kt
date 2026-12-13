@@ -62,8 +62,19 @@ internal data class BotPlayState(
             players.getOrNull(selected) != null -> selected
             !complete -> -1
             carrier in ownPlayers -> carrier
-            else -> ownPlayers.filter { it != ownKeeper && (ownKeeper >= 0 || it % 11 != 0) }
-                .minByOrNull { players[it]!!.distance(ball) } ?: -1
+            else -> {
+                var closest = -1
+                var best = Float.POSITIVE_INFINITY
+                for (id in ownPlayers) {
+                    if (id == ownKeeper || (ownKeeper < 0 && id % 11 == 0)) continue
+                    val distance = players[id]!!.distance(ball)
+                    if (distance < best) {
+                        best = distance
+                        closest = id
+                    }
+                }
+                closest
+            }
         }
         return if (owner == carrier && selected == controlled) this else copy(owner = carrier, selected = controlled, estimatedSelection = selected < 0 && controlled >= 0)
     }
@@ -385,7 +396,7 @@ internal class BotBrain {
         var receiver: PitchPoint? = null
         var bestScore = Float.NEGATIVE_INFINITY
         var receiverId = -1
-        var bestAction = BotAction.PASS
+        var bestWidth = 0f
         val ball = state.ball
         for (id in state.ownPlayers) {
             if (id == state.selected || id == state.ownKeeper) continue
@@ -394,6 +405,13 @@ internal class BotBrain {
             if (distance !in 3f..33f || abs(target.z) >= 33f || seen == 0) continue
             if (seen == 11 && target.x * attackDirection > offsideLine + 0.05f) continue
 
+            // The score caps lane width at 7 and space at 9. If a perfect
+            // lane cannot win, its interception tests cannot change the pass.
+            // Use the exact same float operations and tie rule as scoring.
+            val advance = (target.x - player.x) * attackDirection
+            val progress = advance.coerceIn(-14f, 19f) * 0.48f
+            val cost = distance * 0.19f
+            if (progress + 7f * 1.1f + 9f * 0.6f - cost <= bestScore) continue
             // Assisted ground passes can go to the receiver's feet even when the stick leads them.
             // Both the direct line and the aimed line must be playable from the actual ball.
             val direct = passingMargin(state, ball, target)
@@ -405,25 +423,12 @@ internal class BotBrain {
             if (width < 1.35f || nearerReceiverOnLine(state, id, player, aim)) continue
             val space = nearestOpponent(state, aim)
             if (space < 2.5f) continue
-            val advance = (target.x - player.x) * attackDirection
-            val score = advance.coerceIn(-14f, 19f) * 0.48f + minOf(width, 7f) * 1.1f +
-                minOf(space, 9f) * 0.6f - distance * 0.19f
+            val score = progress + minOf(width, 7f) * 1.1f + minOf(space, 9f) * 0.6f - cost
             if (score <= bestScore) continue
             bestScore = score
             receiver = aim
             receiverId = id
-            bestAction = BotAction.PASS
-            if (!isKeeper && seen == 11 && closingPressure <= 6f && pressure >= 2f &&
-                advance in 8f..23f && target.x * attackDirection < offsideLine - 1f && width > 2.8f &&
-                motionX[id] * attackDirection >= -0.04f) {
-                // A through ball travels beyond the teammate. Check that extra stretch as well.
-                val beyond = PitchPoint(aim.x + 4f * attackDirection, aim.z)
-                if (abs(beyond.x) < 51f && passingMargin(state, ball, beyond) >= 2.5f &&
-                    nearestOpponent(state, beyond) >= 3.5f && !nearerReceiverOnLine(state, id, player, beyond)) {
-                    receiver = beyond
-                    bestAction = BotAction.THROUGH
-                }
-            }
+            bestWidth = width
         }
 
         if (receiver != null) {
@@ -440,7 +445,18 @@ internal class BotBrain {
             val stalled = state.frame - receivedAt >= 6 && (player.x - receivedX) * attackDirection < 0.8f
             if (isKeeper || attackDirection == 0 || stalled || !breakaway && !escapingChaser &&
                 (closingPressure <= 6f || advance >= 7f || runClearance < 2f)) {
-                return BotPlay(steer(player, receiver), bestAction, receiverId)
+                // Through-ball checks affect only the final pass type and aim.
+                // Never perform them for a discarded candidate or a dribble.
+                val target = state.players[receiverId]!!
+                if (!isKeeper && seen == 11 && closingPressure <= 6f && pressure >= 2f &&
+                    advance in 8f..23f && target.x * attackDirection < offsideLine - 1f && bestWidth > 2.8f &&
+                    motionX[receiverId] * attackDirection >= -0.04f) {
+                    val beyond = PitchPoint(receiver.x + 4f * attackDirection, receiver.z)
+                    if (abs(beyond.x) < 51f && passingMargin(state, ball, beyond, 2.5f) >= 2.5f &&
+                        nearestOpponent(state, beyond) >= 3.5f && !nearerReceiverOnLine(state, receiverId, player, beyond))
+                        return BotPlay(steer(player, beyond), BotAction.THROUGH, receiverId)
+                }
+                return BotPlay(steer(player, receiver), BotAction.PASS, receiverId)
             }
         }
         if (isKeeper || receiver == null && pressure < 2f && player.x * attackDirection < -30f) {
@@ -488,6 +504,10 @@ internal class BotBrain {
             val dx = tx - player.x
             val dz = tz - player.z
             val squared = dx * dx + dz * dz
+            val progress = dx * attackDirection
+            val edgePenalty = (abs(tz) - 27f).coerceAtLeast(0f) * 0.23f
+            // A completely unmarked run is the upper bound for this lane.
+            if (7f + 8f * 0.55f + progress * 0.30f - edgePenalty <= bestScore) continue
             val length = sqrt(squared)
             if (length < 1.5f) continue
             // Measure both distances on one visit to each defender. A chaser
@@ -509,9 +529,8 @@ internal class BotBrain {
                 laneSquared = minOf(laneSquared, gapX * gapX + gapZ * gapZ)
             }
             val laneSpace = sqrt(laneSquared)
-            val progress = dx * attackDirection
             val score = minOf(laneSpace, 7f) + minOf(sqrt(endSquared), 8f) * 0.55f +
-                progress * 0.30f - (abs(tz) - 27f).coerceAtLeast(0f) * 0.23f
+                progress * 0.30f - edgePenalty
             if (score > bestScore) {
                 bestScore = score
                 bestX = tx
@@ -625,7 +644,7 @@ internal class BotBrain {
 
     private val noMovement = PitchPoint(0f, 0f)
 
-    private fun passingMargin(state: BotPlayState, from: PitchPoint, to: PitchPoint): Float {
+    private fun passingMargin(state: BotPlayState, from: PitchPoint, to: PitchPoint, required: Float = 1.35f): Float {
         val dx = to.x - from.x
         val dz = to.z - from.z
         val squared = maxOf(0.01f, dx * dx + dz * dz)
@@ -660,7 +679,7 @@ internal class BotBrain {
                 margin = minOf(margin, sqrt(x * x + z * z) - reach)
                 // Every caller rejects a lane below this margin. Later
                 // defenders can only reduce the minimum further.
-                if (margin < 1.35f) return margin
+                if (margin < required) return margin
             }
         }
         return margin

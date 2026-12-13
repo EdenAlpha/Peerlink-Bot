@@ -84,7 +84,7 @@ Java_com_peerlink_app_bot_LocalBotWorkers_restore(JNIEnv *, jobject) {
 
 extern "C" JNIEXPORT jlongArray JNICALL
 Java_com_peerlink_app_bot_EngineRuntime_nativeBotCpuSnapshot(JNIEnv *env, jobject, jint tid) {
-    jlong result[2 + peerlink::cost::max_tasks * 4];
+    jlong result[peerlink::cost::output_size];
     const int size = peerlink::cost::snapshot(result,tid);
     if (!size) return nullptr;
     jlongArray data = env->NewLongArray(size);
