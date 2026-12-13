@@ -32,13 +32,13 @@ room_packages() (
       com.peerlink.app com.peerlink.app.enginetest com.peerlink.app.preview.enginetest \
       jp.konami.pesam moe.shizuku.privileged.api \
       com.android.vending com.google.android.gms com.google.android.play.games
-    printf '%s\n' "$home" "$dialer" "$sms" "$keyboard" "$accessibility" "$always_on_vpn/" "$vpn_services" "$admins" "$alerts" "$broadcast" |
+    printf '%s\n' "$home" "$dialer" "$sms" "$keyboard" "$accessibility" "$always_on_vpn/" "$vpn_services" "$admins" |
       tr ':' '\n' | awk -F/ 'NF > 1 { sub(/^[[:space:]]+/, "", $1); print $1 }'
   )
 
   optional='com.google.android.youtube com.android.chrome com.google.android.apps.photos com.google.android.apps.maps com.google.android.gm com.google.android.apps.docs com.google.android.apps.youtube.music com.transsion.aivoiceassistant com.transsnet.store com.facebook.services com.facebook.appmanager com.facebook.system com.instagram.android com.zhiliaoapp.musically com.zhiliaoapp.musically.go com.ss.android.ugc.trill'
 
-  printf '%s\n' '#downloaded' "$downloaded" '#keep' "$protected" '#installed' "$installed" |
+  printf '%s\n' '#downloaded' "$downloaded" '#keep' "$protected" '#alerts' "$alerts" "$broadcast" '#installed' "$installed" |
   awk -v optional="$optional" -v mode="$mode" -v user="$user_id" '
     BEGIN {
       n = split(optional, names, " ")
@@ -47,14 +47,21 @@ room_packages() (
     /^#/ { section = $0; next }
     section == "#downloaded" && /^package:/ { downloaded[substr($1, 9)] = 1; next }
     section == "#keep" && NF == 1 { keep[$1] = 1; next }
+    section == "#alerts" && index($1, "/") > 1 {
+      alert[substr($1, 1, index($1, "/") - 1)] = 1
+      next
+    }
     section == "#installed" && /^package:/ && $2 ~ /^uid:[0-9]+$/ {
       name = substr($1, 9)
       uid[name] = substr($2, 5)
       # Some versions hide privileged handlers from shell resolution.
       if (tolower(name) ~ /(cellbroadcast|cell_broadcast|emergency|wirelessalert|cmasreceiver|publicwarning)/)
-        keep[name] = 1
+        alert[name] = 1
     }
     END {
+      # Exclude every alias of a warning handler, including shared system
+      # UIDs. Unrelated system services retain their existing checks.
+      for (pkg in alert) if (pkg in uid) alert_uid[uid[pkg]] = 1
       for (pkg in keep) {
         if (pkg in uid && pkg != "com.google.android.gms") protected_uid[uid[pkg]] = 1
       }
@@ -64,19 +71,19 @@ room_packages() (
       for (pkg in uid) {
         id = uid[pkg]
         appid = id % 100000
-        if (int(id / 100000) != user || pkg !~ /^[A-Za-z][A-Za-z0-9_.]*$/) continue
+        if (id in alert_uid || int(id / 100000) != user || pkg !~ /^[A-Za-z][A-Za-z0-9_.]*$/) continue
         if (mode == "quiet-plan" && pkg == "com.google.android.gms" &&
             appid >= 10000 && appid <= 19999 && !(id in protected_uid)) {
           print id, pkg, (owners[id] == 1 ? "google" : "google-shared")
           continue
         }
-        if (pkg in keep || id in protected_uid) continue
+        if (pkg in keep) continue
         if (mode == "quiet-plan" && appid == 1000) {
           # Only a privately owned, cached app PID may use this path.
           print id, pkg, "shared"
           continue
         }
-        if (appid < 10000 || appid > 19999 ||
+        if (appid < 10000 || appid > 19999 || id in protected_uid ||
             ("com.google.android.gms" in uid && id == uid["com.google.android.gms"])) continue
         known_app = (pkg in downloaded || pkg in optional_app)
         if (mode == "prepare") {

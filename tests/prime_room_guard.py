@@ -36,6 +36,7 @@ package:vendor.shared uid:10422
 package:vendor.radio uid:10423
 package:com.example.unrelated uid:10424
 package:com.vendor.emergency uid:1000
+package:com.vendor.shared_warning uid:1000
 package:android uid:1000
 PACKAGES
                     ;;
