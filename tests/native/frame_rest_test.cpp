@@ -27,15 +27,30 @@ int main() {
     auto t=r.plan(now,deadline,coarse,period);
     r.complete(t,deadline-10000,deadline,true);
     assert(r.guard()>330000);
+    for (int miss=1;miss<=20;++miss) {
+        t=r.plan(now,deadline,coarse,period);
+        assert(t>0);
+        r.complete(t,deadline+1,deadline,true);
+        assert(!r.cooling());
+        for(int n=0;n<120;++n) {
+            t=r.plan(now,deadline,coarse,period);
+            assert(t>0);
+            r.complete(t,t+50'000,deadline,true);
+        }
+    }
     for (int miss=1;miss<=3;++miss) {
         t=r.plan(now,deadline,coarse,period);
         assert(t>0);
         r.complete(t,deadline+1,deadline,true);
-        assert(r.guard()==1750000);
-        for(int k=0;k<120;++k) assert(!r.plan(now,deadline,coarse,period));
+        if (miss<3) assert(!r.cooling());
     }
-    for(int k=0;k<10000;++k) assert(!r.plan(now,deadline,coarse,period));
-    assert(r.cooling()==UINT32_MAX);
+    assert(r.cooling()==600 && r.guard()==1750000);
+    for (int n=0;n<600;++n) assert(!r.plan(now,deadline,coarse,period));
+    t=r.plan(now,deadline,coarse,period);
+    assert(t>0);
+    r.complete(t,deadline+2'000'001,deadline,true);
+    for (int n=0;n<120;++n) assert(!r.plan(now,deadline,coarse,period));
+    assert(r.plan(now,deadline,coarse,period)>0);
     for (int failure=0;failure<2;++failure) {
         FrameRest f;
         const auto target=f.plan(now,deadline,coarse,period);

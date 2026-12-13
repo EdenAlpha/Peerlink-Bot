@@ -14,6 +14,7 @@ class FrameRest {
     int64_t guard_ = 650 * us;
     unsigned stable_ = 0;
     unsigned strikes_ = 0;
+    unsigned onTime_ = 0;
     unsigned cooldown_ = 0;
 
 public:
@@ -24,7 +25,10 @@ public:
         if (now <= 0 || deadline <= now || period < 8'000'000 || period > 42'000'000 ||
             coarse < 3'000'000 || coarse >= period || deadline - now > period + 20 * us)
             return 0;
-        if (cooldown_) { if (cooldown_ != UINT32_MAX) --cooldown_; return 0; }
+        if (cooldown_) {
+            if (cooldown_ != UINT32_MAX) --cooldown_;
+            return 0;
+        }
         const auto headroom = deadline - now - coarse;
         // Only the verified long-sleep path leaves a 2 ms margin. Never
         // extend an already late call or trust an implausible clock value.
@@ -33,21 +37,31 @@ public:
     }
 
     void complete(int64_t target, int64_t woke, int64_t deadline, bool ok) {
-        if (!ok || woke < target || woke >= deadline) {
-            stable_ = 0;
-            guard_ = maxGuard;
-            // Stay with the stock wait after errors or repeated late wakes.
-            if (!ok || woke < target || ++strikes_ >= 3) cooldown_ = UINT32_MAX;
-            else cooldown_ = 120;
+        if (!ok || woke < target) {
+            // An unsupported timer or invalid clock must never be retried.
+            cooldown_ = UINT32_MAX;
             return;
         }
         const auto lateness = woke - target;
-        if (lateness + 130 * us > guard_) {
+        if (woke >= deadline) {
+            stable_ = onTime_ = 0;
             guard_ = std::min(maxGuard, lateness + 250 * us);
+            // A single scheduler interruption should not consume the whole
+            // match's savings. Back off on clusters, then re-probe cautiously.
+            if (++strikes_ >= 3 || woke - deadline > 2'000 * us) {
+                cooldown_ = strikes_ >= 3 ? 600 : 120;
+                strikes_ = 0;
+                guard_ = maxGuard;
+            }
+            return;
+        }
+        if (strikes_ && ++onTime_ >= 120) strikes_ = onTime_ = 0;
+        if (lateness + 100 * us > guard_) {
+            guard_ = std::min(maxGuard, lateness + 200 * us);
             stable_ = 0;
-        } else if (++stable_ >= 60) {
+        } else if (++stable_ >= 45) {
             stable_ = 0;
-            guard_ = std::max(minGuard, guard_ - 100 * us);
+            guard_ = std::max(minGuard, guard_ - 150 * us);
         }
     }
 };

@@ -80,6 +80,7 @@ void peerlink_rest_before_tick(float seconds, double deadline_seconds) {
     const auto now = read_clock_ns(CLOCK_MONOTONIC);
     const auto target = rest.plan(now, deadline, coarse, budget.nanoseconds);
     if (!target) {
+        rest_cooling.store(rest.cooling(), std::memory_order_relaxed);
         errno = saved_errno;
         original(seconds);
         return;
