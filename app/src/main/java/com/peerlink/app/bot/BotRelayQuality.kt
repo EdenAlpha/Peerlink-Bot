@@ -4,8 +4,6 @@ import com.peerlink.app.core.AppState
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 
 /**
  * The relay-quality ladder -- the Kotlin port of chain3.py's
@@ -85,7 +83,7 @@ object BotRelayQuality {
     }
 
     /** compound quality-check address -> [(host, port), ...] (chain3 `_addr_candidates`). */
-    private fun candidates(s: String): List<Pair<String, Int>> {
+    internal fun candidates(s: String): List<Pair<String, Int>> {
         val out = ArrayList<Pair<String, Int>>()
         for (grp in s.replace("^", ",").split(",")) {
             for (alt0 in grp.split("/")) {
@@ -96,9 +94,8 @@ object BotRelayQuality {
                 if (idx <= 0) continue
                 val host = alt.substring(0, idx)
                 val port = alt.substring(idx + 1)
-                if (port.all { it.isDigit() } && port.isNotEmpty() && host.isNotEmpty()) {
-                    out.add(Pair(host, port.toInt()))
-                }
+                val number = port.toIntOrNull() ?: continue
+                if (number in 1..65535 && host.isNotBlank()) out.add(host to number)
             }
         }
         return out
@@ -115,6 +112,7 @@ object BotRelayQuality {
             s.soTimeout = ECHO_TIMEOUT_MS
             var best: Int? = null
             repeat(ECHO_TRIES) {
+                if (Thread.currentThread().isInterrupted) return@use best
                 try {
                     val t0 = System.nanoTime()
                     s.send(DatagramPacket(PING, PING.size, ip, port))
@@ -137,47 +135,33 @@ object BotRelayQuality {
      * [label] names the moment (login / room). If the endpoint rows were
      * never fetched (login step failed), fetch them here first.
      */
-    fun measureAndReport(gate: KgsGate, label: String): Report {
+    private fun measureAndReport(gate: KgsGate, label: String, prepared: RoomQualityMeasurements? = null): Report {
         if (rows.isEmpty() && !fetchRows(gate)) {
             return Report(null, 0, 0, true, linkedMapOf("result" to "_NO_ENDPOINTS"))
         }
-        // The capture skips "@nogs" regions entirely and regions with no
-        // measurable endpoint (chain3 quality_report row filter).
-        val work = rows.filter { !it.address.contains("@nogs") && candidates(it.address).isNotEmpty() }
-        if (work.isEmpty()) {
-            return Report(null, 0, rows.size, true, linkedMapOf("result" to "_NO_ENDPOINTS"))
+        val before = System.nanoTime()
+        val source = rows
+        val warm = prepared?.freshFor(source) == true
+        val work = if (warm) requireNotNull(prepared) else {
+            prepared?.close()
+            RoomQualityMeasurements(source, WORKERS, ::echoRttMs)
         }
-
-        val pool = Executors.newFixedThreadPool(WORKERS)
-        val measured = java.util.Collections.synchronizedList(ArrayList<Pair<String, Int>>())
-        try {
-            val futures = work.map { row ->
-                pool.submit(java.util.concurrent.Callable {
-                    var best: Int? = null
-                    for ((host, port) in candidates(row.address)) {
-                        val ms = echoRttMs(host, port) ?: continue
-                        best = if (best == null) ms else minOf(best!!, ms)
-                    }
-                    if (best != null) measured.add(Pair(row.region, best!!))
-                })
-            }
-            futures.forEach { it.get() }
-        } finally {
-            pool.shutdown()
-            runCatching { pool.awaitTermination(30, TimeUnit.SECONDS) }
-        }
+        val measured = work.use { it.finish() }
+        if (work.expected == 0)
+            return Report(null, 0, source.size, true, linkedMapOf("result" to "_NO_ENDPOINTS"))
+        log("$label: parallel=$warm measureMs=${work.ageMs} waitingMs=${(System.nanoTime() - before) / 1_000_000L}")
 
         // Capture/VM form: report the measured regions, quality = echo RTT ms.
         val now = System.currentTimeMillis() / 1000L
-        val ql = measured.sortedBy { it.second }.map { (region, ms) ->
+        val ql = measured.map { (region, ms) ->
             linkedMapOf<String, Any?>("region" to region, "quality" to ms, "last_update" to now)
         } as List<Map<String, Any?>>
-        log("$label: measured ${measured.size}/${work.size} regions" +
-            (measured.sortedBy { it.second }.take(3)
+        log("$label: measured ${measured.size}/${work.expected} regions" +
+            (measured.take(3)
                 .joinToString(", ", "  best: ") { (rg, ms) -> "$rg=${ms}ms" }))
         val reply = gate.setRelayQuality(ql, now)
         log("$label: SET -> ${reply["result"]}")
-        return Report(reply["result"]?.toString(), measured.size, work.size, false, reply)
+        return Report(reply["result"]?.toString(), measured.size, work.expected, false, reply)
     }
 
     /**
@@ -191,5 +175,9 @@ object BotRelayQuality {
     }
 
     /** The room-time report (capture block 63): bare SET, rows from login. */
-    fun roomReport(gate: KgsGate): Report = measureAndReport(gate, "room")
+    internal fun roomReport(gate: KgsGate, prepared: RoomQualityMeasurements? = null): Report =
+        measureAndReport(gate, "room", prepared)
+
+    internal fun beginRoomMeasurement(): RoomQualityMeasurements? =
+        rows.takeIf { it.isNotEmpty() }?.let { RoomQualityMeasurements(it, WORKERS, ::echoRttMs) }
 }

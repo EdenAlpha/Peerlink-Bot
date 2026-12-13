@@ -1967,7 +1967,7 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeInputMo
 }
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeHalftimeConfirm(
-        JNIEnv *env, jobject, jlong base) {
+        JNIEnv *env, jobject, jlong base, jboolean presentation) {
 #ifndef PEERLINK_ENGINE_LAB
     if (peerlink_engine_version() == PEERLINK_ENGINE_1120) return JNI_FALSE;
 #endif
@@ -1976,7 +1976,15 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeHalftim
     const uintptr_t match = *reinterpret_cast<const uintptr_t *>(g_base + build_offset(0xa533ec0, 0xa7eec10));
     if (!lock.manager || !match || *reinterpret_cast<const uint8_t *>(match + 0x138) != 21) return JNI_FALSE;
     const int menu = peerlink_halftime_menu_state(g_base);
-    if (menu != 3 && menu != 5) return JNI_FALSE;
+    // Recheck the exact action under the lock. A delayed presentation
+    // button must never land on an unrelated menu or the second half.
+    if (presentation == JNI_TRUE) {
+#if defined(PEERLINK_ENGINE_LAB) && !defined(PEERLINK_NATURAL_HALFTIME_TEST)
+        if (peerlink_engine_version() != PEERLINK_ENGINE_1120 || menu != 6) return JNI_FALSE;
+#else
+        return JNI_FALSE;
+#endif
+    } else if (menu != 3 && menu != 5) return JNI_FALSE;
     return gamepad_key(env, 96, 0) ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -3365,7 +3373,7 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labHalftimeConfirm(
         JNIEnv *env, jobject self, jlong base) {
-    return Java_com_peerlink_app_bot_EngineRuntime_nativeHalftimeConfirm(env, self, base);
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeHalftimeConfirm(env, self, base, JNI_FALSE);
 }
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labOpenRestart(

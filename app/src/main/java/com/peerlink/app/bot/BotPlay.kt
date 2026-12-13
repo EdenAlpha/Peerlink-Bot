@@ -184,6 +184,8 @@ internal class BotActionWindow {
     private var previous: BotAction? = null
     private var player = -1
 
+    fun openingAvailable(now: Long) = now >= until
+
     fun available(now: Long, action: BotAction, control: BotPlayState): Boolean {
         if (action == BotAction.SWITCH && previous == action && player == control.selected)
             return now >= until + 1000
@@ -265,13 +267,24 @@ internal class OpeningKickoff {
 internal data class BotStick(val x: Float = 0f, val y: Float = 0f, val sprint: Boolean = false)
 internal data class BotPlay(val stick: BotStick = BotStick(), val action: BotAction? = null, val receiver: Int = -1)
 
-internal class BotBrain {
+internal class BotBrain(private val openingSeed: Int = 0) {
     private val motionX = FloatArray(22)
     private val motionZ = FloatArray(22)
     private var attackDirection = 0
 
     private var previousState: BotPlayState? = null
-    private class Run(val end: PitchPoint, val length: Float, val clearance: Float)
+    private class Run(val end: PitchPoint, val clearance: Float, val burst: Boolean)
+    private var restartFrame = -1
+    private var restartCount = 0
+    private var opening = 0
+    private var lastPasser = -1
+    private var lastPassFrame = -1
+
+    // Track actual presses, never a pass which was blocked by the cooldown.
+    fun kicked(frame: Int, passer: Int) {
+        lastPasser = passer
+        lastPassFrame = frame
+    }
     private var currentRun: Run? = null
     private var carrier = -1
     private var receivedAt = 0
@@ -282,6 +295,8 @@ internal class BotBrain {
         previousState = null
         currentRun = null
         carrier = -1
+        lastPasser = -1
+        restartFrame = -1
     }
 
     fun decide(state: BotPlayState): BotPlay {
@@ -304,17 +319,41 @@ internal class BotBrain {
 
         if (state.centreRestart) {
             if (toBall <= 2.5f && state.owner == state.selected) return kickoffPass(state, player)
+            // During the opening animation the cursor can appear before ownership.
+            // Do not chase the ball or sprint off the spot between pass attempts.
+            if (toBall <= 2.5f && state.owner == -2) return BotPlay()
             // Let the native restart take place when the other side has the ball.
             if (toBall > 3f && state.opponents.any { (state.players[it]?.distance(state.ball) ?: 100f) < 3f }) return BotPlay()
         }
         if (state.owner == state.selected) return attack(state, player, previous)
         if (state.owner in state.ownPlayers) return support(state, player)
+        // Follow a touch which has just left the dribbler's boot. This never
+        // grants possession or sends a kick on an ambiguous read.
+        if (state.owner == -2 && previous?.owner == state.selected && previous.selected == state.selected &&
+            state.frame - previous.frame in 1..6 && toBall < 3.2f && state.height < 1f &&
+            state.velocity.length() < 9f && nearestOpponent(state, state.ball) > 2f)
+            return BotPlay(steer(player, state.ball + state.velocity * .12f))
         // An unavailable ownership read still leaves usable ball geometry.
         // Chase or switch players, while pressure requires known opposition possession.
         return defend(state, player, toBall, previous)
     }
 
+    fun openingPass(state: BotPlayState): BotPlay? {
+        if (!state.centreRestart || state.owner in state.opponents || state.defendingFreeKick) return null
+        val kicker = state.owner.takeIf { it in state.ownPlayers } ?: state.selected
+        val player = state.players.getOrNull(kicker) ?: return null
+        if (player.distance(state.ball) > 2.5f) return null
+        return kickoffPass(if (state.selected == kicker) state else state.copy(selected = kicker), player)
+    }
+
     fun kickoffPass(state: BotPlayState, player: PitchPoint): BotPlay {
+        if (state.direction != 0) attackDirection = state.direction
+        // Pick a side once for the restart, including the separate opening
+        // assistance path. Re-evaluate safety on each retry, never reroll.
+        if (restartFrame < 0 || state.frame - restartFrame !in 0..180) {
+            opening = ((openingSeed % 3 + 3 + restartCount++) % 3) - 1
+            restartFrame = state.frame
+        }
         var best = BotPlay(action = BotAction.PASS)
         var bestScore = Float.NEGATIVE_INFINITY
         for (id in state.ownPlayers) {
@@ -322,10 +361,13 @@ internal class BotBrain {
             val target = state.players[id] ?: continue
             val distance = player.distance(target)
             if (distance !in 2.5f..26f || nearerReceiverOnLine(state, id, player, target)) continue
-            val lane = clearance(state, player, target)
-            if (lane < 1.6f) continue
-            val score = minOf(lane, 5f) - distance * 0.4f -
-                ((target.x - player.x) * attackDirection).coerceAtLeast(0f) * 0.4f
+            val lane = minOf(clearance(state, player, target), clearance(state, state.ball, target))
+            val space = nearestOpponent(state, target)
+            if (lane < 2.0f || space < 3.5f) continue
+            val side = target.z * opening * (if (attackDirection == 0) 1 else attackDirection)
+            val shape = if (opening == 0) -abs(target.z) * .18f else side.coerceIn(-6f, 6f) * .52f
+            val score = minOf(lane, 5f) + minOf(space, 8f) * .32f - distance * .27f + shape -
+                ((target.x - player.x) * attackDirection).coerceAtLeast(0f) * .4f
             if (score > bestScore) {
                 bestScore = score
                 best = BotPlay(steer(player, target), BotAction.PASS, id)
@@ -337,7 +379,7 @@ internal class BotBrain {
     private fun attack(state: BotPlayState, player: PitchPoint, previous: BotPlayState?): BotPlay {
         val goal = PitchPoint(52.5f * attackDirection, 0f)
         val goalDistance = player.distance(goal)
-        val isKeeper = state.selected == state.ownKeeper
+        val isKeeper = state.selected == (state.ownKeeper.takeIf { it >= 0 } ?: state.ownPlayers.first)
         var pressure = Float.POSITIVE_INFINITY
         var closingPressure = pressure
         var backLine = Float.NEGATIVE_INFINITY
@@ -375,8 +417,10 @@ internal class BotBrain {
                 lastBack = x
             } else if (x > backLine) backLine = x
         }
-        val offsideLine = maxOf(0f, player.x * attackDirection, backLine)
-        if (!isKeeper && seen >= 6 && attackDirection != 0 && goalDistance in 1f..23f && state.height < 1.7f) {
+        val offsideLine = maxOf(0f, state.ball.x * attackDirection, backLine)
+        // A shot from beside the goal is a poor trade for a cutback.
+        val centralShot = abs(player.z) <= 5f + (52.5f - player.x * attackDirection) * 1.15f
+        if (centralShot && !isKeeper && seen >= 6 && attackDirection != 0 && goalDistance in 1f..23f && state.height < 1.7f) {
             val keeper = state.players.getOrNull(state.opposingKeeper)
             val far = PitchPoint(goal.x, if (keeper != null && keeper.z < 0f) 2.4f else -2.4f)
             val near = PitchPoint(goal.x, -far.z)
@@ -387,19 +431,23 @@ internal class BotBrain {
                 return BotPlay(steer(player, shot), BotAction.SHOOT)
         }
 
-        val lane = carryLane(state, player)
+        val lane = carryLane(state, player, useMotion = true)
         currentRun = lane
         val run = lane.end
         val runClearance = lane.clearance
-        val canBurst = !isKeeper && attackDirection != 0 && lane.length >= 4f && runClearance >= 2.8f
+        val canBurst = !isKeeper && lane.burst
         val forwardRun = (run.x - player.x) * attackDirection
         var receiver: PitchPoint? = null
         var bestScore = Float.NEGATIVE_INFINITY
         var receiverId = -1
         var bestWidth = 0f
         val ball = state.ball
+        val splitOrigin = ball.distance(player) > .65f
+        val openingPlay = restartFrame >= 0 && state.frame - restartFrame in 1..250
+        val cutback = !centralShot && player.x * attackDirection > 32f
+        val keeper = state.ownKeeper.takeIf { it >= 0 } ?: state.ownPlayers.first
         for (id in state.ownPlayers) {
-            if (id == state.selected || id == state.ownKeeper) continue
+            if (id == state.selected || id == keeper) continue
             val target = state.players[id] ?: continue
             val distance = player.distance(target)
             if (distance !in 3f..33f || abs(target.z) >= 33f || seen == 0) continue
@@ -409,20 +457,31 @@ internal class BotBrain {
             // lane cannot win, its interception tests cannot change the pass.
             // Use the exact same float operations and tie rule as scoring.
             val advance = (target.x - player.x) * attackDirection
-            val progress = advance.coerceIn(-14f, 19f) * 0.48f
-            val cost = distance * 0.19f
+            val insideBox = target.x * attackDirection > 34f && abs(target.z) < 12f
+            val centralGain = (abs(player.z) - abs(target.z)).coerceIn(-8f, 8f)
+            val openingBias = if (openingPlay) ((target.z - player.z) * opening * attackDirection)
+                .coerceIn(-7f, 7f) * .23f else 0f
+            val returnCost = if (id == lastPasser && state.frame - lastPassFrame in 1..65 &&
+                advance < 3f && closingPressure > 3.5f) 5f else 0f
+            val progress = advance.coerceIn(-14f, 19f) * .57f + openingBias +
+                (if (insideBox) 3f else 0f) + centralGain * (if (cutback) .8f else .10f)
+            val cost = distance * .19f + returnCost
             if (progress + 7f * 1.1f + 9f * 0.6f - cost <= bestScore) continue
             // Assisted ground passes can go to the receiver's feet even when the stick leads them.
             // Both the direct line and the aimed line must be playable from the actual ball.
             val direct = passingMargin(state, ball, target)
-            if (direct < 1.35f) continue
+            if (direct < 1.35f || splitOrigin && passingMargin(state, player, target) < 1.35f) continue
             val leadFrames = (distance * 0.6f).coerceIn(3f, 12f)
             val aim = PitchPoint((target.x + motionX[id] * leadFrames).coerceIn(-51f, 51f),
                 (target.z + motionZ[id] * leadFrames).coerceIn(-33f, 33f))
             val width = if (aim == target) direct else minOf(direct, passingMargin(state, ball, aim))
-            if (width < 1.35f || nearerReceiverOnLine(state, id, player, aim)) continue
-            val space = nearestOpponent(state, aim)
-            if (space < 2.5f) continue
+            if (width < 1.35f || nearerReceiverOnLine(state, id, player, aim) ||
+                aim != target && (nearerReceiverOnLine(state, id, player, target) ||
+                    splitOrigin && passingMargin(state, player, aim) < 1.35f)) continue
+            // Protect the receiver's first touch, including a marker arriving
+            // from behind the receiving player or stepping into their run.
+            val space = receivingSpace(state, aim, distance)
+            if (space < 2.6f) continue
             val score = progress + minOf(width, 7f) * 1.1f + minOf(space, 9f) * 0.6f - cost
             if (score <= bestScore) continue
             bestScore = score
@@ -443,17 +502,28 @@ internal class BotBrain {
             // A clear theoretical run is no advantage if the player actually stalls.
             // Once the first touch settles, release to a screened, open outlet.
             val stalled = state.frame - receivedAt >= 6 && (player.x - receivedX) * attackDirection < 0.8f
-            if (isKeeper || attackDirection == 0 || stalled || !breakaway && !escapingChaser &&
-                (closingPressure <= 6f || advance >= 7f || runClearance < 2f)) {
+            val crossToCentre = cutback && receiver.x * attackDirection > 32f && abs(receiver.z) + 4f < abs(player.z)
+            val inStride = canBurst && forwardRun >= 6f && closingPressure > 6f &&
+                (motionX[state.selected] * attackDirection >= .08f ||
+                    forwardRun >= 9f && runClearance >= 5.8f && abs(receiver.z - player.z) > 3f)
+            val worthPassing = advance >= (if (inStride) 12f else 7f) ||
+                advance >= 3f && receiver.x * attackDirection >= 34f && abs(receiver.z) < 12f
+            val threatened = closingPressure <= 6f && (advance > -5f || closingPressure <= 3.5f || forwardRun < 3f)
+            if (isKeeper || attackDirection == 0 || crossToCentre ||
+                stalled && (advance >= -5f || closingPressure < 5f || forwardRun < 3f) ||
+                !breakaway && !escapingChaser && (threatened || worthPassing || runClearance < 2f)) {
                 // Through-ball checks affect only the final pass type and aim.
                 // Never perform them for a discarded candidate or a dribble.
                 val target = state.players[receiverId]!!
-                if (!isKeeper && seen == 11 && closingPressure <= 6f && pressure >= 2f &&
+                val runningOn = motionX[receiverId] * attackDirection > .09f
+                if (!isKeeper && seen == 11 && (closingPressure <= 6f || runningOn) && pressure >= 2f &&
                     advance in 8f..23f && target.x * attackDirection < offsideLine - 1f && bestWidth > 2.8f &&
                     motionX[receiverId] * attackDirection >= -0.04f) {
-                    val beyond = PitchPoint(receiver.x + 4f * attackDirection, receiver.z)
+                    val beyond = PitchPoint(receiver.x + (if (runningOn) 5f else 4f) * attackDirection, receiver.z)
                     if (abs(beyond.x) < 51f && passingMargin(state, ball, beyond, 2.5f) >= 2.5f &&
-                        nearestOpponent(state, beyond) >= 3.5f && !nearerReceiverOnLine(state, receiverId, player, beyond))
+                        (!splitOrigin || passingMargin(state, player, beyond, 2.5f) >= 2.5f) &&
+                        receivingSpace(state, beyond, player.distance(beyond)) >= 3.5f &&
+                        !nearerReceiverOnLine(state, receiverId, player, beyond))
                         return BotPlay(steer(player, beyond), BotAction.THROUGH, receiverId)
                 }
                 return BotPlay(steer(player, receiver), BotAction.PASS, receiverId)
@@ -473,8 +543,21 @@ internal class BotBrain {
         // directions. Only reuse the exact snapshot for this decision. A new
         // read with the same frame number can have different player positions.
         val run = currentRun?.takeIf { previousState === state } ?: carryLane(state, player)
-        val sprint = attackDirection != 0 && run.length >= 4f && run.clearance >= 2.8f
-        return steer(player, run.end, sprint)
+        return steer(player, run.end, run.burst)
+    }
+
+    private fun receivingSpace(state: BotPlayState, target: PitchPoint, distance: Float): Float {
+        val frames = (distance * 1.8f + 4f).coerceAtMost(15f)
+        var limit = 10000f
+        for (id in state.opponents) {
+            val marker = state.players[id] ?: continue
+            val dx = marker.x - target.x
+            val dz = marker.z - target.z
+            val x = dx + motionX[id] * frames
+            val z = dz + motionZ[id] * frames
+            limit = minOf(limit, dx * dx + dz * dz, x * x + z * z)
+        }
+        return sqrt(limit)
     }
 
     private fun nearestOpponent(state: BotPlayState, target: PitchPoint): Float {
@@ -488,13 +571,17 @@ internal class BotBrain {
         return sqrt(squared)
     }
 
-    private fun carryLane(state: BotPlayState, player: PitchPoint): Run {
+    private fun carryLane(state: BotPlayState, player: PitchPoint, useMotion: Boolean = false): Run {
         var bestX = player.x
         var bestZ = player.z
-        var bestLength = 0f
+        var burst = false
         var bestClearance = 0f
         var bestScore = Float.NEGATIVE_INFINITY
-        // Forward, diagonal, lateral, and a short turn out on either shoulder.
+        // Score the next touch as well as the end of the run. A backward
+        // escape or a sharp turn needs close control even if it is empty.
+        val hasBallClose = state.height < .85f && player.distance(state.ball) <= 1.85f
+        val launch = if (useMotion) motionX[state.selected] * attackDirection else 0f
+        val lateral = if (useMotion) motionZ[state.selected] else 0f
         for (lane in -3..3) {
             val side = lane.compareTo(0)
             val forward = when (abs(lane)) { 0 -> 10f; 1 -> 7f; 2 -> 1.5f; else -> -4f }
@@ -507,7 +594,8 @@ internal class BotBrain {
             val progress = dx * attackDirection
             val edgePenalty = (abs(tz) - 27f).coerceAtLeast(0f) * 0.23f
             // A completely unmarked run is the upper bound for this lane.
-            if (7f + 8f * 0.55f + progress * 0.30f - edgePenalty <= bestScore) continue
+            val gain = progress * .42f - edgePenalty
+            if (7f + 8f * .55f + gain <= bestScore) continue
             val length = sqrt(squared)
             if (length < 1.5f) continue
             // Measure both distances on one visit to each defender. A chaser
@@ -522,6 +610,20 @@ internal class BotBrain {
                 val x = marker.x - player.x
                 val z = marker.z - player.z
                 val t = (x * dx + z * dz) / squared
+                if (useMotion) {
+                    // Re-evaluate at the defender's projected position. Do
+                    // not count a trailing chaser against an escape upfield.
+                    val frames = (t * 27f).coerceIn(4f, 13f)
+                    val px = x + motionX[id] * frames
+                    val pz = z + motionZ[id] * frames
+                    val at = (px * dx + pz * dz) / squared
+                    if (at >= 0f) {
+                        val closest = minOf(1f, at)
+                        val gapX = px - dx * closest
+                        val gapZ = pz - dz * closest
+                        laneSquared = minOf(laneSquared, gapX * gapX + gapZ * gapZ)
+                    }
+                }
                 if (t < 0f) continue
                 val nearest = minOf(t, 1f)
                 val gapX = x - dx * nearest
@@ -529,17 +631,22 @@ internal class BotBrain {
                 laneSquared = minOf(laneSquared, gapX * gapX + gapZ * gapZ)
             }
             val laneSpace = sqrt(laneSquared)
-            val score = minOf(laneSpace, 7f) + minOf(sqrt(endSquared), 8f) * 0.55f +
-                progress * 0.30f - edgePenalty
+            val alignment = (launch * progress + lateral * dz) / length
+            val turn = (-alignment).coerceAtLeast(0f) * 3f
+            // Never value the grass past a tackle as if we could walk
+            // straight through the defender to get there.
+            val tackleRisk = (2.1f - laneSpace).coerceAtLeast(0f) * 3.5f
+            val score = minOf(laneSpace, 7f) + minOf(sqrt(endSquared), 8f) * .55f + gain - turn - tackleRisk
             if (score > bestScore) {
                 bestScore = score
                 bestX = tx
                 bestZ = tz
-                bestLength = length
+                burst = hasBallClose && progress >= 5.5f && laneSpace >= 3.35f &&
+                    endSquared >= 16f && alignment >= -.04f && abs(tz) < 31.5f
                 bestClearance = laneSpace
             }
         }
-        return Run(PitchPoint(bestX, bestZ), bestLength, bestClearance)
+        return Run(PitchPoint(bestX, bestZ), bestClearance, burst)
     }
 
     private fun support(state: BotPlayState, player: PitchPoint): BotPlay {

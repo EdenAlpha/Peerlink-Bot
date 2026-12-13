@@ -40,7 +40,7 @@ class BotEngineService : Service() {
     private var pollStarted = false
     private var pollTask: ScheduledFuture<*>? = null
     private var lastStatus = ""
-    private val brain = BotBrain()
+    private val brain = BotBrain(openingSeed = kotlin.random.Random.nextInt(3))
     private val controlTracker = BotControlTracker()
     private val kickoff = OpeningKickoff()
     private val celebration = GoalCelebration()
@@ -49,8 +49,7 @@ class BotEngineService : Service() {
     private var afterHalftime = false
     private var halftimeStartedAt = 0L
     private var halftimePostSeen = false
-    private var halftimePresses = 0
-    private var nextHalftimePress = 0L
+    private val halftimeControls = HalftimeControls()
     private var playTask: ScheduledFuture<*>? = null
     private var stick = BotStick()
     private var reportedRoundEnd: RoomRoundEnd? = null
@@ -749,25 +748,24 @@ class BotEngineService : Service() {
                 }
                 if (state.halftimeMenu != halftimeMenu) {
                     halftimeMenu = state.halftimeMenu
-                    halftimePresses = 0
-                    nextHalftimePress = 0
                     if (halftimeMenu == 4) halftimePostSeen = true
                     EngineRuntime.journal("BOT_HALFTIME_MENU view=${state.halftimeView} frame=${state.commandFrame} " +
                         "breakElapsedMs=${now - halftimeStartedAt} postSeen=$halftimePostSeen")
                 }
-                if (!BuildConfig.NATURAL_HALFTIME_TEST && automaticPlay && state.halftimeCanConfirm &&
-                    heldButton == null && halftimePresses < 2 &&
-                    now >= nextHalftimePress && EngineRuntime.halftimeConfirm()) {
-                    heldButton = BotAction.PASS // Same A button. The regular release also works between halves.
+                val available = !BuildConfig.NATURAL_HALFTIME_TEST && automaticPlay &&
+                    controllerAllowed && heldButton == null && reportedRoundEnd == null
+                val pressed = halftimeControls.step(state, now, available, EngineRuntime::halftimeConfirm)
+                if (pressed != null) {
+                    heldButton = BotAction.PASS // Same A button. Release even between halves.
                     keyRelease = worker.schedule(::releaseButton, BotAction.PASS.holdMs, TimeUnit.MILLISECONDS)
-                    halftimePresses++
-                    nextHalftimePress = now + 2500
-                    EngineRuntime.journal("BOT_HALFTIME_CONFIRM attempt=$halftimePresses frame=${state.commandFrame}")
+                    EngineRuntime.journal("BOT_HALFTIME_$pressed frame=${state.commandFrame} " +
+                        "breakElapsedMs=${now - halftimeStartedAt}")
                 }
             } else if (halftimeMenu >= 0) {
                 EngineRuntime.journal("BOT_HALFTIME_EXIT frame=${state.commandFrame} playable=${state.canTestPass} " +
                     "connected=${state.connected} breakElapsedMs=${now - halftimeStartedAt}")
                 afterHalftime = true
+                halftimeControls.reset()
                 halftimeMenu = -1
             }
         } catch (error: Exception) {
@@ -840,6 +838,7 @@ class BotEngineService : Service() {
             if (canPress && action != null) {
                 if (!pressButton(action, movement)) return
                 actionWindow.sent(SystemClock.elapsedRealtime(), action, control.selected, control.centreRestart)
+                if (action == BotAction.PASS || action == BotAction.THROUGH) brain.kicked(state.frame, control.selected)
                 EngineRuntime.journal("BOT_PLAY_ACTION frame=${state.frame} action=${action.name} " +
                     "selected=${state.selected} owner=${state.owner} side=${state.side} " +
                     "controlPlayer=${control.selected} controlOwner=${control.owner} intendedReceiver=${plan.receiver}")
@@ -906,12 +905,15 @@ class BotEngineService : Service() {
 
     private fun pressPass(published: EngineSnapshot? = null, manual: Boolean = true): Boolean {
         if (!controllerAllowed || heldButton != null || !(published ?: snapshot()).canTestPass) return false
+        if (!manual && !actionWindow.openingAvailable(SystemClock.elapsedRealtime())) return false
         val state = if (manual) null else EngineRuntime.playState()?.forControl()
-        val player = state?.players?.getOrNull(state.selected)
-        val aim = if (state != null && player != null && state.centreRestart && state.owner == state.selected)
-            brain.kickoffPass(state, player).stick else BotStick()
-        if (!pressButton(BotAction.PASS, aim)) return false
-        actionWindow.sent(SystemClock.elapsedRealtime(), BotAction.PASS, state?.selected ?: -1, !manual)
+        if (state != null && (state.owner in state.opponents || state.defendingFreeKick || !state.centreRestart))
+            return false
+        val plan = state?.let { brain.openingPass(it) }
+        if (!pressButton(BotAction.PASS, plan?.stick ?: BotStick())) return false
+        val passer = state?.run { if (owner in ownPlayers) owner else selected } ?: -1
+        actionWindow.sent(SystemClock.elapsedRealtime(), BotAction.PASS, passer, !manual)
+        if (state != null) brain.kicked(state.frame, passer)
         if (manual) {
             diagnostic("BOT_INPUT key=96 action=down nativeAccepted=true destination=private_bot_engine")
             report("Bot Pass input sent — check the response in eFootball")
