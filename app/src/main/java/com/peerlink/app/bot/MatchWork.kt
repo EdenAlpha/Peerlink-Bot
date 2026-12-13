@@ -14,6 +14,14 @@ internal object MatchWork {
     fun singleAvailable(context: Context) = EngineBridge.updatedRoomLab(context) &&
         context.packageName == "com.peerlink.app.preview.enginetest" && BotRendering.headless(context)
 
+    private const val VIDEO = "pause_bot_video_preview37"
+    fun quietVideo(context: Context) = single(context) && BotRendering.skipPitch(context) &&
+        prefs(context).getBoolean(VIDEO, true)
+
+    fun setQuietVideo(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(VIDEO, enabled).apply()
+    }
+
     private const val REST = "match_frame_rest_preview36"
     fun frameRest(context: Context) = singleAvailable(context) && prefs(context).getBoolean(REST, true)
 

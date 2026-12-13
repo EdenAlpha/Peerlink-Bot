@@ -61,6 +61,7 @@ class BotEngineService : Service() {
     private var nextPlaySample = 0L
     private var detailedMemory = false
     private var skipPitch = false
+    private var quietVideo = false
     @Volatile private var pss = -1L
     @Volatile private var memoryReserveKiB = 0L
     private var memorySample: Future<*>? = null
@@ -185,6 +186,7 @@ class BotEngineService : Service() {
                 }
                 EngineProtocol.PREPARE -> {
                     detailedMemory = args.getBoolean("detailedMemory")
+                    quietVideo = args.getBoolean("quietVideo") && args.getBoolean("singleWorker")
                     result.putBoolean("ok", EngineRuntime.prepare(this, args.getLong("uid"), args.getBoolean("singleWorker"),
                         args.getBoolean("frameRest")))
                     result.putInt("pid", Process.myPid())
@@ -407,7 +409,12 @@ class BotEngineService : Service() {
         val playing = enteredGameplay || state.matchConstructed
         val tid = values.getOrNull(33) ?: 0L
         val matchEnded = reportedRoundEnd != null || pollTask?.isCancelled == true
-        if (skipPitch) EngineRuntime.nativeSetHiddenPitchPlay(!matchEnded && state.roundEnd == null && state.canTestPass)
+        if (skipPitch) {
+            val live = !matchEnded && state.roundEnd == null && state.canTestPass
+            val frame = if (quietVideo && live && values.getOrNull(8) == 17L &&
+                state.connected && !state.matchAtBreak) state.commandFrame else 0L
+            EngineRuntime.nativeSetHiddenPitchPlay(live, frame)
+        }
         val needsMatchCpu = state.needsMatchCpu(enteredGameplay, matchEnded)
         val trial = balance
         val playable = needsMatchCpu && enteredGameplay && state.canTestPass && !state.matchAtBreak

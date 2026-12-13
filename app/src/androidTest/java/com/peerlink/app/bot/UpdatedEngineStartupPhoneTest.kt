@@ -199,17 +199,22 @@ class UpdatedEngineStartupPhoneTest {
             val prepared = if (!profile) EngineHost.prepare(context, secondUid) else {
                 val originalOne = MatchWork.single(context)
                 val originalRest = MatchWork.frameRest(context)
+                val wasPaused = MatchWork.quietVideo(context)
+                val movies = args.getString("quietVideo")?.toBooleanStrictOrNull() ?: false
                 val one = requireNotNull(args.getString("oneWorker")?.toBooleanStrictOrNull())
                 val rest = requireNotNull(args.getString("frameRest")?.toBooleanStrictOrNull())
                 try {
                     MatchWork.setSingle(context, one)
                     MatchWork.setFrameRest(context, rest)
+                    MatchWork.setQuietVideo(context, movies)
+                    check(MatchWork.quietVideo(context) == movies)
                     check(MatchWork.single(context) == one && MatchWork.frameRest(context) == rest)
-                    Log.i("PeerlinkUpdatedEngineTest", "LOCAL_PAIR_PROFILE oneWorker=$one frameRest=$rest")
+                    Log.i("PeerlinkUpdatedEngineTest", "LOCAL_PAIR_PROFILE oneWorker=$one frameRest=$rest quietVideo=$movies")
                     EngineHost.prepare(context, secondUid)
                 } finally {
                     MatchWork.setSingle(context, originalOne)
                     MatchWork.setFrameRest(context, originalRest)
+                    MatchWork.setQuietVideo(context, wasPaused)
                 }
             }
             assertTrue("The second bot engine could not start", prepared)

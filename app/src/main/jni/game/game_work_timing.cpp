@@ -1,6 +1,7 @@
 #include "game_work_mailbox.h"
 #include "tick_measurements.h"
 #include "hidden_pitch.h"
+#include "hidden_video.h"
 #include "frame_rest.h"
 #include "idle_room_pacer.h"
 #include "diagnostic_journal.h"
@@ -17,6 +18,9 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#if defined(PEERLINK_ENGINE_LAB)
+const peerlink::VideoControl& peerlink_bot_video();
+#endif
 extern "C" bool peerlink_null_client_rhi_ready(uintptr_t base);
 
 namespace {
@@ -25,6 +29,7 @@ peerlink::TickMeasurements measurements;
 std::atomic<bool> sample_runqueue{false};
 std::atomic<bool> skip_live_pitch{false};
 peerlink::IdleRoomPacer empty_room;
+std::atomic<uint32_t> movie_frame{0};
 std::atomic<uint32_t> rests{0}, rest_late{0}, rest_errors{0}, rest_guard_us{0}, rest_cooling{0};
 
 #if defined(__aarch64__)
@@ -205,12 +210,37 @@ void update_hidden_pitch(uintptr_t game_engine) {
     errno = saved_errno;
 }
 
+#if defined(PEERLINK_ENGINE_LAB)
+void update_hidden_video(bool idle) {
+    static peerlink::HiddenVideo policy;
+    const auto frame = idle ? 0u : movie_frame.load(std::memory_order_acquire);
+    if (!frame && !policy.held()) {
+        policy.update({}, 0);
+        return;
+    }
+    const int saved = errno;
+    using Event = peerlink::HiddenVideo::Event;
+    const auto change = policy.update(peerlink_bot_video(), frame);
+    if (change != Event::None) {
+        const char *message = change == Event::Paused ? "paused" :
+            change == Event::Resumed ? "resumed" : change == Event::Stalled ? "released_stall" :
+            change == Event::Unavailable ? "unavailable" : change == Event::Lost ? "lost" : "failed";
+        peerlink_journal("BOT_VIDEO_PLAYBACK event=%s frame=%u", message, frame);
+    }
+    errno = saved;
+}
+#endif
+
 using GameTick = void (*)(uintptr_t, float, uint32_t);
 
 extern "C" __attribute__((used, noinline, visibility("hidden")))
 void peerlink_observe_game_tick(uintptr_t engine, uint32_t idle, GameTick tick, float delta) {
     if (!idle && reinterpret_cast<uintptr_t>(tick) == engine_base + timing->game_tick)
         update_hidden_pitch(engine);
+#if defined(PEERLINK_ENGINE_LAB)
+    if (timing == &kTiming1120 && reinterpret_cast<uintptr_t>(tick) == engine_base + timing->game_tick)
+        update_hidden_video(idle != 0);
+#endif
     const auto timing_sample = budget;
     const bool hint = timing_sample.selection && timing_sample.selection == work.selection();
     const bool observe = timing_sample.observation && timing_sample.observation == measurements.selection();
@@ -406,7 +436,9 @@ extern "C" JNIEXPORT void JNICALL Java_com_peerlink_app_bot_EngineRuntime_native
 }
 
 extern "C" JNIEXPORT void JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSetHiddenPitchPlay(
-        JNIEnv *, jobject, jboolean active) {
+        JNIEnv *, jobject, jboolean active, jlong frame) {
+    movie_frame.store(active == JNI_TRUE && frame > 0 && frame <= UINT32_MAX
+        ? static_cast<uint32_t>(frame) : 0u, std::memory_order_release);
     skip_live_pitch.store(active == JNI_TRUE, std::memory_order_relaxed);
 }
 
