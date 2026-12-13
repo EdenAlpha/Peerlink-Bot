@@ -105,7 +105,7 @@ class BotEngineService : Service() {
     private val schedulerReader = TaskCounterReader()
     private var nextNativeSample = 0L
     private val startupSamples = StartupDiagnosticSchedule()
-    private var balance: MatchWorkerBalance? = null
+    @Volatile private var balance: MatchWorkerBalance? = null
     @Volatile private var singleBatch: MatchBatch? = null
     @Volatile private var media: MatchMedia? = null
     private var reduceBackgroundWork = false
@@ -315,7 +315,7 @@ class BotEngineService : Service() {
                         val watchdog = Handler(Looper.getMainLooper())
                         MatchWorkerBalance(LocalBotWorkers, SystemClock::elapsedRealtime,
                             { delayMs, callback -> check(watchdog.postDelayed({ callback() }, delayMs)) },
-                            EngineRuntime::journal)
+                            EngineRuntime::journal, media)
                     } else null
                     EngineRuntime.journal("BOT_MATCH_WORK detailedChecks=$detailedChecks skipHiddenPitch=$skipPitch retainPitch=$retainPitch " +
                         "controllerTid=${Process.myTid()} reduceBackgroundWork=$reduceBackgroundWork balanceWorkers=${balance != null} trimMedia=${media != null} singleRequested=$singleRequested singleBatch=${singleBatch != null}")
@@ -390,6 +390,7 @@ class BotEngineService : Service() {
     private fun reportRoundEnd(end: RoomRoundEnd) {
         if (reportedRoundEnd == end || reportedRoundEnd == RoomRoundEnd.RESULT) return
         singleBatch?.close()
+        balance?.close()
         media?.close()
         clearPitch()
         val recipient = observer ?: return
@@ -436,9 +437,10 @@ class BotEngineService : Service() {
         val playable = needsMatchCpu && enteredGameplay && state.canTestPass && !state.matchAtBreak
         val mediaTrial = media
         val mediaToken = mediaTrial?.playing(if (playable && state.connected) tid.toInt() else 0)
-        val trialToken = trial?.playing(
-            if (playable && state.connected && mediaTrial?.releasedForWorkers() != false) tid.toInt() else 0
-        )
+        // Clear the worker history while a media change is in flight, even
+        // if the change is restored before the next scheduler sample.
+        val trialToken = trial?.playing(if (playable && state.connected &&
+            mediaTrial?.allowWorkers(mediaToken, tid.toInt(), release = false) != false) tid.toInt() else 0)
         matchPriority.update(if (needsMatchCpu) tid.toInt() else 0, now)
         if (EngineRuntime.gameplayTimingAvailable) {
             val needsHints = state.needsMatchHints(enteredGameplay, matchEnded)
@@ -495,13 +497,15 @@ class BotEngineService : Service() {
                     val waitNs = counters?.trim()?.split(SCHEDSTAT_FIELDS, limit = 3)?.getOrNull(1)?.toLongOrNull()
                     val pressure = deadlineWatch.sample(tid, started, state.commandFrame, inPlay, ticks)
                     if (pressure != null && reduceBackgroundWork) mediaTrial?.onDeadlinePressure()
+                    // The interval just measured precedes any new media changes.
+                    // Only an eligible worker trial can claim the first baseline.
+                    if (trial != null && trialToken != null) {
+                        trial.sample(trialToken, tid.toInt(), started, state.commandFrame, waitNs, processCpuMs,
+                            ticks, inPlay && playable && state.connected && started - now in 0L..400L, mediaToken)
+                    }
                     if (mediaTrial != null && mediaToken != null) {
                         mediaTrial.sample(mediaToken, tid.toInt(), started, state.commandFrame,
                             processCpuMs, ticks, inPlay && playable)
-                    }
-                    if (trial != null && trialToken != null) {
-                        trial.sample(trialToken, tid.toInt(), started, state.commandFrame, waitNs, processCpuMs,
-                            ticks, inPlay && playable)
                     }
                     if (batch != null && batchToken != null) {
                         batch.sample(batchToken, tid.toInt(), started, state.commandFrame, processCpuMs, waitNs,

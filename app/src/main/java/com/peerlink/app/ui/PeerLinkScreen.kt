@@ -1253,12 +1253,12 @@ private fun SettingsPage(
                             MatchWork.setTrimMedia(ctx, it)
                         }
                         HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
-                        PrimeSwitchRow("Balance bot workers", "Experimental. When play falls behind, try matching eight workers to the match thread’s priority. Reverts if timing fails to improve.", balanceWorkers) {
+                        PrimeSwitchRow("Balance bot workers", "Experimental. Test a priority change for eight busy workers during severe or repeated delays. Restore priorities if timing does not improve. Applies from the next room.", balanceWorkers) {
                             balanceWorkers = it
                             MatchWork.setBalance(ctx, it)
                         }
                         if (trimBotMedia && balanceWorkers) {
-                            Text("Worker balancing can start once PeerLink switches the media settings back after an unsuccessful test.", color = PL.muted, fontSize = 12.sp,
+                            Text("PeerLink tests one change at a time. If busy workers need balancing early, it skips the media test.", color = PL.muted, fontSize = 12.sp,
                                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp))
                         }
                     }

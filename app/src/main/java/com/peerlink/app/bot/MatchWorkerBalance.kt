@@ -20,27 +20,19 @@ internal class MatchWorkerBalance(
     private val clock: () -> Long,
     private val schedule: (Long, () -> Unit) -> Unit,
     private val journal: (String) -> Unit,
+    private val media: MatchMedia? = null,
 ) {
     private data class Point(val at: Long, val frame: Long, val wait: Long, val process: Long)
-    private data class Window(val ms: Long, val frames: Long, val waitMs: Long,
-                              val processMs: Long, val ticks: Int, val late: Int) {
-        val rate get() = frames * 1000.0 / ms
-        val stepRate get() = ticks * 1000.0 / ms
-        val miss get() = late.toDouble() / ticks
-        val queued get() = waitMs.toDouble() / ms
-        val cpuPerFrame get() = processMs.toDouble() / frames
-        operator fun plus(b: Window) = Window(ms + b.ms, frames + b.frames, waitMs + b.waitMs,
-            processMs + b.processMs, ticks + b.ticks, late + b.late)
-        fun info() = "ms=$ms frames=$frames waitMs=$waitMs processMs=$processMs ticks=$ticks late=$late"
-    }
-
     @Volatile private var game = 0
     @Volatile private var generation = 0L
     private var previous: Point? = null
-    private var firstSlow: Window? = null
-    private var baseline: Window? = null
-    private var trial: Window? = null
+    private var firstSlow: MatchCpuWindow? = null
+    private var baseline: MatchCpuWindow? = null
+    private var trial: MatchCpuWindow? = null
     private var workersBefore: LongArray? = null
+    private val recurring = RecurringDelay()
+    private var notedDelay = false
+    private var notedLoad = false
     private var knownGame = 0
     private var closed = false
     private var active = false
@@ -73,6 +65,7 @@ internal class MatchWorkerBalance(
     private fun log(text: String) = journal("BOT_WORKERS $text")
     private fun reset(reason: String, abandon: Boolean = false) {
         previous = null
+        recurring.reset()
         firstSlow = null
         workersBefore = null
         baseline = null
@@ -107,9 +100,11 @@ internal class MatchWorkerBalance(
     }
 
     @Synchronized fun sample(token: Long, tid: Int, now: Long, frame: Long, waitNs: Long?,
-                             processMs: Long, timing: String?, live: Boolean) {
+                             processMs: Long, timing: String?, live: Boolean, mediaToken: Long? = null) {
         if (closed || disabled || token != generation || tid != game || game <= 0) return
-        if (!live || clock() - now !in 0..400L || waitNs == null || waitNs < 0 || timing == null) {
+        if (!live || clock() - now !in 0..400L ||
+            media?.allowWorkers(mediaToken, tid, release = false) == false ||
+            waitNs == null || waitNs < 0 || timing == null) {
             reset("no_live_sample")
             return
         }
@@ -125,10 +120,10 @@ internal class MatchWorkerBalance(
             reset("invalid_sample")
             return
         }
-        val w = Window(elapsed, frame - prior.frame, (waitNs - prior.wait) / 1_000_000,
+        val w = MatchCpuWindow(elapsed, frame - prior.frame, (waitNs - prior.wait) / 1_000_000,
             processMs - prior.process, ticks, late)
         try {
-            if (active) review(now, w) else if (now >= cooldown && trials < 3) consider(now, w)
+            if (active) review(now, w) else if (now >= cooldown && trials < 3) consider(now, w, mediaToken)
         } catch (_: LinkageError) {
             reset("unsupported", true)
             log("status=unavailable")
@@ -138,45 +133,87 @@ internal class MatchWorkerBalance(
         }
     }
 
-    private fun consider(now: Long, w: Window) {
-        // Ignore menu/loading, one-off spikes, and high waits with on-time work.
-        if (w.queued < 0.18 || w.miss < 0.20 || w.rate < 20.0) {
+    private fun consider(now: Long, w: MatchCpuWindow, mediaToken: Long?) {
+        if (w.queued >= .18 && w.miss >= .20 && w.rate >= 20.0) {
+            val counters = readBaseline(now) ?: return
+            val last = workersBefore
+            val first = firstSlow
+            workersBefore = counters
+            firstSlow = w
+            if (last != null && first != null)
+                tryBalance(now, first + w, w, last, counters, "acute", mediaToken)
+            if (disabled || active) return
+        } else {
             workersBefore = null
             firstSlow = null
-            return
         }
+        // A sample completing both paths only needs one counter read.
+        val pair = recurring.add(w) { workersBefore ?: readBaseline(now) } ?: return
+        val total = pair.earlier.timing + pair.recent.timing
+        if (!notedDelay) {
+            log("status=recurring ${total.info()}")
+            notedDelay = true
+        }
+        tryBalance(now, total, pair.recent.timing, pair.earlier.counters, pair.recent.counters,
+            "recurring", mediaToken)
+    }
+
+    private fun readBaseline(now: Long): LongArray? {
         val counters = workers.counters(game, knownGame != game, false)
-        if (counters == null || counters.size != 9 || counters[0] !in 1..100_000L) {
+        if (counters == null || counters.size != 9 || counters[0] !in 1..100_000L || counters.any { it < 0 }) {
             disabled = true
             log("status=unchanged reason=no_verified_group tid=$game")
-            return
+            return null
+        }
+        if (clock() - now !in 0L..400L) {
+            reset("stale_read")
+            return null
         }
         knownGame = game
-        val last = workersBefore
-        val first = firstSlow
-        workersBefore = counters
-        firstSlow = w
-        if (first == null || last == null || counters[0] != last[0]) return
+        return counters
+    }
+
+    private fun tryBalance(now: Long, before: MatchCpuWindow, measured: MatchCpuWindow,
+                           last: LongArray, counters: LongArray, pattern: String, mediaToken: Long?) {
+        val spanMs = measured.ms
+        if (counters[0] != last[0]) return
         val costs = (1..8).map { counters[it] - last[it] }
         val workerMs = costs.sum() * 1000 / counters[0]
-        // A whole group doing similar amounts of work on a busy phone.
-        if (costs.min() <= 0 || costs.max() > costs.min() * 3 || workerMs < w.ms / 2 ||
-            workerMs > w.processMs + 100 || clock() - now !in 0..400L) return
-        baseline = first + w
+        val reason = when {
+            costs.min() <= 0 || costs.max() > costs.min() * 3 -> "uneven_group"
+            workerMs < spanMs / 2 -> "light_group"
+            workerMs > measured.processMs + 100 -> "inconsistent_counters"
+            clock() - now !in 0..400L -> "stale_read"
+            else -> null
+        }
+        if (reason != null) {
+            if (!notedLoad) log("status=deferred reason=$reason pattern=$pattern spanMs=$spanMs workerMs=$workerMs")
+            notedLoad = true
+            return
+        }
+        if (media?.allowWorkers(mediaToken, game, release = false) == false) return
+        if (clock() - now !in 0..400L) return reset("stale_read")
+        baseline = before
         active = true // Even a partially applied change must go through restoration.
         if (!workers.equalize(game)) {
+            log("status=unchanged reason=priority_change_rejected pattern=$pattern")
             reset("rejected", true)
             return
         }
+        // Both tests run in sequence on the same sampler. Keep the media
+        // baseline intact on a rejected priority change. Recheck the token
+        // before committing in case this period of play ended in native code.
+        if (media?.allowWorkers(mediaToken, game, release = true) == false)
+            return reset("media_changed")
         ++trials
         trialStarted = now
         expires = now + 3_000
         watchdog(++timer, 3_000)
         log("status=trial tid=$game workers=8 fromNice=-20 toNice=-16 groupLastMs=$workerMs " +
-            "attempt=$trials ${baseline?.info()}")
+            "attempt=$trials pattern=$pattern ${baseline?.info()}")
     }
 
-    private fun review(now: Long, w: Window) {
+    private fun review(now: Long, w: MatchCpuWindow) {
         val before = baseline ?: return reset("no_baseline", true)
         if (now >= expires || workers.counters(game, false, true) == null)
             return reset("verification_failed", true)

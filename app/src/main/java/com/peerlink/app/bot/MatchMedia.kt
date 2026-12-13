@@ -54,6 +54,18 @@ internal class MatchMedia(
     // Only a terminal result can release the worker trial. A pause, the
     // second baseline or an unverified restore must never release it.
     @Synchronized fun releasedForWorkers() = finished && !enabled && !pending
+
+    // The initial comparison measures unmodified play. A verified worker
+    // trial can take its place before the first media change. Once trimming
+    // starts, even a gap between comparisons must remain exclusive.
+    @Synchronized fun allowWorkers(token: Long?, tid: Int, release: Boolean): Boolean {
+        if (releasedForWorkers()) return true
+        if (closed || token != generation || tid <= 0 || tid != activeTid ||
+            attempts != 0 || enabled || pending) return false
+        if (release) finish("worker_pressure")
+        return true
+    }
+
     private var deadline = 0L
     private var timer = 0L
     private var attempts = 0

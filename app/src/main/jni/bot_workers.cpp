@@ -78,9 +78,9 @@ Java_com_peerlink_app_bot_EngineRuntime_nativePrepareCpuTasks(JNIEnv *env, jobje
     }
     char info[192];
     snprintf(info,sizeof(info),
-             "tracked=%d workerGroup=%s named=%d expectedPriority=%d unread=%d reason=%s",
+             "tracked=%d workerGroup=%s named=%d expectedPriority=%d unread=%d reason=%s canRestoreNice=%s",
              prepared.size(), owner == game && game > 1 ? "true" : "false",
-             named, expected, unreadable, preparation);
+             named, expected, unreadable, preparation, local.reversible() ? "true" : "false");
     return env->NewStringUTF(info);
 }
 extern "C" JNIEXPORT jlongArray JNICALL
