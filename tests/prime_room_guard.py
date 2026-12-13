@@ -13,6 +13,44 @@ SHELL = os.environ.get("PEERLINK_TEST_SHELL", "sh")
 
 
 class PrimeRoomGuardTest(unittest.TestCase):
+    def test_alert_packages_and_their_uid_aliases_never_enter_either_plan(self):
+        selector = ASSET.with_name("prime-room-packages.sh")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for name, program in {
+                "settings": "echo null",
+                "cmd": """case "$*" in
+                  *SMS_EMERGENCY_CB_RECEIVED*) echo vendor.receiver/.Area ;;
+                  *CellBroadcastService*) echo vendor.radio/.Service ;;
+                  *) echo none ;;
+                esac""",
+                "pm": """case " $* " in
+                  *" -3 "*) echo package:com.example.unrelated
+                    echo package:com.google.android.cellbroadcastreceiver
+                    echo package:vendor.radio ;;
+                  *) cat <<'PACKAGES'
+package:com.google.android.cellbroadcastreceiver uid:10420
+package:com.android.cellbroadcastservice uid:10421
+package:vendor.receiver uid:10422
+package:vendor.shared uid:10422
+package:vendor.radio uid:10423
+package:com.example.unrelated uid:10424
+package:com.vendor.emergency uid:1000
+package:android uid:1000
+PACKAGES
+                    ;;
+                esac""",
+            }.items():
+                path = root / name
+                path.write_text("#!/bin/sh\n" + program + "\n")
+                path.chmod(0o700)
+            for mode, expected in (("prepare", "com.example.unrelated"),
+                                   ("quiet-plan", "10424 com.example.unrelated app")):
+                out = subprocess.check_output([SHELL, "-c", '. "$1"; room_packages "$2" 0',
+                                               "sh", str(selector), mode], text=True,
+                                              env=dict(os.environ, PATH=f"{root}:{os.environ['PATH']}"))
+                self.assertEqual(out.strip(), expected)
+
     def run_guard(self, game="2 (TOP)", peerlink="4 (FGS)", sweep_exit=0,
                   args=("10001", "10002")):
         with tempfile.TemporaryDirectory() as folder:
@@ -371,6 +409,13 @@ fi
         self.run_hold("renew")
         uptime(147)
         self.wait_for(lambda: attempts() == 3)
+        self.wait_for(lambda: "pid=208 oomAdj=500 result=retry_exhausted" in (self.work / "report").read_text())
+        self.run_hold("renew")
+        for clock in (172, 192, 215):
+            uptime(clock)
+            self.run_hold("renew")
+            time.sleep(0.18)
+        self.assertEqual(attempts(), 3)
         # A changed priority makes the process eligible for a fresh check.
         (self.root / "proc/208/oom_score_adj").write_text("900\n")
         self.wait_for(lambda: attempts() == 4)

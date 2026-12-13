@@ -46,6 +46,7 @@ class BotEngineService : Service() {
     private val celebration = GoalCelebration()
     private var waitingAfterGoal = false
     private var halftimeMenu = -1
+    private var afterHalftime = false
     private var halftimeStartedAt = 0L
     private var halftimePostSeen = false
     private var halftimePresses = 0
@@ -424,6 +425,7 @@ class BotEngineService : Service() {
             val inSetup = pollStarted
             val sampleThreadCpu = detailedMemory && enteredGameplay
             val playingAtRequest = enteredGameplay && state.canTestPass
+            val secondHalfAtRequest = afterHalftime
             if (sampleMemory) nextMemorySample = now + if (playing) 15000 else 5000
             if (sampleScheduler) nextSchedulerSample = now + 1000
             memorySample = memoryWorker.submit {
@@ -514,7 +516,8 @@ class BotEngineService : Service() {
                     if (sampleThreadCpu) botThreadCpu.sample(state.commandFrame, tid.toInt())?.let(EngineRuntime::journal)
                     else if (skipPitch && !detailedMemory) {
                         cpuSlices.sample(started, state.commandFrame, processCpuMs, tid.toInt(),
-                            inPlay && playable && SystemClock.elapsedRealtime() - started < 100L)
+                            inPlay && playable && SystemClock.elapsedRealtime() - started < 100L,
+                            secondHalfAtRequest)
                             ?.let(EngineRuntime::journal)
                     }
                 }
@@ -752,6 +755,7 @@ class BotEngineService : Service() {
             } else if (halftimeMenu >= 0) {
                 EngineRuntime.journal("BOT_HALFTIME_EXIT frame=${state.commandFrame} playable=${state.canTestPass} " +
                     "connected=${state.connected} breakElapsedMs=${now - halftimeStartedAt}")
+                afterHalftime = true
                 halftimeMenu = -1
             }
         } catch (error: Exception) {

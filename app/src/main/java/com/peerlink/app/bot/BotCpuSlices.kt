@@ -8,12 +8,24 @@ internal class BotCpuSlices(private val capture: (Int) -> LongArray?) {
     private var lastAt = -1L
     private var lastGame = 0
     private var previous: Point? = null
-    private val due = longArrayOf(0L, 60_000L, 120_000L)
+    // Keep two comparisons for each half. Let kickoff settle before
+    // starting the first pair. Wall time is measured from playable frames.
+    private var due = longArrayOf(10_000L, 60_000L)
+    private var half = 1
     private var window = 0
     private var reads = 0
 
-    fun sample(now: Long, frame: Long, cpu: Long, game: Int, playing: Boolean): String? {
-        if (window >= due.size || reads >= 8) return null
+    fun sample(now: Long, frame: Long, cpu: Long, game: Int, playing: Boolean,
+               secondHalf: Boolean = false): String? {
+        if (secondHalf && half == 1) {
+            half = 2
+            origin = -1L
+            previous = null
+            reads = 0
+            window = 0
+            due = longArrayOf(60_000L, 180_000L)
+        }
+        if (window >= due.size || reads >= 4) return null
         if (game != lastGame || now - lastAt !in 1..2_000 || !playing) previous = null
         lastAt = now
         lastGame = game
@@ -22,6 +34,13 @@ internal class BotCpuSlices(private val capture: (Int) -> LongArray?) {
         if (now - origin < due[window]) return null
         val before = previous
         if (before != null && now - before.at < 4_000L) return null
+        // A stoppage may consume an unmatched read. Leave enough budget for
+        // the other comparison. Never take a baseline with no read left.
+        if (before == null && reads >= 2 && window == 0) {
+            window++
+            if (now - origin < due[window]) return null
+        }
+        if (before == null && reads >= 3) return null
         ++reads
         val rows = try { capture(game) } catch (_: LinkageError) { null }
         if (rows == null || rows.size !in 12..1540 || rows.size % 4 != 0 ||
@@ -31,7 +50,7 @@ internal class BotCpuSlices(private val capture: (Int) -> LongArray?) {
             // window instead of abandoning the entire match on one slow read.
             previous = null
             ++window
-            return "BOT_CPU_GROUPS status=unavailable reason=budget_or_counters reads=$reads window=$window"
+            return "BOT_CPU_GROUPS status=unavailable reason=budget_or_counters reads=$reads window=$window half=$half"
         }
         if (before == null) {
             previous = Point(now, frame, cpu, rows)
@@ -79,6 +98,6 @@ internal class BotCpuSlices(private val capture: (Int) -> LongArray?) {
             "renderMs=${totals[4]} taskGraphMs=${totals[5]} otherMs=${totals[6]} " +
             "diagnosticsMs=${totals[7]} controlMs=${totals[8]} nonMainMs=${processMs-totals[0]} " +
             "residualMs=${processMs-matchedMs} complete=$complete scanFlags=${old[2]},${rows[2]} " +
-            "unread=${old[3]},${rows[3]} readUs=${old[1]},${rows[1]}"
+            "unread=${old[3]},${rows[3]} readUs=${old[1]},${rows[1]} half=$half"
     }
 }

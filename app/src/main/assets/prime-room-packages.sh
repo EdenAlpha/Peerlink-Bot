@@ -22,13 +22,17 @@ room_packages() (
   always_on_vpn=$(query settings --user "$user_id" get secure always_on_vpn_app) || exit $?
   vpn_services=$(query cmd package query-services --components --user "$user_id" -a android.net.VpnService) || exit $?
   admins=$(query cmd package query-receivers --components --user "$user_id" -a android.app.action.DEVICE_ADMIN_ENABLED) || exit $?
+  # Cell broadcast can be a vendor package, a Play system update, or an
+  # app with a shared UID. Discover its handlers before building either list.
+  alerts=$(query cmd package query-receivers --components --user "$user_id" -a android.provider.Telephony.SMS_EMERGENCY_CB_RECEIVED) || exit $?
+  broadcast=$(query cmd package query-services --components --user "$user_id" -a android.telephony.CellBroadcastService) || exit $?
   protected=$(
     printf '%s\n' android com.android.systemui com.android.phone com.android.providers.settings \
       com.android.permissioncontroller com.google.android.permissioncontroller com.android.settings \
       com.peerlink.app com.peerlink.app.enginetest com.peerlink.app.preview.enginetest \
       jp.konami.pesam moe.shizuku.privileged.api \
       com.android.vending com.google.android.gms com.google.android.play.games
-    printf '%s\n' "$home" "$dialer" "$sms" "$keyboard" "$accessibility" "$always_on_vpn/" "$vpn_services" "$admins" |
+    printf '%s\n' "$home" "$dialer" "$sms" "$keyboard" "$accessibility" "$always_on_vpn/" "$vpn_services" "$admins" "$alerts" "$broadcast" |
       tr ':' '\n' | awk -F/ 'NF > 1 { sub(/^[[:space:]]+/, "", $1); print $1 }'
   )
 
@@ -44,7 +48,11 @@ room_packages() (
     section == "#downloaded" && /^package:/ { downloaded[substr($1, 9)] = 1; next }
     section == "#keep" && NF == 1 { keep[$1] = 1; next }
     section == "#installed" && /^package:/ && $2 ~ /^uid:[0-9]+$/ {
-      uid[substr($1, 9)] = substr($2, 5)
+      name = substr($1, 9)
+      uid[name] = substr($2, 5)
+      # Some versions hide privileged handlers from shell resolution.
+      if (tolower(name) ~ /(cellbroadcast|cell_broadcast|emergency|wirelessalert|cmasreceiver|publicwarning)/)
+        keep[name] = 1
     }
     END {
       for (pkg in keep) {
@@ -62,13 +70,13 @@ room_packages() (
           print id, pkg, (owners[id] == 1 ? "google" : "google-shared")
           continue
         }
-        if (pkg in keep) continue
+        if (pkg in keep || id in protected_uid) continue
         if (mode == "quiet-plan" && appid == 1000) {
           # Only a privately owned, cached app PID may use this path.
           print id, pkg, "shared"
           continue
         }
-        if (appid < 10000 || appid > 19999 || id in protected_uid ||
+        if (appid < 10000 || appid > 19999 ||
             ("com.google.android.gms" in uid && id == uid["com.google.android.gms"])) continue
         known_app = (pkg in downloaded || pkg in optional_app)
         if (mode == "prepare") {

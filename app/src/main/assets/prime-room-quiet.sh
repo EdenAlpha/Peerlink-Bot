@@ -557,6 +557,15 @@ freeze_processes() {
       continue
     fi
     [ "$frozen" = 0 ] || continue
+    # Three unconfirmed regular requests for one unchanged process are
+    # enough. Continue accepting a delayed confirmation above. The existing
+    # identity and class checks reset this budget on restart or tier change.
+    if [ "$strict" = 0 ] && [ "$attempts" -ge 3 ]; then
+      case "$old_decision" in
+        unconfirmed|rejected) record_decision retry_exhausted; continue ;;
+        retry_exhausted) continue ;;
+      esac
+    fi
     [ "$retry_ready" = 1 ] || continue
     if [ "$strict" = 1 ]; then
       if [ "$owns_store" != 1 ] || [ -z "$boot_id" ]; then record_decision recovery_unavailable; continue; fi
