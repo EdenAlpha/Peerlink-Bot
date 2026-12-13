@@ -16,6 +16,47 @@ int main() {
     strcpy(t.name,"Thread-600"); assert(cost::group(t,32)==6);
     int64_t data[cost::output_size];
     assert(!cost::snapshot(data,0));
+    struct Fake {
+        workers::Task tasks[50]{};
+        bool read(int id, workers::Task& task) const {
+            if (id <= 1 || id >= 50 || !tasks[id].tid) return false;
+            task = tasks[id];
+            return true;
+        }
+    } fake;
+    fake.tasks[2] = {2,"GameThread",-16,10,12};
+    cost::PreparedTasks prepared;
+    prepared.reset(fake.tasks[2],100);
+    prepared.add(fake.tasks[2]);
+    prepared.add({3,"Other",-20,8,9});
+    assert(!prepared.size());
+    for (int i=4;i<36;++i) {
+        fake.tasks[i]={i,"AudioTrack",0,8,10};
+        prepared.add(fake.tasks[i]);
+    }
+    for (int i=36;i<44;++i) {
+        fake.tasks[i]={i,"Thread-6",-20,9,11};
+        snprintf(fake.tasks[i].name,16,"Thread-%d",i-30);
+        prepared.add(fake.tasks[i]);
+    }
+    assert(prepared.size()==32);
+    assert(!prepared.read(data,3,fake));
+    ++fake.tasks[2].birth;
+    assert(!prepared.read(data,2,fake));
+    --fake.tasks[2].birth;
+    ++fake.tasks[4].birth;
+    strcpy(fake.tasks[5].name,"Reused");
+    fake.tasks[6].tid = 0;
+    int size=prepared.read(data,2,fake);
+    assert(size==4+30*4 && data[2]==cost::Selected && data[3]==3);
+    int accounted=0;
+    for (int i=4; i<size; i+=4) {
+        if (i>4) assert(data[i]>data[i-4]);
+        if (data[i+3]==1) ++accounted;
+    }
+    assert(accounted==8);
+    prepared.reset(fake.tasks[2],100);
+    assert(!prepared.read(data,2,fake));
     const int tid = static_cast<int>(syscall(SYS_gettid));
     strcpy(t.name,"bot-memory-samp"); assert(cost::group(t,32)==7);
     strcpy(t.name,"engine-runtime"); assert(cost::group(t,32)==8);

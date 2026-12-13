@@ -216,6 +216,7 @@ internal object BotMatchDiagnostics {
                     val lease = command(when {
                         startGameplayHold -> "playing"
                         beforeKickoff -> "pre-kickoff"
+                        lighterChecks && EngineHost.reduceScans(pid) -> "renew-pressure"
                         lighterChecks && EngineHost.isPlaying(pid) -> "renew-light"
                         else -> "renew"
                     })

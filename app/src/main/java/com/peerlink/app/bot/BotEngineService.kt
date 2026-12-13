@@ -99,6 +99,7 @@ class BotEngineService : Service() {
     private val gameThreadWait = GameThreadWait()
     private val deadlineWatch = MatchDeadlineWatch()
     private val botThreadCpu = BotThreadCpu()
+    private var preparedCpuTasks = false // Only used on the memory worker.
     private val cpuSlices = BotCpuSlices(EngineRuntime::nativeBotCpuSnapshot)
     private val schedulerReader = TaskCounterReader()
     private var nextNativeSample = 0L
@@ -450,7 +451,17 @@ class BotEngineService : Service() {
                         EngineRuntime.finishMemoryReuse("$reason ${kernelMemory.diagnostic(reserve)}")
                     }
                 }
-                if (sampleMemory && inSetup && !playing && !enteredGameplay) EngineRuntime.reclaimMatchPool()
+                if (sampleMemory && inSetup && !playing && !enteredGameplay) {
+                    EngineRuntime.reclaimMatchPool()
+                    if (!preparedCpuTasks && tid > 1 && state.connected && state.metadataReady &&
+                        (balance != null || (skipPitch && !detailedMemory)) &&
+                        !enteredGameplay && SystemClock.elapsedRealtime() - started < 500) {
+                        preparedCpuTasks = true
+                        val indexed = runCatching { EngineRuntime.nativePrepareCpuTasks(tid.toInt()) }
+                            .getOrDefault("workerGroup=false reason=unavailable")
+                        EngineRuntime.journal("BOT_CPU_INDEX beforeKickoff=true tid=$tid $indexed")
+                    }
+                }
                 if (sampleScheduler) {
                     val firstPlaySample = enteredGameplay && !checkedExclusiveCores
                     if (firstPlaySample) {
@@ -469,6 +480,8 @@ class BotEngineService : Service() {
                         "frame=${state.commandFrame} schedstat=${counters?.trim()?.replace(' ', ',') ?: "unavailable"}" +
                         (ticks?.let { " $it" } ?: "") + " processCpuMs=$processCpuMs")
                     val waitNs = counters?.trim()?.split(SCHEDSTAT_FIELDS, limit = 3)?.getOrNull(1)?.toLongOrNull()
+                    val pressure = deadlineWatch.sample(tid, started, state.commandFrame, inPlay, ticks)
+                    if (pressure != null && reduceBackgroundWork) mediaTrial?.onDeadlinePressure()
                     if (mediaTrial != null && mediaToken != null) {
                         mediaTrial.sample(mediaToken, tid.toInt(), started, state.commandFrame,
                             processCpuMs, ticks, inPlay && playable)
@@ -478,7 +491,6 @@ class BotEngineService : Service() {
                             ticks, inPlay && playable)
                     }
                     val stall = gameThreadWait.sample(tid, started, waitNs, state.commandFrame)
-                    val pressure = deadlineWatch.sample(tid, started, state.commandFrame, inPlay, ticks)
                     val triggerPending = stall != null || pressure != null
                     if (firstPlaySample || started >= nextPolicySample || triggerPending) {
                         nextPolicySample = started + 15_000L
@@ -518,7 +530,7 @@ class BotEngineService : Service() {
                                 val trigger = "$detail cause=missed_deadlines lateSteps=${pressure.lateSteps} " +
                                     "totalSteps=${pressure.totalSteps} sustained=true"
                                 EngineRuntime.journal("BOT_TICK_PRESSURE $trigger")
-                                publishCpuWait(tid, trigger)
+                                publishCpuWait(tid, trigger, deadlinePressure = true)
                             }
                         }
                     }
@@ -584,7 +596,7 @@ class BotEngineService : Service() {
         }
     }
 
-    internal fun publishCpuWait(tid: Long, trigger: String) {
+    internal fun publishCpuWait(tid: Long, trigger: String, deadlinePressure: Boolean = false) {
         val recipient = observer
         if (recipient == null) {
             EngineRuntime.journal("BOT_CPU_CAPTURE signal=unavailable reason=no_observer tid=$tid")
@@ -596,6 +608,7 @@ class BotEngineService : Service() {
                     putInt("pid", Process.myPid())
                     putLong("tid", tid)
                     putString("trigger", trigger)
+                    putBoolean("deadlinePressure", deadlinePressure)
                 }
             })
             EngineRuntime.journal("BOT_CPU_CAPTURE signal=sent tid=$tid")

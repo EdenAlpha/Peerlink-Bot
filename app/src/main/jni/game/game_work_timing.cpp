@@ -316,7 +316,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_na
 extern "C" JNIEXPORT void JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeRoomWaiting(
         JNIEnv *, jobject, jboolean alone, jboolean retiring) {
     if (alone && !retiring) {
-        if (empty_room.renew()) peerlink_journal("BOT_ROOM_IDLE state=waiting targetHz=30");
+        if (empty_room.renew()) peerlink_journal("BOT_ROOM_IDLE state=waiting targetHz=15");
     } else {
         const auto s = empty_room.release(retiring);
         if (s.window_ns > 0)

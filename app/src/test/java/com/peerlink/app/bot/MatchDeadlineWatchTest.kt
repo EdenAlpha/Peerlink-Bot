@@ -5,6 +5,16 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class MatchDeadlineWatchTest {
+    @Test fun reproducesThreeConsecutiveOverrunsInPreview27() {
+        val w = MatchDeadlineWatch()
+        assertNull(w.sample(1189, 68251996, 242, true, "ticks=56 overBudget=3"))
+        assertNull(w.sample(1189, 68252998, 269, true, "ticks=39 overBudget=17"))
+        assertNull(w.sample(1189, 68254023, 297, true, "ticks=29 overBudget=23"))
+        assertEquals(MatchDeadlineWatch.Pressure(53,112),
+            w.sample(1189, 68255041, 323, true, "ticks=44 overBudget=13"))
+        assertNull(w.sample(1189, 68256071, 350, true, "ticks=51 overBudget=11"))
+    }
+
     private val late = "ticks=48 overBudget=14 tickWallUs=772000"
 
     @Test fun recordsSustainedMissesDuringLivePlayOnce() {

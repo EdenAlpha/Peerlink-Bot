@@ -245,6 +245,50 @@ esac
                          ["unfreeze 201"])
         self.assertFalse(self.work.exists())
 
+    def test_deadline_pressure_defers_only_inventory_and_preserves_exit_detection(self):
+        # Each simulated three-second alarm ends only when the test releases
+        # it. Expiry and process-death checks must also run on skipped scans.
+        self.command("sleep", """
+if [ "$1" = 3 ]; then
+  echo tick >> ticks
+  while [ ! -e next ] && [ ! -e finish ]; do /bin/sleep 0.005; done
+  rm -f next
+else
+  exec /bin/sleep 0.02
+fi
+""")
+        self.addCleanup((self.root / "finish").touch)
+        ps = self.root / "ps"
+        ps.write_text(ps.read_text().replace("cat <<'LIST'", "echo scan >> scans\ncat <<'LIST'"))
+        self.start_hold()
+        def wait_tick(n):
+            ticks = self.root / "ticks"
+            self.wait_for(lambda: ticks.exists() and len(ticks.read_text().splitlines()) >= n)
+        wait_tick(1)
+        def advance(n):
+            (self.root / "next").touch()
+            wait_tick(n + 1)
+        def scans():
+            return len((self.root / "scans").read_text().splitlines())
+        # Standard rooms still use one inventory per alarm.
+        advance(1)
+        first = scans()
+        advance(2)
+        self.assertEqual(scans() - first, 1)
+        self.run_hold("playing")
+        self.run_hold("renew-pressure")
+        advance(3)
+        after = scans()
+        for n in range(4, 9):
+            advance(n)
+            self.assertEqual(scans(), after)
+        advance(9)
+        self.assertEqual(scans(), after + 1)
+        self.stat(110, 999)
+        (self.root / "next").touch()
+        self.wait_for(lambda: not self.work.exists())
+        self.assertEqual(scans(), after + 1)
+
     def test_quiet_match_skips_inventories_but_still_detects_changes_and_stops(self):
         # Each simulated three-second alarm ends only when the test releases
         # it. Expiry and process-death checks must also run on skipped scans.

@@ -29,6 +29,7 @@ object EngineHost {
     private val playingEngine = MutableStateFlow(0)
     private val matchInProgress = MutableStateFlow(false)
     internal val activeMatch = matchInProgress.asStateFlow()
+    @Volatile private var pressurePid = 0
     private val kickoffTransitionEngine = MutableStateFlow(0)
     @Volatile private var checkResultPid = 0
     private var context: Context? = null
@@ -89,11 +90,13 @@ object EngineHost {
                 val pid = data.getInt("pid")
                 val tid = data.getLong("tid")
                 val owner = context
-                val accepted = pid > 0 && stopRequestedAt == 0L && roundEnd(pid) == null && owner != null
+                val accepted = pid > 0 && pid == enginePid && stopRequestedAt == 0L &&
+                    roundEnd(pid) == null && owner != null
                 AppState.appendFileOnly("[BOT-DIAG] CPU_WAIT_SIGNAL pid=$pid tid=$tid accepted=$accepted " +
                     "enginePid=$enginePid ready=$isReady stopRequestedAtMs=$stopRequestedAt " +
                     "primeModeActive=${AppState.isGodModeActive.get()}")
                 if (accepted && owner != null) {
+                    if (data.getBoolean("deadlinePressure")) pressurePid = pid
                     BotMatchDiagnostics.captureCpuWait(owner, pid, tid, engineStartedAt,
                         data.getString("trigger").orEmpty())
                 }
@@ -260,6 +263,7 @@ object EngineHost {
             playingEngine.value = 0
             matchInProgress.value = false
             kickoffTransitionEngine.value = 0
+            pressurePid = 0
             checkResultPid = 0
             engineStartedAt = System.currentTimeMillis()
             bind(owner)
@@ -416,6 +420,7 @@ object EngineHost {
 
     internal fun needsResultCheck(pid: Int) = pid > 0 && checkResultPid == pid
     internal fun isPitchLoaded(pid: Int) = pid > 0 && pitchLoadedPid == pid
+    internal fun reduceScans(pid: Int) = pressurePid == pid && isPlaying(pid)
     internal fun isPlaying(pid: Int) = pid > 0 && playingEngine.value == pid
     internal suspend fun awaitKickoffTransition(pid: Int) { kickoffTransitionEngine.first { it == pid && pid > 0 } }
     internal suspend fun awaitGameplay(pid: Int) { playingEngine.first { it == pid && pid > 0 } }

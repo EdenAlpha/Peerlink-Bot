@@ -83,6 +83,11 @@ internal class MatchMedia(
         }
         return generation
     }
+    // Do not start or continue an optional A/B trial while missing deadlines.
+    // A treatment already proven in two comparisons keeps its normal loss guard.
+    @Synchronized fun onDeadlinePressure() {
+        if (!closed && comparisons < 2) finish("deadline_pressure")
+    }
     @Synchronized fun close() {
         ++generation
         activeTid = 0

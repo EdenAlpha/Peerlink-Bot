@@ -48,7 +48,7 @@ remove_files() {
     "$work/worker" "$work/engine-start" "$work/hold.sh"
   rm -f "$work/selection.sh" "$work/package-freeze.sh" "$work/prepared" \
     "$work/live" "$work/native-jobs" "$work/pending" "$work/shared-states" \
-    "$work/playing" "$work/light-checks" "$work/pre-kickoff" "$work/aggressive" "$work/system-candidates" "$work/held-packages" \
+    "$work/playing" "$work/light-checks" "$work/pressure" "$work/pre-kickoff" "$work/aggressive" "$work/system-candidates" "$work/held-packages" \
     "$work/activity-dump" "$work/kickoff-controls" "$work/network-apk" "$work"/check.*
   rmdir "$work"
 }
@@ -747,7 +747,12 @@ case "$mode" in
         scan_ok=1
         freeze_processes updated || scan_ok=0
         if [ -n "$boot_id" ]; then hold_native_jobs || echo 'Native job controls unavailable'; fi
-        if [ -f "$work/light-checks" ] && [ "$scan_ok" = 1 ] &&
+        # On sustained overruns defer successful inventories only. The lease,
+        # engine identity and exit checks above still run every three seconds.
+        if [ -f "$work/pressure" ] &&
+           [ "$scan_ok" = 1 ] && [ ! -s "$work/pending" ]; then
+          skip_checks=5
+        elif [ -f "$work/light-checks" ] && [ "$scan_ok" = 1 ] &&
            [ "$last_inventory" = "$seen" ] && [ ! -s "$work/pending" ]; then
           stable_scans=$((stable_scans + 1))
           if [ "$stable_scans" = 1 ]; then skip_checks=1; else skip_checks=3; fi
@@ -760,10 +765,13 @@ case "$mode" in
     done
     echo "Match process checks full=$full_scans skipped=$skipped_scans"
     ;;
-  renew|renew-light|pre-kickoff|playing)
+  renew|renew-light|renew-pressure|pre-kickoff|playing)
     IFS= read -r engine_start 2>/dev/null < "$work/engine-start" &&
       worker_alive && active && renew || exit 1
     if [ "$mode" = playing ]; then : > "$work/playing" || exit 1; fi
+    if [ "$mode" = renew-pressure ] && [ ! -f "$work/pressure" ]; then
+      touch "$work/pressure" || echo 'Using regular process checks'
+    fi
     if [ "$mode" = renew-light ] && [ ! -f "$work/light-checks" ]; then
       touch "$work/light-checks" || echo 'Using regular process checks'
     fi

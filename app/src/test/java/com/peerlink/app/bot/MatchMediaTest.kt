@@ -18,6 +18,37 @@ class MatchMediaTest {
         assertTrue(ready(10 or (4 shl 8)))
         assertTrue(messages.last().endsWith("audio=10/10 video=4/4 result=ready"))
     }
+    @Test fun pressureBeforeFirstComparisonCancelsAllOptionalChanges() {
+        val r = Room()
+        repeat(4) { r.next() }
+        r.trial.onDeadlinePressure()
+        repeat(24) { r.next() }
+        assertTrue(r.trial.releasedForWorkers())
+        assertEquals(0, r.changes)
+        assertEquals(1, r.logs.count { "reason=deadline_pressure" in it })
+    }
+
+    @Test fun pressureDuringAnUnprovenTrialRestoresImmediately() {
+        val r = Room()
+        r.start()
+        r.trial.onDeadlinePressure()
+        assertFalse(r.active)
+        assertTrue(r.trial.releasedForWorkers())
+        r.fireTimer()
+        assertFalse(r.active)
+    }
+
+    @Test fun pressureCannotStartWorkerTrialDuringFailedMediaRestore() {
+        val r = Room()
+        r.start()
+        r.failRestore = true
+        r.trial.onDeadlinePressure()
+        assertFalse(r.trial.releasedForWorkers())
+        r.failRestore = false
+        repeat(2) { r.fireTimer() }
+        assertTrue(r.trial.releasedForWorkers())
+    }
+
     private class Room {
         var ms=0L
         var cpu=0L

@@ -8,6 +8,14 @@ export LC_ALL=C COLUMNS=160
 if [ "${3:-}" = topology ]; then
   # Report the actual cpuset assignments the OEM exposes to Prime.
   # Groups may share cores even when they have different masks.
+  # One instantaneous reading per policy if available. No frequency writes.
+  for policy in /sys/devices/system/cpu/cpufreq/policy[0-9]*; do
+    [ -d "$policy" ] || continue
+    IFS= read -r current 2>/dev/null < "$policy/scaling_cur_freq" || current=unknown
+    IFS= read -r cap 2>/dev/null < "$policy/scaling_max_freq" || cap=unknown
+    IFS= read -r rated 2>/dev/null < "$policy/cpuinfo_max_freq" || rated=unknown
+    printf 'CPU_FREQUENCY policy=%s currentKHz=%s limitKHz=%s ratedKHz=%s\n' "${policy##*/}" "$current" "$cap" "$rated"
+  done
   masks=0
   for group in top-app foreground background system-background restricted; do
     for file in "/dev/cpuset/$group/cpus" "/sys/fs/cgroup/$group/cpuset.cpus.effective"; do

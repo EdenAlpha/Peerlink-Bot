@@ -56,6 +56,14 @@ class BotCpuSlicesTest {
         assertEquals(1, log.count { it.contains("status=measured") })
     }
 
+    @Test fun preselectedTasksAreNeverLabelledAsAllProcessWork() {
+        var n = 0L
+        val sampler = BotCpuSlices { rows(++n).also { it[2] = 3 } }
+        val result = (0L..14L).mapNotNull { sampler.sample(it*1000, 1+27*it, 2000*it, 10, true) }.single()
+        assertTrue(result.contains("numbered6to13Ms=1700"))
+        assertTrue(result.contains("residualMs=2540 complete=false scanFlags=3,3"))
+    }
+
     @Test fun partialSnapshotsKeepTotalAndShowMissingCpuSeparately() {
         var n = 0L
         val sampler = BotCpuSlices {

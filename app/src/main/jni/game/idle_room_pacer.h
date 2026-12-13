@@ -13,7 +13,7 @@ namespace peerlink {
 class IdleRoomPacer {
 public:
     using Clock = std::chrono::steady_clock;
-    static constexpr auto period = std::chrono::nanoseconds(33'333'334);
+    static constexpr auto period = std::chrono::nanoseconds(66'666'667);
     static constexpr auto lifetime = std::chrono::seconds(8);
     struct Stats {
         uint64_t callbacks = 0;

@@ -30,7 +30,7 @@ inline int64_t stamp() {
 // separately from successful full scans. No scan may alter a task.
 constexpr int header = 4;
 constexpr int output_size = header + max_tasks * 4;
-enum Coverage { Complete = 0, Deadline = 1, Capacity = 2 };
+enum Coverage { Complete = 0, Deadline = 1, Capacity = 2, Selected = 3 };
 struct Entry { int tid, category; int64_t birth, ticks; };
 
 template<class I>
@@ -96,4 +96,58 @@ int snapshot(I* dest, int game, int max_rows = max_tasks) {
     dest[1] = total / 1000;
     return used;
 }
+// Index only PeerLink's own long-lived threads before kickoff. This list
+// is for accounting. The priority trial independently verifies all eight.
+class PreparedTasks {
+    static constexpr int limit = 32;
+    workers::Task game_{};
+    workers::Task selected_[limit]{};
+    int used_ = 0;
+    long hz_ = 0;
+public:
+    void reset(const workers::Task& main, long hz) {
+        game_ = main;
+        hz_ = hz;
+        used_ = 0;
+    }
+    void add(const workers::Task& t) {
+        const int category = group(t,game_.tid);
+        if (category == 0 || category == 6 || t.tid <= 1) return;
+        // Always reserve space for the numbered workers, even if the media
+        // library starts many decoder threads before they appear.
+        if (used_ == limit) {
+            if (category != 1) return;
+            for (int i = used_-1; i >= 0; --i) {
+                if (group(selected_[i],game_.tid) != 1) { selected_[i] = t; break; }
+            }
+        } else selected_[used_++] = t;
+    }
+    int size() const { return used_; }
+    template<class I, class OS> int read(I* dest, int game, const OS& os) const {
+        if (game <= 1 || game != game_.tid || hz_ <= 0 || hz_ > 100000 || !used_) return 0;
+        const auto start = stamp();
+        workers::Task live{};
+        if (!start || !os.read(game,live) || !game_.same(live)) return 0;
+        Entry rows[limit + 1];
+        rows[0] = {game,0,live.birth,live.cpu};
+        int n = 1, failed = 0;
+        for (int i=0; i<used_ && stamp()-start < budget_ns-350'000; ++i) {
+            const auto& saved = selected_[i];
+            if (!os.read(saved.tid,live) || !saved.same(live)) { ++failed; continue; }
+            rows[n++] = {live.tid,group(live,game),live.birth,live.cpu};
+        }
+        if (n < 2) return 0;
+        std::sort(rows, rows+n, [](const Entry& a, const Entry& b) { return a.tid < b.tid; });
+        for (int i=0;i<n;++i) {
+            dest[4+i*4]=rows[i].tid; dest[5+i*4]=rows[i].birth;
+            dest[6+i*4]=rows[i].ticks; dest[7+i*4]=rows[i].category;
+        }
+        const auto took = stamp()-start;
+        if (took < 0 || took >= budget_ns) return 0;
+        dest[0]=hz_; dest[1]=took/1000;
+        dest[2]=n-1+failed == used_ ? Selected : Deadline;
+        dest[3]=failed;
+        return 4 + n*4;
+    }
+};
 } // namespace peerlink::cost

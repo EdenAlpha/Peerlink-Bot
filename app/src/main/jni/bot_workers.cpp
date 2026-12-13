@@ -11,6 +11,10 @@ WorkerPool<Local> pool(local);
 long hz;
 int owner;
 Task main_thread;
+peerlink::cost::PreparedTasks prepared;
+bool prepared_once = false;
+int named = 0, expected = 0, unreadable = 0;
+const char* preparation = "not_started";
 int64_t monotonic_ns() {
     timespec t{};
     if (clock_gettime(CLOCK_MONOTONIC,&t)) return 0;
@@ -18,17 +22,18 @@ int64_t monotonic_ns() {
 }
 // One bounded lookup on the diagnostics thread. Subsequent samples read
 // only the eight known task IDs, and never walk the rest of the phone.
-bool discover(int game) {
-    if (pool.owns()) return false;
+const char* discover(int game) {
+    if (pool.owns()) return "in_use";
     owner = 0;
     hz = sysconf(_SC_CLK_TCK);
     const int64_t start = monotonic_ns();
-    if (hz <= 0 || hz > 100000 || !start || !local.read(game,main_thread)) return false;
+    if (hz <= 0 || hz > 100000 || !start || !local.read(game,main_thread)) return "thread_unavailable";
+    prepared.reset(main_thread,hz);
     DIR* d = opendir("/proc/self/task");
-    if (!d) return false;
+    if (!d) return "directory_unavailable";
     Group fresh{};
     int entries = 0;
-    bool success = false;
+    bool success = false, duplicate = false;
     while (++entries <= 512 && monotonic_ns() - start < 25000000) {
         errno=0;
         auto* e = readdir(d);
@@ -36,17 +41,24 @@ bool discover(int game) {
         if (e->d_name[0] == '.') continue;
         const int tid = atoi(e->d_name);
         Task live;
-        if (!local.read(tid,live)) continue;
+        if (!local.read(tid,live)) { ++unreadable; continue; }
+        prepared.add(live);
         const int i = worker_index(live.name);
         if (i < 0) continue;
-        if (fresh[i].tid) break;
+        if (fresh[i].tid) { duplicate = true; continue; }
+        ++named;
+        if (live.nice == original) ++expected;
         fresh[i] = live;
     }
     closedir(d);
-    if (!success || !cohort(fresh,game,hz)) return false;
+    if (!success) return "scan_incomplete";
+    if (duplicate) return "duplicate_worker";
+    if (named != count) return "incomplete_group";
+    if (expected != count) return "priority_differs";
+    if (!cohort(fresh,game,hz)) return "identity_mismatch";
     pool.tasks = fresh;
     owner = game;
-    return true;
+    return "ready";
 }
 bool valid_main(int game) {
     Task live;
@@ -54,10 +66,27 @@ bool valid_main(int game) {
            live.nice == balanced && local.normal(game);
 }
 }
-extern "C" JNIEXPORT jlongArray JNICALL
-Java_com_peerlink_app_bot_LocalBotWorkers_counters(JNIEnv *env, jobject, jint game, jboolean first, jboolean active) {
+// A process hosts one match. Enumerate once from the memory sampler while
+// teams load, without changing any thread priority. A busy or unsupported
+// setup may yield a partial accounting list, never an unverified trial.
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_peerlink_app_bot_EngineRuntime_nativePrepareCpuTasks(JNIEnv *env, jobject, jint game) {
     const std::lock_guard<std::mutex> lock(guard);
-    if ((first && !discover(game)) || !valid_main(game) || bool(active)!=pool.owns()) return nullptr;
+    if (!prepared_once) {
+        prepared_once = true;
+        preparation = discover(game);
+    }
+    char info[192];
+    snprintf(info,sizeof(info),
+             "tracked=%d workerGroup=%s named=%d expectedPriority=%d unread=%d reason=%s",
+             prepared.size(), owner == game && game > 1 ? "true" : "false",
+             named, expected, unreadable, preparation);
+    return env->NewStringUTF(info);
+}
+extern "C" JNIEXPORT jlongArray JNICALL
+Java_com_peerlink_app_bot_LocalBotWorkers_counters(JNIEnv *env, jobject, jint game, jboolean, jboolean active) {
+    const std::lock_guard<std::mutex> lock(guard);
+    if (!prepared_once || !valid_main(game) || bool(active)!=pool.owns()) return nullptr;
     jlong values[count+1];
     values[0]=hz;
     for (int i=0; i<count; ++i) {
@@ -85,7 +114,11 @@ Java_com_peerlink_app_bot_LocalBotWorkers_restore(JNIEnv *, jobject) {
 extern "C" JNIEXPORT jlongArray JNICALL
 Java_com_peerlink_app_bot_EngineRuntime_nativeBotCpuSnapshot(JNIEnv *env, jobject, jint tid) {
     jlong result[peerlink::cost::output_size];
-    const int size = peerlink::cost::snapshot(result,tid);
+    int size;
+    {
+        std::lock_guard<std::mutex> lock(guard);
+        size = prepared.read(result,tid,local);
+    }
     if (!size) return nullptr;
     jlongArray data = env->NewLongArray(size);
     if (data) env->SetLongArrayRegion(data,0,size,result);
