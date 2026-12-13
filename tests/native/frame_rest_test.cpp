@@ -58,6 +58,29 @@ int main() {
         assert(f.cooling()==UINT32_MAX);
         assert(!f.plan(now,deadline,coarse,period));
     }
+    // A busy phone can go for many seconds without reaching the long sleep.
+    // Test both paths with a monotonic clock and sparse eligible calls.
+    for (int misses : {1,3}) {
+        FrameRest sparse;
+        const auto woke = deadline + (misses == 1 ? 2'000'001 : 1);
+        for (int i=0; i<misses; ++i) {
+            const auto planned = sparse.plan(now,deadline,coarse,period);
+            assert(planned > 0);
+            sparse.complete(planned,woke,deadline,true);
+        }
+        const auto duration = misses == 1 ? 2'000'000'000LL : 10'000'000'000LL;
+        const auto due = woke + duration;
+        const auto wait = deadline - now;
+        assert(!sparse.plan(due-1,due+wait-1,coarse,period));
+        assert(!sparse.plan(due,due+wait,coarse,200'000'000));
+        assert(sparse.plan(due+1,due+1+wait,coarse,period) == due+1+wait-1'750'000);
+        assert(!sparse.cooling());
+    }
+    FrameRest unsupported;
+    const auto first = unsupported.plan(now,deadline,coarse,period);
+    unsupported.complete(first,first,deadline,false);
+    assert(!unsupported.plan(now+70'000'000'000LL,deadline+70'000'000'000LL,coarse,period));
+    assert(unsupported.cooling() == UINT32_MAX);
     for (int i=0;i<40000;i+=7) {
         FrameRest f;
         for (int jitter=0;jitter<2200;jitter+=53) {

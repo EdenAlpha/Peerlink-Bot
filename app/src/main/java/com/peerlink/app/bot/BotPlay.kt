@@ -30,6 +30,7 @@ internal data class BotPlayState(
     val players: List<PitchPoint?>,
     val estimatedSelection: Boolean = false,
     val defendingFreeKick: Boolean = false,
+    val placedGoalKick: Boolean = false,
 ) {
     val ownPlayers get() = if (side == 0) HOME else AWAY
     val opponents get() = if (side == 0) AWAY else HOME
@@ -128,12 +129,59 @@ internal data class BotPlayState(
 internal class BotControlTracker {
     private var previous: BotPlayState? = null
 
-    fun reset() { previous = null }
+    private var keeperAttempts = 0
+    private var keeperLastKick = 0
+
+    fun reset() {
+        previous = null
+        keeperAttempts = 0
+        keeperLastKick = 0
+    }
+
+    // The reported owner can be stale in open play. At a placed goal kick
+    // the keeper instead stands a few metres behind the ball for a run-up.
+    // Require the same stationary ball and explicit selection on both reads.
+    private fun onGoalKickSpot(state: BotPlayState): Boolean {
+        if (state.ownKeeper < 0 || state.selected != state.ownKeeper || state.estimatedSelection ||
+            state.defendingFreeKick || state.owner != -2 && state.owner != state.ownKeeper ||
+            state.height !in 0f..0.35f || state.velocity.length() > 0.25f ||
+            abs(abs(state.ball.z) - 3f) > 0.04f ||
+            abs(state.ball.x * state.direction + 47.76f) > 0.04f) return false
+        val keeper = state.players.getOrNull(state.selected) ?: return false
+        if (keeper.distance(state.ball) !in 3.2f..6f || (state.ball.x - keeper.x) * state.direction <= 0f)
+            return false
+        for (id in state.players.indices) {
+            if (id == state.selected) continue
+            val player = state.players[id] ?: return false
+            if (player.distance(state.ball) < 2.8f) return false
+        }
+        return true
+    }
+
+    fun canKick(control: BotPlayState): Boolean = !control.placedGoalKick ||
+        (keeperAttempts < 3 && (keeperAttempts == 0 || control.frame - keeperLastKick >= 32))
+
+    fun kickSent(control: BotPlayState) {
+        if (control.placedGoalKick) {
+            keeperLastKick = control.frame
+            keeperAttempts++
+        }
+    }
 
     fun resolve(raw: BotPlayState): BotPlayState {
         val control = raw.forControl()
         val old = previous
         previous = control
+        val sameSpot = old != null && control.owner == -2 && old.owner == -2 &&
+            old.side == control.side && old.selected == control.selected &&
+            control.frame - old.frame in 1..8 && onGoalKickSpot(raw) && onGoalKickSpot(old) &&
+            old.ball.distance(control.ball) < 0.025f
+        if (!sameSpot) {
+            keeperAttempts = 0
+            keeperLastKick = 0
+        } else if (raw.owner == raw.ownKeeper) {
+            return control.copy(owner = raw.ownKeeper, placedGoalKick = true)
+        }
         if (control.owner != -2 || old == null || old.side != control.side ||
             control.frame - old.frame !in 1..8 || control.height > 1.1f || old.height > 1.1f ||
             control.velocity.length() > 9.5f || control.players.any { it == null }) return control

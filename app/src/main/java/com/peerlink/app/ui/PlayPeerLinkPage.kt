@@ -39,7 +39,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import com.peerlink.app.bot.MatchPower
 import com.peerlink.app.BuildConfig
 import com.peerlink.app.bot.BotPacketCounts
 import com.peerlink.app.godmode.OffscreenRoomProtection
@@ -276,6 +280,9 @@ private fun MatchRoomCard(
                 Icon(Icons.Rounded.CheckCircle, null, tint = PL.green, modifier = Modifier.size(21.dp))
         }
 
+        if (BuildConfig.UPDATED_ENGINE_ROOM_LAB && (room == RoomState.Idle || room is RoomState.Ready)) {
+            RoomPowerNotice((room as? RoomState.Ready)?.number)
+        }
         when (room) {
             RoomState.Idle -> {
                 Text("A match,\nmade simple.", color = PL.ink, fontSize = 27.sp, lineHeight = 31.sp,
@@ -378,6 +385,23 @@ private fun MatchRoomCard(
         if (room is RoomState.Failed || room is RoomState.FilesNeeded) {
             MatchSecondaryButton("Export diagnostics", Icons.Rounded.Download, onClick = onExportLogs)
         }
+    }
+}
+
+/** Refresh on returning to the app or receiving a room number. No match-time poll. */
+@Composable
+private fun RoomPowerNotice(roomNumber: String?) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    var notice by remember(roomNumber) { mutableStateOf<String?>(null) }
+    LaunchedEffect(owner, ctx, roomNumber) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            notice = MatchPower.roomAdvice(ctx)
+        }
+    }
+    notice?.let {
+        Text(it, color = PL.goldSoft, fontSize = 13.sp, lineHeight = 19.sp,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
 }
 

@@ -16,6 +16,8 @@ class FrameRest {
     unsigned strikes_ = 0;
     unsigned onTime_ = 0;
     unsigned cooldown_ = 0;
+    int64_t backoffStarted_ = 0;
+    int64_t backoffNs_ = 0;
 
 public:
     int64_t guard() const { return guard_; }
@@ -25,9 +27,16 @@ public:
         if (now <= 0 || deadline <= now || period < 8'000'000 || period > 42'000'000 ||
             coarse < 3'000'000 || coarse >= period || deadline - now > period + 20 * us)
             return 0;
+        if (cooldown_ == UINT32_MAX) return 0;
         if (cooldown_) {
-            if (cooldown_ != UINT32_MAX) --cooldown_;
-            return 0;
+            // The stock coarse sleep may run only a few times per second.
+            // Keep the original call limit, but cap the delay by elapsed
+            // monotonic time. Only a normal eligible sleep can re-probe.
+            if (now < backoffStarted_ || now - backoffStarted_ < backoffNs_) {
+                --cooldown_;
+                return 0;
+            }
+            cooldown_ = 0;
         }
         const auto headroom = deadline - now - coarse;
         // Only the verified long-sleep path leaves a 2 ms margin. Never
@@ -50,6 +59,8 @@ public:
             // match's savings. Back off on clusters, then re-probe cautiously.
             if (++strikes_ >= 3 || woke - deadline > 2'000 * us) {
                 cooldown_ = strikes_ >= 3 ? 600 : 120;
+                backoffStarted_ = woke;
+                backoffNs_ = strikes_ >= 3 ? 10'000'000'000LL : 2'000'000'000LL;
                 strikes_ = 0;
                 guard_ = maxGuard;
             }

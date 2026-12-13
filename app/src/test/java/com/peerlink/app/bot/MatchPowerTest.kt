@@ -10,6 +10,15 @@ class MatchPowerTest {
         assertEquals("batteryPct=0 charging=false powerSave=unknown", MatchPower.fields(0, false, null))
     }
 
+    @Test fun aHotPhoneGetsCoolingAdviceBeforeAnyPowerSavingAdvice() {
+        assertEquals(null, MatchPower.advice(null, null))
+        assertEquals(null, MatchPower.advice(2, false))
+        assertEquals(true, MatchPower.advice(null, true)?.contains("Power saving"))
+        assertEquals(true, MatchPower.advice(3, true)?.contains("cool"))
+        assertEquals(true, MatchPower.advice(4, true)?.contains("very hot"))
+        assertEquals(true, MatchPower.advice(5, false)?.contains("very hot"))
+    }
+
     @Test fun unavailableReadingsStayUnknown() {
         for (level in listOf(null, Int.MIN_VALUE, -1, 101)) {
             assertEquals("batteryPct=unknown charging=unknown powerSave=unknown", MatchPower.fields(level, null, null))

@@ -1324,13 +1324,15 @@ class UpdatedEngineStartupPhoneTest {
                             val control = firstTracker.resolve(state)
                             val plan = firstBrain.decide(control)
                             val action = plan.action
-                            val canPress = action != null && firstActionWindow.available(now, action, control)
+                            val canPress = action != null && firstTracker.canKick(control) &&
+                                firstActionWindow.available(now, action, control)
                             val stick = if (action != null && !action.defensive && !canPress)
                                 firstBrain.carryBetweenKicks(control) else plan.stick
                             if (labNormalMotion(base, stick.x, stick.y, if (stick.sprint) 1f else 0f) &&
                                 canPress && action != null && labNormalInput(base, action.key, true)) {
                                 firstHeld = action
                                 firstRelease = now + action.holdMs
+                                firstTracker.kickSent(control)
                                 firstActionWindow.sent(now, action, control.selected, control.centreRestart)
                             }
                         } else {

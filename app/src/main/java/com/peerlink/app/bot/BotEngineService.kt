@@ -101,6 +101,9 @@ class BotEngineService : Service() {
     private val botThreadCpu = BotThreadCpu()
     private val cpuSlices = BotCpuSlices(EngineRuntime::nativeBotCpuSnapshot)
     private val schedulerReader = TaskCounterReader()
+    private val workerClockTicks by lazy {
+        runCatching { android.system.Os.sysconf(android.system.OsConstants._SC_CLK_TCK) }.getOrDefault(-1L)
+    }
     private var nextNativeSample = 0L
     private val startupSamples = StartupDiagnosticSchedule()
     private var balance: MatchWorkerBalance? = null
@@ -476,9 +479,22 @@ class BotEngineService : Service() {
                     val ticks = if (EngineRuntime.gameplayTimingAvailable)
                         EngineRuntime.nativeDrainTickTiming(tid.toInt()) else null
                     val processCpuMs = Process.getElapsedCpuTime()
+                    // A full thread scan may exceed its budget on a busy phone.
+                    // Read only the registered worker alongside this existing
+                    // sample. Birth time lets the report reject a recycled tid.
+                    val workerTid = registeredWorker.thread
+                    val workerTicks = if (workerTid > 1 && inPlay && playable && workerTid.toLong() != tid &&
+                        EngineRuntime.singleWorkerInstalled && SystemClock.elapsedRealtime() - started < 100L)
+                        runCatching {
+                            schedulerReader.read(File("/proc/self/task/$workerTid/stat"))?.let { BotThreadCpu.parse(it) }
+                        }.getOrNull() else null
+                    val workerDetail = workerTicks?.let {
+                        " workerTid=$workerTid workerStartTicks=${it.startTicks} workerCpuTicks=${it.cpuTicks}" +
+                            " workerHz=$workerClockTicks"
+                    }.orEmpty()
                     EngineRuntime.journal("BOT_GAME_THREAD tid=$tid requestedAtMs=$now sampledAtMs=$started " +
                         "frame=${state.commandFrame} schedstat=${counters?.trim()?.replace(' ', ',') ?: "unavailable"}" +
-                        (ticks?.let { " $it" } ?: "") + " processCpuMs=$processCpuMs")
+                        (ticks?.let { " $it" } ?: "") + workerDetail + " processCpuMs=$processCpuMs")
                     val waitNs = counters?.trim()?.split(SCHEDSTAT_FIELDS, limit = 3)?.getOrNull(1)?.toLongOrNull()
                     if (mediaTrial != null && mediaToken != null) {
                         mediaTrial.sample(mediaToken, tid.toInt(), started, state.commandFrame,
@@ -844,22 +860,25 @@ class BotEngineService : Service() {
             }
             val plan = brain.decide(control)
             val action = plan.action
-            val canPress = action != null && heldButton == null && actionWindow.available(now, action, control)
+            val canPress = action != null && heldButton == null && controlTracker.canKick(control) &&
+                actionWindow.available(now, action, control)
             // Aiming a pass while the button is unavailable walks the carrier toward the target.
             val movement = if (action != null && !action.defensive && !canPress)
                 brain.carryBetweenKicks(control) else plan.stick
             if (canPress && action != null) {
                 if (!pressButton(action, movement)) return
+                controlTracker.kickSent(control)
                 actionWindow.sent(SystemClock.elapsedRealtime(), action, control.selected, control.centreRestart)
                 EngineRuntime.journal("BOT_PLAY_ACTION frame=${state.frame} action=${action.name} " +
                     "selected=${state.selected} owner=${state.owner} side=${state.side} " +
-                    "controlPlayer=${control.selected} controlOwner=${control.owner} intendedReceiver=${plan.receiver}")
+                    "controlPlayer=${control.selected} controlOwner=${control.owner} intendedReceiver=${plan.receiver} placedGoalKick=${control.placedGoalKick}")
             } else if (!setStick(movement)) return
             if (now >= nextPlaySample) {
                 nextPlaySample = now + 3000
                 EngineRuntime.journal("BOT_PLAY_STATE frame=${state.frame} side=${state.side} " +
                     "selected=${state.selected} owner=${state.owner} direction=${state.direction} " +
                     "controlPlayer=${control.selected} controlOwner=${control.owner} " +
+                    "keeper=${state.ownKeeper} placedGoalKick=${control.placedGoalKick} " +
                     "ballX=${state.ball.x} ballZ=${state.ball.z} positions=${state.players.count { it != null }} " +
                     "stickX=${stick.x} stickY=${stick.y} sprint=${stick.sprint}")
             }
