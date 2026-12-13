@@ -1,5 +1,31 @@
 package com.peerlink.app.bot
 
+/** A preference expresses intent. This is the outcome of the current room's trial. */
+internal enum class BatchOutcome(val message: String) {
+    CHECKING("Waiting for playable input and verified workers."),
+    TESTING("Trying one worker. Checking CPU use and timing."),
+    KEPT("One worker passed the CPU and timing checks."),
+    SKIPPED("One worker never started. The startup checks did not pass."),
+    BLOCKED("One worker is unavailable. Optional changes paused for safety."),
+    RESTORED("The test ended. Normal worker settings were restored."),
+    RELEASE_FAILED("PeerLink could not confirm the original settings were restored."),
+    NO_TRIAL("The match ended before the single-worker test could start.");
+
+    fun summary(balance: Boolean, media: Boolean, triedBalance: Boolean = false,
+                triedMedia: Boolean = false): String {
+        if (this != SKIPPED) return message
+        return message + when {
+            triedBalance && triedMedia -> " Balancing and media tests ran separately."
+            triedBalance -> " The balancing test ran."
+            triedMedia -> " The media test ran."
+            balance && media -> " Balancing and media checks are available."
+            balance -> " Balancing checks are available."
+            media -> " Media checks are available."
+            else -> " No backup checks are enabled."
+        }
+    }
+}
+
 internal interface BatchControl {
     // Physical pool size, last batch width, matching old names, clock Hz, summed ticks.
     fun read(game: Int): LongArray?
@@ -51,6 +77,9 @@ internal class MatchBatch(
 
     // These budgets belong to the room, even across brief breaks in control at kickoff.
     // Never retry a mutation, a lost identity or a failed read after verification.
+    @Volatile var outcome = BatchOutcome.CHECKING
+        private set
+    private var attempted = false
     private var verifiedOnce = false
     private var startupFailures = 0
     private var retryAfter = 0L
@@ -72,7 +101,7 @@ internal class MatchBatch(
     }
 
     private fun log(s: String) = journal("BOT_BATCH $s")
-    private fun reset(reason: String, stop: Boolean) {
+    private fun reset(reason: String, stop: Boolean, allowFallback: Boolean = false) {
         val restore = active
         active = false
         ++timer
@@ -85,8 +114,17 @@ internal class MatchBatch(
         if (restore) {
             val ok = runCatching { control.release() }.getOrDefault(false)
             if (!ok) disabled = true
+            outcome = if (!ok) BatchOutcome.RELEASE_FAILED
+                else if (reason == "rejected") BatchOutcome.BLOCKED else BatchOutcome.RESTORED
             log("status=restore reason=$reason verified=$ok")
-        } else if (stop && reason != "room_end") log("status=skipped reason=$reason")
+        } else if (stop && reason != "room_end") {
+            // A one-way handoff only. The disabled flag already prevents stale samples
+            // from calling start, and a failed/uncertain write can never unlock it.
+            outcome = if (allowFallback && !attempted) BatchOutcome.SKIPPED else BatchOutcome.BLOCKED
+            log("status=skipped reason=$reason fallbackAllowed=${outcome == BatchOutcome.SKIPPED}")
+        } else if (reason == "room_end" && outcome == BatchOutcome.CHECKING) {
+            outcome = BatchOutcome.NO_TRIAL
+        }
     }
 
     private fun watchdog(token: Long, delay: Long) {
@@ -102,8 +140,11 @@ internal class MatchBatch(
     }
 
     @Synchronized fun sample(token: Long, tid: Int, now: Long, frame: Long, cpu: Long, waitNs: Long?,
-                             timing: String?, playing: Boolean) {
+                             timing: String?, playing: Boolean, inputReady: Boolean = playing) {
         if (disabled || tid <= 1 || tid != game || token != generation) return
+        // At kickoff canControlMatch can be true before the game accepts input.
+        // Do not spend a verification attempt during that transition.
+        if (!verifiedOnce && !inputReady) return reset("await_input",false)
         if (!playing || clock()-now !in 0L..400L || waitNs == null || waitNs < 0 ||
             frame <= 0 || cpu <= 0 || timing == null || (active && now >= expires))
             return reset("stale", active)
@@ -157,15 +198,17 @@ internal class MatchBatch(
                 if (sum.rate < 20 || sum.speed < 40) {
                     // Wait for a fresh complete window. Do not start on a slow baseline
                     // or include any of that interval in a later CPU comparison.
-                    if (++slowBaselines >= 3) return reset("baseline_slow",true)
+                    if (++slowBaselines >= 3) return reset("baseline_slow",true,allowFallback = true)
                     log("status=deferred reason=baseline_slow attempt=$slowBaselines ${sum.log()}")
                     return
                 }
                 baselineWorkers = workerMs
                 workerCost = workerMs.toDouble()/sum.frames
                 normal = sum
+                attempted = true
                 active = true // Also clean up on a failure between native start and timer setup.
                 if (!control.start(game)) return reset("rejected",true)
+                outcome = BatchOutcome.TESTING
                 expires = now+3000
                 watchdog(++timer,3000)
                 log("status=start target=1 priorWidth=${current[1]} workerMs=$workerMs ${sum.log()}")
@@ -186,6 +229,7 @@ internal class MatchBatch(
                 "baselineWorkerMs=$baselineWorkers ${sum.log()}")
             if (!keep) return reset("no_gain",true)
             accepted = true
+            outcome = BatchOutcome.KEPT
         } catch (_: LinkageError) {
             reset("unsupported",true)
         } catch (_: RuntimeException) {
@@ -205,7 +249,12 @@ internal class MatchBatch(
                 reset("pending",false)
                 retryAfter = clock() + 1500L
                 log("status=deferred reason=$reason attempt=$startupFailures")
-            } else reset("unverified_pool detail=$reason",true)
+            } else {
+                // The other modes have independent checks. Never hand off on a foreign
+                // owner, an unsupported engine, a changed identity or an unknown error.
+                val independent = pending || reason == "pool_layout" || reason == "image_check"
+                reset("unverified_pool detail=$reason",true,allowFallback = independent && !verifiedOnce)
+            }
             return null
         }
         if (c.size != 5 || c[0] !in 2L..16L || c[1] !in 1..c[0] ||

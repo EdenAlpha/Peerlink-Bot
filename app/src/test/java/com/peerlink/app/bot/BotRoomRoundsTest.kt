@@ -170,6 +170,8 @@ class BotRoomRoundsTest {
         val fixture = Fixture(RoomRoundEnd.DISCONNECTED, mutableListOf(room(2, "YES")))
         fixture.lobbyAvailability = LobbyAvailability.OPEN
         fixture.run()
+        assertTrue(fixture.messages.first().contains("Checking room"))
+        assertFalse(fixture.messages.any { "disconnected" in it })
         assertEquals(listOf("first match", "room", "ready", "release", "prepare", "second match"), fixture.events)
     }
 

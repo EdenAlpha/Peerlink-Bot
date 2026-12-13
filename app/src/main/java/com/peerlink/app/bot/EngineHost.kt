@@ -27,6 +27,8 @@ object EngineHost {
     @Volatile private var lastRoundEnd: Pair<Int, RoomRoundEnd>? = null
     @Volatile private var pitchLoadedPid = 0
     private val playingEngine = MutableStateFlow(0)
+    private val workerReport = MutableStateFlow<String?>(null)
+    internal val latestWorkerReport = workerReport.asStateFlow()
     private val matchInProgress = MutableStateFlow(false)
     internal val activeMatch = matchInProgress.asStateFlow()
     @Volatile private var pressurePid = 0
@@ -54,6 +56,7 @@ object EngineHost {
                 if (pid == enginePid && pid > 0 && stopRequestedAt == 0L)
                     RoomRoundEnd.entries.firstOrNull { it.name == data.getString("end") }?.let {
                         lastRoundEnd = pid to it
+                        data.getString("workerReport")?.let { summary -> workerReport.value = summary }
                         matchInProgress.value = false
                         lateForwards.clear()
                     }
@@ -70,6 +73,7 @@ object EngineHost {
             } else if (message.what == EngineProtocol.NATIVE_STATE) {
                 val pid = data.getInt("pid")
                 if (pid != enginePid || stopRequestedAt != 0L) return
+                if (lastRoundEnd == null) workerReport.value = data.getString("workerReport")
                 checkResultPid = if (data.getBoolean("checkResult")) pid else 0
                 data.getLongArray("state")?.let { values ->
                     val state = EngineSnapshot(values)
@@ -385,10 +389,13 @@ object EngineHost {
             putBoolean("retainPitch", privateBot)
             val single = privateBot && MatchWork.single(owner)
             putBoolean("singleBatch", single)
-            val trimMedia = privateBot && !single && MatchWork.trimMedia(owner)
+            // Pass the actual preferences. The service parks both alternatives
+            // until a safe rejection before the first single-worker change.
+            workerReport.value = null
+            val trimMedia = privateBot && MatchWork.trimMedia(owner)
             putBoolean("trimMedia", trimMedia)
             // Avoid a simultaneous change to CPU weights during the media comparison.
-            putBoolean("balanceWorkers", privateBot && !single && MatchWork.balance(owner))
+            putBoolean("balanceWorkers", privateBot && MatchWork.balance(owner))
             putBoolean("skipPitch", installation.versionName == GameDatabaseSchema.CURRENT_VERSION && BotRendering.skipPitch(owner))
             putLong("peer", peer); putLong("gameId", gameId); putString("sid", sid)
             putString("keyword", GateCodec.sKeyword(protocol.clientVersion, protocol.build)); putByteArray("squad", squad)
@@ -564,6 +571,9 @@ data class EngineSnapshot(val values: LongArray) {
     val ballStationaryAtCentre get() = ballOnPitch && field(12) in -800L..800L &&
         field(13) in 0L..600L && field(14) in -800L..800L && ballSpeedMmPerSecond < 450L
     fun status(afterKickoff: Boolean = false): String = when {
+        afterKickoff && field(34) == 1L -> "Match result confirmed"
+        afterKickoff && nativeFailed && field(23) == 0L && field(7) == 0L && field(26) == 0L ->
+            "Match connection closed. Checking the result…"
         nativeFailed -> "Bot connection failed: $nativeFailureReason"
         afterKickoff && matchAtBreak && halftimeMenu in 1..2 -> "Halftime — waiting for the bot’s halftime menu"
         afterKickoff && matchAtBreak && halftimeMenu == 6 -> "Halftime — finishing the first-half presentation"

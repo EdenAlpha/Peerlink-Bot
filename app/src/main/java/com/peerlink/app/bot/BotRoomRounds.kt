@@ -144,7 +144,7 @@ internal class BotRoomRounds(
             if (!active()) return
             status(when (finished.end) {
                 RoomRoundEnd.RESULT -> "Match finished. Returning to room $roomNumber…"
-                RoomRoundEnd.DISCONNECTED -> "Match disconnected. Returning to room $roomNumber…"
+                RoomRoundEnd.DISCONNECTED -> "Match connection closed. Checking room $roomNumber…"
                 RoomRoundEnd.ENGINE_STOPPED -> "Bot engine stopped. Returning to room $roomNumber…"
             })
             var released = false

@@ -95,7 +95,10 @@ object BotMatchDriver {
         val resultProbe = VerifiedRoomResultProbe(
             poll = { id -> flow.getGameResult(gate, id) },
             now = { android.os.SystemClock.elapsedRealtime() },
-            onConfirmed = { source -> log("ROOM_RETURN_RESULT confirmed=true source=$source") },
+            onConfirmed = { source ->
+                log("ROOM_RETURN_RESULT confirmed=true source=$source")
+                if (running && source != "completed_round") status("Result confirmed. Returning to room $roomNumber…")
+            },
             onCheck = { state -> log("ROOM_RETURN_RESULT state=$state " +
                 "source=${if (state == "confirmed_native") "native_engine" else "server"}") },
         )

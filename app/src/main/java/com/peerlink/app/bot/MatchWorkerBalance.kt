@@ -37,7 +37,8 @@ internal class MatchWorkerBalance(
     private var closed = false
     private var active = false
     private var disabled = false
-    private var trials = 0
+    @Volatile private var trials = 0
+    val tried get() = trials > 0
     private var trialStarted = 0L
     private var expires = 0L
     private var cooldown = 0L

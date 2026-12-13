@@ -115,4 +115,19 @@ class EngineSnapshotTest {
         assertFalse(EngineSnapshot(halftime.copyOf().apply { this[8] = 17 }).halftimeCanConfirm)
         assertFalse(EngineSnapshot(halftime.copyOf().apply { this[2] = 0 }).halftimeCanConfirm)
     }
+
+    @Test fun closingTheChannelsAfterPlayDoesNotDecideTheResult() {
+        val values = state().copyOf(35).apply {
+            this[2] = 5; this[3] = 6; this[4] = 6
+            this[5] = 0; this[6] = 0; this[7] = 0
+        }
+        val state = EngineSnapshot(values)
+        assertTrue(state.status().contains("failed"))
+        assertTrue(state.status(afterKickoff=true).contains("Checking the result"))
+        assertEquals(RoomRoundEnd.DISCONNECTED,state.roundEnd)
+        values[23] = 6
+        assertTrue(state.status(afterKickoff=true).contains("timed out"))
+        values[34] = 1
+        assertEquals("Match result confirmed",state.status(afterKickoff=true))
+    }
 }

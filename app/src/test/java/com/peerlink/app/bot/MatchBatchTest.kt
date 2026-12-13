@@ -44,13 +44,13 @@ class MatchBatchTest {
         fun step(commands: Long=27L, steps: Int=59, late: Int=1,
                  used: Long=if (enabled) 1600L else 2000L,
                  worker: Long=if (enabled) 35 else 72, delayed: Long=0L, live: Boolean=true,
-                 gen: Long=token, waitMs: Long=100, gaps: Int=0) {
+                 gen: Long=token, waitMs: Long=100, gaps: Int=0, ready: Boolean=live) {
             now += 1000
             frame += commands
             ticks += worker
             wait += waitMs*1_000_000
             cpu += used
-            engine.sample(gen,777,now-delayed,frame,cpu,wait,"ticks=$steps overBudget=$late gapSamples=$steps startGapsOver1p5Budget=$gaps",live)
+            engine.sample(gen,777,now-delayed,frame,cpu,wait,"ticks=$steps overBudget=$late gapSamples=$steps startGapsOver1p5Budget=$gaps",live,ready)
         }
         fun start() {
             repeat(4) { step(); assertFalse(enabled) }
@@ -225,5 +225,69 @@ class MatchBatchTest {
         assertEquals(2,d.restores)
         repeat(8) { d.step() }
         assertEquals(2,d.calls)
+    }
+
+    @Test fun controlBeforePlayableInputDoesNotSpendAnAttempt() {
+        val d = Driver()
+        d.unavailable = true
+        repeat(7) { d.step(ready = false) }
+        assertEquals(0,d.reads)
+        assertEquals(BatchOutcome.CHECKING,d.engine.outcome)
+        d.unavailable = false
+        d.start()
+        assertEquals(BatchOutcome.TESTING,d.engine.outcome)
+        repeat(4) { d.step() }
+        assertEquals(BatchOutcome.KEPT,d.engine.outcome)
+        d.engine.close()
+        assertEquals(BatchOutcome.RESTORED,d.engine.outcome)
+    }
+
+    @Test fun onlySafeTerminalStartupRejectionOpensTheBackupPath() {
+        for (failure in listOf("first_job_pending","task_read","pool_layout","image_check","foreign_limit","pool_changed","unknown")) {
+            val d = Driver()
+            d.problem = failure
+            d.unavailable = true
+            repeat(9) { d.step() }
+            val safe = failure in setOf("first_job_pending","task_read","pool_layout","image_check")
+            val expected = if (safe) BatchOutcome.SKIPPED else BatchOutcome.BLOCKED
+            assertEquals(expected,d.engine.outcome)
+            d.unavailable = false
+            d.engine.playing(0)
+            d.token = d.engine.playing(777)
+            repeat(15) { d.step() }
+            d.engine.close()
+            assertEquals(0,d.calls)
+            assertEquals(expected,d.engine.outcome)
+        }
+    }
+
+    @Test fun attemptedChangeOrLostIdentityNeverOpensTheBackupPath() {
+        val d = Driver()
+        d.failStart = true
+        repeat(8) { d.step() }
+        assertEquals(BatchOutcome.BLOCKED,d.engine.outcome)
+        assertEquals(1,d.restores)
+        val lost = Driver()
+        lost.step()
+        lost.unavailable = true
+        repeat(5) { lost.step() }
+        assertEquals(BatchOutcome.BLOCKED,lost.engine.outcome)
+        val regressed = Driver()
+        regressed.start()
+        regressed.step(late=30)
+        assertEquals(BatchOutcome.RESTORED,regressed.engine.outcome)
+        regressed.engine.close()
+        assertEquals(BatchOutcome.RESTORED,regressed.engine.outcome)
+    }
+
+    @Test fun backupSummaryDistinguishesAvailableFromActuallyTested() {
+        val skip = BatchOutcome.SKIPPED
+        assertTrue("No backup" in skip.summary(false,false))
+        assertTrue("available" in skip.summary(true,true))
+        assertFalse("ran" in skip.summary(true,true))
+        assertTrue("balancing test ran" in skip.summary(true,true,triedBalance=true))
+        assertTrue("media test ran" in skip.summary(true,true,triedMedia=true))
+        assertTrue("ran separately" in skip.summary(true,true,true,true))
+        assertFalse("available" in BatchOutcome.BLOCKED.summary(true,true))
     }
 }

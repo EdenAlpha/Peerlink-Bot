@@ -1150,6 +1150,7 @@ private fun SettingsPage(
     var skipBotPitch by remember { mutableStateOf(BotRendering.skipPitch(ctx)) }
     var reducedMatchWork by remember(ctx) { mutableStateOf(MatchWork.reduced(ctx)) }
     var singleBatch by remember(ctx) { mutableStateOf(MatchWork.single(ctx)) }
+    val lastWorkerReport by com.peerlink.app.bot.EngineHost.latestWorkerReport.collectAsStateWithLifecycle()
     var balanceWorkers by remember(ctx) { mutableStateOf(MatchWork.balance(ctx)) }
     var extraSetupTime by remember(ctx) { mutableStateOf(MatchWork.extraSetupTime(ctx)) }
     var trimBotMedia by remember(ctx) { mutableStateOf(MatchWork.trimMedia(ctx)) }
@@ -1244,23 +1245,26 @@ private fun SettingsPage(
                         MatchWork.setSingle(ctx, it)
                     }
                     if (singleBatch) {
-                        Text("Worker balancing and media tests are paused while this is on.", color = PL.muted, fontSize = 12.sp,
+                        Text("If the startup check fails safely, PeerLink can try the options you enable below. It runs one test at a time.",
+                            color = PL.muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
+                    }
+                    lastWorkerReport?.let { summary ->
+                        Text("Last single-worker check · $summary", color = PL.inkSoft, fontSize = 13.sp,
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp))
+                    }
+                    HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
+                    PrimeSwitchRow("Trim bot audio and video", "Try releasing silent bot sounds and skipping late video frames. Keep changes only if CPU use improves twice. Your game audio stays unchanged.", trimBotMedia) {
+                        trimBotMedia = it
+                        MatchWork.setTrimMedia(ctx, it)
+                    }
+                    HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
+                    PrimeSwitchRow("Balance bot workers", "Experimental. Test a priority change for eight busy workers during severe or repeated delays. Restore priorities if timing does not improve. Applies from the next room.", balanceWorkers) {
+                        balanceWorkers = it
+                        MatchWork.setBalance(ctx, it)
+                    }
+                    if (!singleBatch && trimBotMedia && balanceWorkers) {
+                        Text("PeerLink tests one change at a time. If busy workers need balancing early, it skips the media test.", color = PL.muted, fontSize = 12.sp,
                             modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp))
-                    } else {
-                        HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
-                        PrimeSwitchRow("Trim bot audio and video", "Try releasing silent bot sounds and skipping late video frames. Keep changes only if CPU use improves twice. Your game audio stays unchanged.", trimBotMedia) {
-                            trimBotMedia = it
-                            MatchWork.setTrimMedia(ctx, it)
-                        }
-                        HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
-                        PrimeSwitchRow("Balance bot workers", "Experimental. Test a priority change for eight busy workers during severe or repeated delays. Restore priorities if timing does not improve. Applies from the next room.", balanceWorkers) {
-                            balanceWorkers = it
-                            MatchWork.setBalance(ctx, it)
-                        }
-                        if (trimBotMedia && balanceWorkers) {
-                            Text("PeerLink tests one change at a time. If busy workers need balancing early, it skips the media test.", color = PL.muted, fontSize = 12.sp,
-                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp))
-                        }
                     }
                     HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
                     if (sustainedMatchSupported) {

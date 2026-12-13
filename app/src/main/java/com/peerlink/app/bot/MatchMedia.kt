@@ -77,6 +77,8 @@ internal class MatchMedia(
     private var baseline = Block()
     private var firstBaseline = Block()
     private var firstTrim = Block()
+    @Volatile var tried = false
+        private set
     private var usefulReadings = 0
     private var lastAudio = -1
     private var video = false
@@ -157,6 +159,7 @@ internal class MatchMedia(
             })
             return false
         }
+        tried = true
         val requests = (state ushr 8) and 255
         val freed = (state ushr 16) and 255
         val alreadySilent = (state ushr 3) and 15
