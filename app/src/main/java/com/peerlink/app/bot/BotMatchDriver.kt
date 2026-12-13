@@ -167,6 +167,7 @@ object BotMatchDriver {
         var connectingStart = 0L
         var gameId: Long? = null
         var appHold: Job? = null
+        var quality: RoomQualityMeasurements? = null
         fun lostEngine(): CompletedRoomMatch? =
             if (running && EngineHost.roundEnd(pid) == RoomRoundEnd.ENGINE_STOPPED)
                 CompletedRoomMatch(RoomRoundEnd.ENGINE_STOPPED, connectingStart.takeIf { it > 0 } ?: previous?.sessionStart ?: 0L)
@@ -216,8 +217,11 @@ object BotMatchDriver {
                 log("seated, but the opponent uid was not parsed from room_info " +
                     "-- the session's address list will carry the true id")
             }
+            // Measure only after a second seat is seen. Submit the report
+            // in the original order, once the entry-side call is accepted.
+            quality = BotRelayQuality.beginRoomMeasurement()
             appHold = BotMatchDiagnostics.keepOtherAppsQuiet(pid)
-            status("your game joined -- the bot is firing its half")
+            status("Your game joined. Checking the connection…")
 
             // -- entry side (creator = HOME / leader). Retried; never fatal.
             var entryOk = false
@@ -236,7 +240,7 @@ object BotMatchDriver {
             if (!running) return null
 
             // -- ROOM-TIME relay-quality report (capture block 63). The real
-            //    client measures AGAIN inside the room, after the entry side
+            //    client reports AGAIN inside the room, after the entry side
             //    and immediately before check_match_enable -> ready
             //    (run #47 exactly: entry_side -> relay_qual -> CME -> ready
             //    -> NOERR). This is the measurement the server binds to the
@@ -245,7 +249,8 @@ object BotMatchDriver {
             //    transport noise, never fatal on a hard error (logged).
             var qualityDone = false
             while (running && !qualityDone) {
-                val rep = BotRelayQuality.roomReport(gate)
+                val rep = BotRelayQuality.roomReport(gate, quality)
+                quality = null
                 if (rep.skipped) {
                     log("room relay quality -> no endpoints to measure (continuing)")
                     qualityDone = true
@@ -448,6 +453,7 @@ object BotMatchDriver {
             }
             throw error
         } finally {
+            quality?.close()
             appHold?.cancel()
         }
         return null

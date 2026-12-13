@@ -48,8 +48,7 @@ class BotEngineService : Service() {
     private var halftimeMenu = -1
     private var halftimeStartedAt = 0L
     private var halftimePostSeen = false
-    private var halftimePresses = 0
-    private var nextHalftimePress = 0L
+    private val halftimeControls = HalftimeControls()
     private var playTask: ScheduledFuture<*>? = null
     private var stick = BotStick()
     private var reportedRoundEnd: RoomRoundEnd? = null
@@ -309,7 +308,7 @@ class BotEngineService : Service() {
                     val ok = EngineRuntime.setupMatch(args.getLong("peer"), args.getLong("gameId"),
                         requireNotNull(args.getString("sid")), "MYCLUB_LOBBY_ROOM_MATCH_1VS1",
                         requireNotNull(args.getString("keyword")), requireNotNull(args.getByteArray("squad")),
-                        requireNotNull(args.getByteArray("roomRules")))
+                        requireNotNull(args.getByteArray("roomRules")), args.getBoolean("extraSetupTime"))
                     result.putBoolean("ok", ok)
                     if (ok && !pollStarted) {
                         pollStarted = true
@@ -734,24 +733,23 @@ class BotEngineService : Service() {
                 }
                 if (state.halftimeMenu != halftimeMenu) {
                     halftimeMenu = state.halftimeMenu
-                    halftimePresses = 0
-                    nextHalftimePress = 0
                     if (halftimeMenu == 4) halftimePostSeen = true
                     EngineRuntime.journal("BOT_HALFTIME_MENU view=${state.halftimeView} frame=${state.commandFrame} " +
                         "breakElapsedMs=${now - halftimeStartedAt} postSeen=$halftimePostSeen")
                 }
-                if (!BuildConfig.NATURAL_HALFTIME_TEST && automaticPlay && state.halftimeCanConfirm &&
-                    heldButton == null && halftimePresses < 2 &&
-                    now >= nextHalftimePress && EngineRuntime.halftimeConfirm()) {
-                    heldButton = BotAction.PASS // Same A button. The regular release also works between halves.
+                val available = !BuildConfig.NATURAL_HALFTIME_TEST && automaticPlay &&
+                    controllerAllowed && heldButton == null && reportedRoundEnd == null
+                val pressed = halftimeControls.step(state, now, available, EngineRuntime::halftimeConfirm)
+                if (pressed != null) {
+                    heldButton = BotAction.PASS // Same A button. Release even between halves.
                     keyRelease = worker.schedule(::releaseButton, BotAction.PASS.holdMs, TimeUnit.MILLISECONDS)
-                    halftimePresses++
-                    nextHalftimePress = now + 2500
-                    EngineRuntime.journal("BOT_HALFTIME_CONFIRM attempt=$halftimePresses frame=${state.commandFrame}")
+                    EngineRuntime.journal("BOT_HALFTIME_$pressed frame=${state.commandFrame} " +
+                        "breakElapsedMs=${now - halftimeStartedAt}")
                 }
             } else if (halftimeMenu >= 0) {
                 EngineRuntime.journal("BOT_HALFTIME_EXIT frame=${state.commandFrame} playable=${state.canTestPass} " +
                     "connected=${state.connected} breakElapsedMs=${now - halftimeStartedAt}")
+                halftimeControls.reset()
                 halftimeMenu = -1
             }
         } catch (error: Exception) {
