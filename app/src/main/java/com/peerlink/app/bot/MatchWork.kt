@@ -7,6 +7,12 @@ internal object MatchWork {
     private const val KEY = "reduce_match_background_work"
     private const val BALANCE = "balance_bot_workers"
     private const val MEDIA = "trim_headless_bot_media"
+    private const val EXTRA_SETUP = "extra_team_setup_time"
+
+    fun extraSetupTime(context: Context) = prefs(context).getBoolean(EXTRA_SETUP, false)
+    fun setExtraSetupTime(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(EXTRA_SETUP, enabled).apply()
+    }
 
     fun trimMedia(context: Context) = prefs(context).getBoolean(MEDIA, false)
     fun setTrimMedia(context: Context, enabled: Boolean) {

@@ -376,6 +376,8 @@ object EngineHost {
             putBoolean("reduceBackgroundWork", MatchWork.reduced(owner))
             val privateBot = com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB &&
                 installation.versionName == GameDatabaseSchema.CURRENT_VERSION && BotRendering.headless(owner)
+            putBoolean("extraSetupTime", com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB &&
+                installation.versionName == GameDatabaseSchema.CURRENT_VERSION && MatchWork.extraSetupTime(owner))
             putBoolean("retainPitch", privateBot)
             val trimMedia = privateBot && MatchWork.trimMedia(owner)
             putBoolean("trimMedia", trimMedia)

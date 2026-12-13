@@ -1150,6 +1150,7 @@ private fun SettingsPage(
     var skipBotPitch by remember { mutableStateOf(BotRendering.skipPitch(ctx)) }
     var reducedMatchWork by remember(ctx) { mutableStateOf(MatchWork.reduced(ctx)) }
     var balanceWorkers by remember(ctx) { mutableStateOf(MatchWork.balance(ctx)) }
+    var extraSetupTime by remember(ctx) { mutableStateOf(MatchWork.extraSetupTime(ctx)) }
     var trimBotMedia by remember(ctx) { mutableStateOf(MatchWork.trimMedia(ctx)) }
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(owner) {
@@ -1223,6 +1224,15 @@ private fun SettingsPage(
         item(key = "match") {
             SettingsGroup {
                 if (com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB) {
+                    PrimeSwitchRow(
+                        "Extra team setup time",
+                        "Give yourself time to edit your lineup. The bot waits 95 seconds before trying Ready. Leave off for a quick start.",
+                        extraSetupTime,
+                    ) {
+                        extraSetupTime = it
+                        MatchWork.setExtraSetupTime(ctx, it)
+                    }
+                    HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
                     PrimeSwitchRow("Reduce match CPU use", "Keep the hidden pitch off through short breaks when pitch skipping is on. Group logs and check background apps less often. Applies from the next room.", reducedMatchWork) {
                         reducedMatchWork = it
                         MatchWork.setReduced(ctx, it)

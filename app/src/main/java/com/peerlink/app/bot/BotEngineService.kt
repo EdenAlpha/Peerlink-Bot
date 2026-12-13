@@ -312,7 +312,7 @@ class BotEngineService : Service() {
                     val ok = EngineRuntime.setupMatch(args.getLong("peer"), args.getLong("gameId"),
                         requireNotNull(args.getString("sid")), "MYCLUB_LOBBY_ROOM_MATCH_1VS1",
                         requireNotNull(args.getString("keyword")), requireNotNull(args.getByteArray("squad")),
-                        requireNotNull(args.getByteArray("roomRules")))
+                        requireNotNull(args.getByteArray("roomRules")), args.getBoolean("extraSetupTime"))
                     result.putBoolean("ok", ok)
                     if (ok && !pollStarted) {
                         pollStarted = true

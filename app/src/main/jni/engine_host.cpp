@@ -153,6 +153,8 @@ std::atomic<uint32_t> g_lab_settings_sync_state{0};
 std::array<uintptr_t, 10> g_lab_settings_sync_vtable{};
 bool g_lab_reporting_queued = false;
 bool g_lab_reporting_ready = false;
+bool g_extra_setup_time = false;
+bool g_preview_poll_started = false;
 std::atomic<bool> g_lab_pre_menu_queued{false};
 
 void lab_settings_sync_tick(uintptr_t task) {
@@ -1204,7 +1206,8 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativePrepare
 }
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSetupMatch(
-        JNIEnv *env, jobject, jlong base, jlong peer, jstring squad, jstring context, jstring room_rules) {
+        JNIEnv *env, jobject, jlong base, jlong peer, jstring squad, jstring context, jstring room_rules,
+        jboolean extra_setup_time) {
     if (!valid(base) || !g_client || peer <= 0 || peer > 0xffffffffLL || peer == g_uid ||
         !squad || !context || !room_rules || g_match_stage) return JNI_FALSE;
     const bool updated = peerlink_engine_version() == PEERLINK_ENGINE_1120;
@@ -1253,6 +1256,8 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSetupMa
             if (updated) {
                 peerlink_clear_current_restart();
                 peerlink_reset_match_result();
+                g_extra_setup_time = extra_setup_time == JNI_TRUE;
+                g_preview_poll_started = false;
                 g_lab_drive_match = true;
             }
 #endif
@@ -2815,7 +2820,7 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_l
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labNormalSetup(
         JNIEnv *env, jobject self, jlong base, jlong peer, jstring squad, jstring context, jstring rules) {
     if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
-    return Java_com_peerlink_app_bot_EngineRuntime_nativeSetupMatch(env, self, base, peer, squad, context, rules);
+    return Java_com_peerlink_app_bot_EngineRuntime_nativeSetupMatch(env, self, base, peer, squad, context, rules, JNI_FALSE);
 }
 
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labNormalAdvance(
@@ -3254,6 +3259,7 @@ static jint advance_updated_match_lab(JNIEnv *env, jobject self, jlong base, jbo
     if (!g_lab_settings_sync_task) {
         if (Java_com_peerlink_app_bot_EngineRuntime_nativeSettingsSyncLab(env, self, base, JNI_TRUE) != 1) return -216;
         g_settings_sync_started_ms = monotonic_ms();
+        peerlink_journal("BOT_TEAM_SETUP event=exchange_started extraTime=%u", unsigned(g_extra_setup_time));
     }
     if (!g_lab_reporting_queued) {
         if (Java_com_peerlink_app_bot_EngineRuntime_nativeMatchReportingLab(env, self, base, JNI_TRUE) != 1) return -219;
@@ -3270,16 +3276,34 @@ static jint advance_updated_match_lab(JNIEnv *env, jobject self, jlong base, jbo
         Java_com_peerlink_app_bot_EngineRuntime_nativePreMenuLab(env, self, base, JNI_TRUE) != 1) return -204;
     const jint settings = Java_com_peerlink_app_bot_EngineRuntime_nativeSettingsSyncLab(env, self, base, JNI_FALSE);
     if (settings < 0 || settings > 4) return -217;
-    if (peerlink::lab_settings_sync_timed_out(settings, g_settings_sync_started_ms, monotonic_ms())) return -218;
-    if (settings == 4) g_settings_sync_complete = true;
-    // Controlled lab probe only: delay preview to 95 seconds to test whether
-    // leaving it early causes the observed slow-opponent disconnect. This
-    // fixed delay is not suitable for release; original exchange states remain intact.
-    if (!g_preview_proceeded && monotonic_ms() - g_settings_sync_started_ms < 95000) return 1;
+    const uint64_t now = monotonic_ms();
+    if (peerlink::lab_settings_sync_timed_out(settings, g_settings_sync_started_ms, now)) return -218;
+    if (settings == 4 && !g_settings_sync_complete) {
+        g_settings_sync_complete = true;
+        peerlink_journal("BOT_TEAM_SETUP event=exchange_complete elapsedMs=%llu",
+                         static_cast<unsigned long long>(now - g_settings_sync_started_ms));
+    }
     if (!g_preview_proceeded) {
+        // Allow the normal preview action while the peer is still in setup.
+        // Waiting for both sides to finish here can deadlock the exchange.
+        if (!g_preview_poll_started) {
+            if (peerlink::hold_team_preview(g_extra_setup_time, settings, g_settings_sync_started_ms, now))
+                return 1;
+            g_preview_poll_started = true;
+            peerlink_journal("BOT_TEAM_SETUP event=checking_menu elapsedMs=%llu settings=%d",
+                             static_cast<unsigned long long>(now - g_settings_sync_started_ms), settings);
+        }
         const jlong preview = Java_com_peerlink_app_bot_EngineRuntime_nativePreviewLab(env, self, base, JNI_FALSE);
         if (preview < 0) return -210;
-        if (preview == 1) g_preview_proceeded = true;
+        // Leave loading-time memory work and Prime's transition dormant while
+        // the menu opens. A poll by itself does not mean Ready was submitted.
+        if (preview == 0 && !peerlink_preview_ready_sent())
+            return peerlink_match_check_failed() ? -214 : 1;
+        if (preview == 1) {
+            g_preview_proceeded = true;
+            peerlink_journal("BOT_TEAM_SETUP event=preview_complete elapsedMs=%llu settings=%d",
+                             static_cast<unsigned long long>(monotonic_ms() - g_settings_sync_started_ms), settings);
+        }
     }
     if (g_preview_proceeded && g_settings_sync_complete) {
         const jlong intro = Java_com_peerlink_app_bot_EngineRuntime_nativeIntroLab(env, self, base, JNI_FALSE, JNI_TRUE);
