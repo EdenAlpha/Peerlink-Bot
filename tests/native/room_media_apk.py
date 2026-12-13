@@ -91,7 +91,11 @@ class Room:
             vm.reg_write(reg.UC_ARM64_REG_S0,struct.unpack('<I',struct.pack('<f',self.threshold))[0])
         elif name == 'criMana_SetDecodeSkipThresholdFactor':
             self.threshold=struct.unpack('<f',struct.pack('<I',vm.reg_read(reg.UC_ARM64_REG_S0)))[0]
-        elif name in ('ReleaseStringUTFChars','criAtomExPlayer_EnumeratePlayers') or 'mutex' in name:
+        elif name == 'memset':
+            vm.mem_write(a,bytes([b&255])*c)
+            rv=a
+        elif name in ('ReleaseStringUTFChars','criAtomExPlayer_EnumeratePlayers',
+                      'criAtomEx_EnumerateVoiceInfos') or 'mutex' in name:
             pass
         else:
             raise AssertionError(name)
@@ -106,6 +110,57 @@ class Room:
         assert vm.reg_read(reg.UC_ARM64_REG_PC)==STOP
         return vm.reg_read(reg.UC_ARM64_REG_W0)
 
+class Mixer(Room):
+    """Run the backend's real callback with borrowed mock voice details."""
+    def __init__(self, library):
+        super().__init__(library)
+        self.next_voice = self.stub('nextTestVoice')
+        self.volume = [.75, 0., 1.]
+        self.mode = [0, 0, 0]
+        self.elapsed = [2500, 1300, 50]
+        self.writes = [0, 0, 0]
+
+    def external(self, vm, addr, size, unused):
+        name = self.stubs[addr]
+        a,b,c = [vm.reg_read(reg.UC_ARM64_REG_X0+i) for i in range(3)]
+        rv = 1
+        if name in ('criAtomEx_EnumerateVoiceInfos', 'nextTestVoice'):
+            if name == 'criAtomEx_EnumerateVoiceInfos':
+                self.callback, self.context = a,b
+                self.resume = vm.reg_read(reg.UC_ARM64_REG_LR)
+                self.playbacks = iter([0xffffffff, 0, 0, 2, 1])
+            playback = next(self.playbacks, None)
+            if playback is None:
+                vm.reg_write(reg.UC_ARM64_REG_PC, self.resume)
+            else:
+                detail = ENV+0x7000
+                self.put(detail, playback | (0xdddddddd << 32))
+                vm.reg_write(reg.UC_ARM64_REG_X0, self.context)
+                vm.reg_write(reg.UC_ARM64_REG_X1, detail)
+                vm.reg_write(reg.UC_ARM64_REG_LR, self.next_voice)
+                vm.reg_write(reg.UC_ARM64_REG_PC, self.callback)
+            return
+        if name == 'criAtomExPlayback_GetStatus':
+            rv = 2
+        elif name == 'criAtomExPlayback_GetTime':
+            rv = self.elapsed[a]
+        elif name == 'criAtomExPlayback_GetAtomPlayer':
+            rv = int(self.mode[a] != 2 or self.volume[a] != 0.)
+        elif name == 'criAtomExPlayback_GetParameterFloat32':
+            assert b == 0
+            vm.mem_write(c, struct.pack('<f',self.volume[a]))
+        elif name == 'criAtomExPlayback_GetParameterUint32':
+            assert b == 32
+            vm.mem_write(c, struct.pack('<I',self.mode[a]))
+        elif name == 'criAtomExPlayback_SetSilentMode':
+            self.mode[a] = b
+        elif name == 'criAtomExPlayback_SetVolume':
+            self.writes[a] += 1
+            self.volume[a] = struct.unpack('<f',struct.pack('<I',vm.reg_read(reg.UC_ARM64_REG_S0)))[0]
+        else:
+            return super().external(vm,addr,size,unused)
+        vm.reg_write(reg.UC_ARM64_REG_X0,rv)
+
 def run(apk,old):
     with ZipFile(apk) as z:
         library=z.read('lib/arm64-v8a/libpeerlinkbackend.so')
@@ -117,16 +172,31 @@ def run(apk,old):
             print('Reproduced Preview 20 failure in Create room')
             continue
         if not old:
-            assert room.call(PREFLIGHT)==0x40a
-        assert len(set(room.lookups))==15 and len(room.lookups)==15
+            assert room.call(PREFLIGHT)==0x10409
+        count = 15 if old else 14
+        assert len(set(room.lookups))==count and len(room.lookups)==count
         assert room.call(CONTROL)==7 and room.threshold==1
         assert room.call(CONTROL,0)==0 and room.threshold==5
-        assert room.call(NORMAL)==IMAGE and len(room.lookups)==15
-        print(entry, 'passed load, 14 bindings, sample, restore, reuse')
+        assert room.call(NORMAL)==IMAGE and len(room.lookups)==count
+        print(entry, 'passed load, sample, restore, reuse')
     if not old:
         other=Room(library,missing=['criMana_GetDecodeSkipFlag'])
-        assert other.call(NORMAL)==IMAGE and other.call(PREFLIGHT)==0x30a
+        assert other.call(NORMAL)==IMAGE and other.call(PREFLIGHT)==0x10309
         assert other.call(CONTROL)==2 and other.threshold==5
+        fallback=Room(library,missing=['criAtomEx_EnumerateVoiceInfos'])
+        assert fallback.call(NORMAL)==IMAGE and fallback.call(PREFLIGHT)==0x40a
+        assert fallback.call(CONTROL)==7 and fallback.call(CONTROL,0)==0
+        mixer=Mixer(library)
+        assert mixer.call(NORMAL)==IMAGE and mixer.call(PREFLIGHT)==0x10409
+        assert 'criAtomExPlayer_GetLastPlaybackId' not in mixer.lookups
+        initial=mixer.call(CONTROL)
+        assert initial == (3<<24 | 2<<8 | 1<<3 | 7)
+        assert mixer.mode==[2,2,0] and mixer.volume==[0.,0.,1.]
+        mixer.elapsed=[3500,2300,1050]
+        assert mixer.call(CONTROL)==(initial | 2<<16)
+        assert mixer.call(CONTROL,0)==0 and mixer.threshold==5
+        assert mixer.mode==[0,0,0] and mixer.volume==[.75,0.,1.] and mixer.writes==[2,0,0]
+        print('ARM64 voice callback, duplicate, short sound, two clock advances and restore passed')
         legacy=Room(library)
         assert legacy.call(JNI+'EngineRuntime_nativeLoad')==IMAGE
         assert legacy.call(NORMAL)==0 and legacy.call(PREFLIGHT)==0xffffffff

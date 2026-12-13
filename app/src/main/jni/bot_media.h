@@ -3,6 +3,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cstddef>
+#include <cstring>
+
+struct CriAtomExVoiceInfoDetailTag;
 
 // Media belonging to the bot process only. No decoder hooks, frame number
 // changes, player ownership, raw player storage, or audio timer control.
@@ -10,6 +13,7 @@ namespace peerlink::media {
 using Id = uint32_t;
 using Flag = int32_t;
 using EachPlayer = void (*)(void*, void*);
+using EachVoice = void (*)(void*, const CriAtomExVoiceInfoDetailTag*);
 constexpr Id none = UINT32_MAX;
 constexpr uint32_t volumeParam = 0, modeParam = 32;
 constexpr uint32_t ordinary = 0, virtualVoice = 2;
@@ -26,8 +30,9 @@ struct Audio {
     Flag (*readMode)(Id, uint32_t, uint32_t*){};
     void (*setVolume)(Id, float){};
     void (*setMode)(Id, uint32_t){};
+    void (*active)(EachVoice, void*){};
     bool available() const {
-        return ready && enumerate && last && status && elapsed && voice &&
+        return ready && (active || (enumerate && last)) && status && elapsed && voice &&
             readVolume && readMode && setVolume && setMode && ready() == 1;
     }
 };
@@ -41,6 +46,14 @@ struct Video {
 
 struct Snapshot {
     int audioAvailable{}, videoAvailable{}, voiceRequests{}, withoutVoice{}, earlierSkip{}, failed{};
+    int alreadySilent{}, stillMixing{}, candidates{}, capped{};
+    // These are playback counts, not physical voice counts. Keep bit 31
+    // clear for failures. Each reported group is bounded by its array.
+    int pack() const {
+        return earlierSkip | (audioAvailable << 1) | (videoAvailable << 2) |
+            (alreadySilent << 3) | (voiceRequests << 8) | (withoutVoice << 16) |
+            (stillMixing << 20) | (candidates << 24) | (capped << 30);
+    }
 };
 
 class Trim {
@@ -52,23 +65,44 @@ class Trim {
         int checks{};
     };
     std::array<Saved,8> voices{};
-    // Enumeration holds middleware locks. Copy only the IDs while each
-    // handle is valid. Call the playback API after enumeration returns.
+    // The engine can play several overlapping sounds on one player. Prefer
+    // the active voice list. A single playback can itself own several voices.
     struct List {
         const Audio* api;
         std::array<Id,32> ids{};
         size_t size{};
+        bool capped{};
+        void add(Id id) {
+            if (id == none || capped) return;
+            for (size_t i = 0; i < size; ++i) if (ids[i] == id) return;
+            if (size == ids.size()) { capped = true; return; }
+            ids[size++] = id;
+        }
     };
-    static void collect(void* user, void* player) {
-        auto& list = *static_cast<List*>(user);
-        if (!player || list.size == list.ids.size()) return;
-        const auto id = list.api->last(player);
-        if (id != none) list.ids[list.size++] = id;
+    static void collectVoice(void* user, const CriAtomExVoiceInfoDetailTag* info) {
+        // CRI ADX documents playback_id (CriUint32) as the first member:
+        // https://game.criware.jp/manual/native/adx2_en/latest/structCriAtomExVoiceInfoDetailTag.html
+        // The callback may run under the mixer lock. Copy only this scalar.
+        // Never retain the borrowed struct, allocate or call back into CRI.
+        if (!info) return;
+        Id id;
+        std::memcpy(&id, info, sizeof(id));
+        static_cast<List*>(user)->add(id);
     }
+    static void collectLast(void* user, void* player) {
+        auto& list = *static_cast<List*>(user);
+        if (player && !list.capped) list.add(list.api->last(player));
+    }
+    int candidates = 0;
+    bool capped = false;
     bool ownsVideo = false;
     bool triedVideo = false;
     bool stopAudio = false;
     int searches = 0;
+    // Do not keep muting a playback which retained a real mixer voice.
+    // Bound discovery even when the scene keeps replacing the sounds.
+    std::array<Id,8> declined{};
+    size_t declineCount = 0;
     static constexpr float normalFrames = 5.f, headlessFrames = 1.f;
     static bool read(const Audio& a, Id id, float& volume, uint32_t& mode) {
         return a.readVolume(id,volumeParam,&volume) == 1 && std::isfinite(volume) &&
@@ -93,7 +127,12 @@ class Trim {
     }
     void discover(const Audio& a) {
         List list{&a};
-        a.enumerate(collect, &list);
+        if (a.active) a.active(collectVoice, &list);
+        else a.enumerate(collectLast, &list);
+        candidates = static_cast<int>(list.size);
+        capped = list.capped;
+        // Recheck playback state outside enumeration. A sound can end before
+        // enumeration returns. Ignore short, inactive or unrecognised cues.
         for (size_t i=0; i<list.size; ++i) {
             Id id = list.ids[i];
             Saved* free = nullptr;
@@ -101,6 +140,9 @@ class Trim {
             for (auto& s : voices) {
                 if (s.id == id) tracked = true;
                 if (s.id == none) free = &s;
+            }
+            for (size_t j = 0; j < declineCount; ++j) {
+                if (declined[j] == id) tracked = true;
             }
             if (tracked) continue;
             if (!free) break;
@@ -111,13 +153,17 @@ class Trim {
             // Ignore short effects, empty voices, unknown settings and any
             // playback already using its own silence/stop/retrigger policy.
             if (at < 1000 || !a.voice(id) || !read(a,id,volume,mode) ||
-                mode != ordinary || volume <= 0 || volume > 1) continue;
+                mode != ordinary || volume < 0 || volume > 1) continue;
             *free = {id,volume,at,true,false,0};
             a.setMode(id,virtualVoice);
             uint32_t value{};
             if (a.readMode(id,modeParam,&value) == 1 && value == virtualVoice) {
-                free->volumeChanged = true;
-                a.setVolume(id,0.f);
+                // A zero gain can still consume a voice in normal mode. For
+                // those sounds change only the mode, never the original gain.
+                if (free->volume > 0.f) {
+                    free->volumeChanged = true;
+                    a.setVolume(id,0.f);
+                }
                 if (read(a,id,volume,mode) && volume == 0 && mode == virtualVoice) continue;
             }
             // A partial change is never accepted.
@@ -135,6 +181,9 @@ public:
         }
         stopAudio = false;
         searches = 0;
+        declineCount = 0;
+        candidates = 0;
+        capped = false;
         triedVideo = false;
         return ok && !ownsVideo;
     }
@@ -164,8 +213,8 @@ public:
             float volume{};
             uint32_t mode{};
             const auto now = a.elapsed(s.id);
-            // If a clock stalls, the middleware reconfigures a sound, or
-            // virtualization does not release a voice, back out of audio.
+            // A stalled clock, lost parameter or scene change still aborts
+            // all audio changes. A healthy but ineffective voice is local.
             if (now <= s.at || !read(a,s.id,volume,mode) || mode != virtualVoice ||
                 volume != 0.f || a.status(s.id)!=playing) {
                 stopAudio = true;
@@ -173,14 +222,29 @@ public:
             }
             s.at = now;
             if (!a.voice(s.id)) { ++r.withoutVoice; s.checks=0; }
-            else if (++s.checks >= 2) { stopAudio = true; break; }
+            else if (++s.checks >= 2) {
+                if (declineCount < declined.size()) declined[declineCount++] = s.id;
+                if (!undo(a,s)) { r.failed = 1; break; }
+            }
         }
-        if (r.audioAvailable && !stopAudio && !r.failed && searches++ % 4 == 0) discover(a);
+        if (r.audioAvailable && !stopAudio && !r.failed && declineCount < declined.size() &&
+            searches++ % 4 == 0) {
+            for (const auto& s : voices) {
+                if (s.id == none) { discover(a); break; }
+            }
+        }
         if (stopAudio) {
             for (auto& s : voices) if (!undo(a,s)) r.failed = 1;
             r.withoutVoice = 0;
         }
-        for (const auto& s : voices) if (s.id != none) ++r.voiceRequests;
+        r.candidates = candidates;
+        r.capped = capped;
+        r.stillMixing = static_cast<int>(declineCount);
+        for (const auto& s : voices) {
+            if (s.id == none) continue;
+            ++r.voiceRequests;
+            if (s.volume == 0.f) ++r.alreadySilent;
+        }
         return r;
     }
 };

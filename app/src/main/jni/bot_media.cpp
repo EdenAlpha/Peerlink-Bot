@@ -31,8 +31,11 @@ void peerlink_prepare_bot_media(void* library, void* image) {
     if (bound) return;
 #define BIND(field, name) field = symbol<decltype(field)>(library,image,#name)
     BIND(audio.ready,criAtomEx_IsInitialized);
-    BIND(audio.enumerate,criAtomExPlayer_EnumeratePlayers);
-    BIND(audio.last,criAtomExPlayer_GetLastPlaybackId);
+    BIND(audio.active,criAtomEx_EnumerateVoiceInfos);
+    if (!audio.active) {
+        BIND(audio.enumerate,criAtomExPlayer_EnumeratePlayers);
+        BIND(audio.last,criAtomExPlayer_GetLastPlaybackId);
+    }
     BIND(audio.status,criAtomExPlayback_GetStatus);
     BIND(audio.elapsed,criAtomExPlayback_GetTime);
     BIND(audio.voice,criAtomExPlayback_GetAtomPlayer);
@@ -45,7 +48,7 @@ void peerlink_prepare_bot_media(void* library, void* image) {
     BIND(video.threshold,criMana_GetDecodeSkipThresholdFactor);
     BIND(video.setThreshold,criMana_SetDecodeSkipThresholdFactor);
 #undef BIND
-    audioBindings = !!audio.ready + !!audio.enumerate + !!audio.last + !!audio.status +
+    audioBindings = !!audio.ready + !!audio.active + !!audio.enumerate + !!audio.last + !!audio.status +
         !!audio.elapsed + !!audio.voice + !!audio.readVolume + !!audio.readMode +
         !!audio.setVolume + !!audio.setMode;
     videoBindings = !!video.ready + !!video.skipEnabled + !!video.threshold + !!video.setThreshold;
@@ -57,7 +60,7 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_peerlink_app_bot_EngineRuntime_nativeBotMediaBindings(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lock(gate);
     if (!bound || peerlink_engine_version()!=PEERLINK_ENGINE_1120) return -1;
-    return audioBindings | (videoBindings << 8);
+    return audioBindings | (videoBindings << 8) | (!!audio.active << 16);
 }
 
 extern "C" JNIEXPORT jint JNICALL
@@ -67,6 +70,5 @@ Java_com_peerlink_app_bot_EngineRuntime_nativeBotMedia(JNIEnv*, jobject, jboolea
     if (!active) return trim.release(audio,video) ? 0 : -1;
     const auto s = trim.sample(audio,video);
     if (s.failed) return -2;
-    return s.earlierSkip | (s.audioAvailable << 1) | (s.videoAvailable << 2) |
-        (s.voiceRequests << 8) | (s.withoutVoice << 16);
+    return s.pack();
 }

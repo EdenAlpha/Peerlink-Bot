@@ -15,13 +15,15 @@ internal class MatchMedia(
         fun preflight(mask: Int, timing: Boolean, record: (String) -> Unit): Boolean {
             val audio = if (mask < 0) 0 else mask and 255
             val video = if (mask < 0) 0 else (mask ushr 8) and 255
+            val activeVoices = mask >= 0 && mask and (1 shl 16) != 0
+            val required = if (activeVoices) 9 else 10
             val reason = when {
                 mask < 0 -> "room_not_bound"
-                audio != 10 && video != 4 -> "missing_symbols"
+                audio != required && video != 4 -> "missing_symbols"
                 !timing -> "timing_unavailable"
                 else -> "ready"
             }
-            record("BOT_MEDIA status=preflight audio=$audio/10 video=$video/4 result=$reason")
+            record("BOT_MEDIA status=preflight activeVoices=$activeVoices audio=$audio/$required video=$video/4 result=$reason")
             return reason == "ready"
         }
     }
@@ -66,7 +68,7 @@ internal class MatchMedia(
     private var firstBaseline = Block()
     private var firstTrim = Block()
     private var usefulReadings = 0
-    private var voiceFree = 0
+    private var lastAudio = -1
     private var video = false
     private var activeTid = 0
     private var generation = 0L
@@ -141,14 +143,21 @@ internal class MatchMedia(
             return false
         }
         val requests = (state ushr 8) and 255
-        val freed = (state ushr 16) and 255
+        val freed = (state ushr 16) and 15
+        val alreadySilent = (state ushr 3) and 15
+        val stillMixing = (state ushr 20) and 15
+        val candidates = (state ushr 24) and 63
+        val capped = state and (1 shl 30) != 0
+        val audio = state ushr 3
         val earlierSkip = state and 1 != 0
         if (freed > 0 || earlierSkip) ++usefulReadings
-        if (block.ms == 0L || freed > voiceFree || earlierSkip != video) {
+        if (audio != lastAudio || earlierSkip != video) {
             log("status=observed audioReady=${state and 2 != 0} videoReady=${state and 4 != 0} " +
-                "withoutVoice=$freed requested=$requests videoThresholdAdjusted=$earlierSkip")
+                "withoutVoice=$freed requested=$requests videoThresholdAdjusted=$earlierSkip " +
+                "alreadySilent=$alreadySilent restoredStillMixing=$stillMixing " +
+                "lastScanPlaybacks=$candidates capped=$capped")
         }
-        voiceFree = maxOf(voiceFree,freed)
+        lastAudio = audio
         video = earlierSkip
         deadline = now + 3_500
         return true
@@ -157,7 +166,7 @@ internal class MatchMedia(
         if (++attempts > 5) return finish("interrupted")
         enabled = true
         usefulReadings = 0
-        voiceFree = 0
+        lastAudio = -1
         video = false
         if (!trim(now)) return
         watch(++timer, 3_500)

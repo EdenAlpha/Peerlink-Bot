@@ -612,13 +612,14 @@ class BotEngineService : Service() {
             // Network startup can fail before SETUP_MATCH enables the loading
             // monitor. Export these passive diagnostics during introduction,
             // including a resolver still pending or a failed native startup.
-            if (startupSamples.due(now, reduceBackgroundWork && enteredGameplay &&
-                    state.roundEnd == null && state.canTestPass)) {
-                diagnostic(EngineRuntime.networkStartupDiagnostics())
-            }
+            val quiet = reduceBackgroundWork && enteredGameplay && state.connected &&
+                state.roundEnd == null && !state.matchAtBreak && state.canTestPass
+            if (startupSamples.due(now, quiet)) diagnostic(EngineRuntime.networkStartupDiagnostics())
             connectionTrace.sample(state, now).forEach {
                 diagnostic(it.text, it.firstFailure)
                 if (it.firstFailure) {
+                    // A native failure can appear before the connected flag clears.
+                    if (quiet && startupSamples.due(now, false)) diagnostic(EngineRuntime.networkStartupDiagnostics())
                     diagnostic(EngineRuntime.databaseDiagnostics())
                     diagnostic(EngineRuntime.loadingDiagnostics())
                 }

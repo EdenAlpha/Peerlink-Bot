@@ -210,4 +210,40 @@ class MatchMediaTest {
         assertFalse(r.active)
         assertTrue(r.logs.any { "status=retry verified=true" in it })
     }
+
+    @Test fun recordsAlreadySilentAndIndividuallyRestoredVoices() {
+        val r = Room()
+        r.response = 7 or (1 shl 3) or (2 shl 8)
+        r.start()
+        assertTrue(r.logs.any { "requested=2" in it && "alreadySilent=1" in it })
+        r.response = 7 or (1 shl 3) or (1 shl 8) or (1 shl 16) or (1 shl 20)
+        r.next()
+        assertTrue(r.logs.any { "withoutVoice=1 requested=1" in it && "restoredStillMixing=1" in it })
+        r.response = 7 or (2 shl 20)
+        r.next()
+        r.next()
+        assertEquals(1, r.logs.count { "withoutVoice=0 requested=0" in it && "restoredStillMixing=2" in it })
+        r.trial.close()
+        assertFalse(r.active)
+    }
+
+    @Test fun activeVoiceBindingRequiresTheCompleteVoicePathOrUsableVideo() {
+        val records = mutableListOf<String>()
+        fun check(mask:Int) = MatchMedia.preflight(mask or (1 shl 16), true, records::add)
+        assertFalse(check(8))
+        assertTrue(check(9))
+        assertTrue(records.last().contains("activeVoices=true audio=9/9"))
+        assertTrue(check(4 shl 8))
+    }
+
+    @Test fun maxPlaybackCountCannotMasqueradeAsReleasedAudioOrAnError() {
+        val r = Room()
+        r.response = 2 or (8 shl 3) or (8 shl 8) or (8 shl 20) or (32 shl 24) or (1 shl 30)
+        r.start()
+        assertTrue(r.logs.any { "withoutVoice=0 requested=8" in it &&
+            "alreadySilent=8 restoredStillMixing=8 lastScanPlaybacks=32 capped=true" in it })
+        repeat(8) { r.next(cost=1600) }
+        assertTrue(r.logs.any { "reason=no_confirmed_change" in it })
+        assertFalse(r.active)
+    }
 }

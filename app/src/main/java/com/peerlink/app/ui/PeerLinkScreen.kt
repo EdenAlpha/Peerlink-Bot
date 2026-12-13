@@ -1238,7 +1238,7 @@ private fun SettingsPage(
                         MatchWork.setReduced(ctx, it)
                     }
                     HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
-                    PrimeSwitchRow("Trim bot audio and video", "Experimental. Compare CPU use with and without lighter media processing during play. Applies from the next room.", trimBotMedia) {
+                    PrimeSwitchRow("Trim bot audio and video", "Let the bot skip mixing eligible sounds and drop late video frames. PeerLink keeps the change only if two checks show lower CPU use. Applies from the next room.", trimBotMedia) {
                         trimBotMedia = it
                         MatchWork.setTrimMedia(ctx, it)
                     }

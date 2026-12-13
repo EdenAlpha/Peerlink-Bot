@@ -34,7 +34,7 @@ internal object MatchWork {
     }
 }
 
-/** Only the optional startup dump is throttled. The live connection monitor
+/** Only the optional startup dump sleeps during play. The live connection monitor
  * and the checks for a finished round still run on every poll. */
 internal class StartupDiagnosticSchedule {
     private var lastAt = -1L
@@ -43,8 +43,8 @@ internal class StartupDiagnosticSchedule {
     fun due(now: Long, stablePlay: Boolean): Boolean {
         val leftPlay = wasPlaying && !stablePlay
         wasPlaying = stablePlay
-        val interval = if (stablePlay) 30_000L else 5_000L
-        if (!leftPlay && lastAt >= 0 && now - lastAt in 0L until interval) return false
+        if (stablePlay) return false
+        if (!leftPlay && lastAt >= 0 && now - lastAt in 0L until 5_000L) return false
         lastAt = now
         return true
     }
