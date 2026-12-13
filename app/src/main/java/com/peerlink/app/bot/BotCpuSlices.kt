@@ -3,7 +3,7 @@ package com.peerlink.app.bot
 /** Short comparisons separated in time. The existing diagnostic worker owns
  * this object. No thread enumeration in Kotlin, no package scans or shell. */
 internal class BotCpuSlices(private val capture: (Int) -> LongArray?) {
-    private data class Point(val at: Long, val frame: Long, val cpu: Long, val rows: LongArray)
+    private data class Point(val at: Long, val frame: Long, val cpu: Long, val rows: LongArray, val worker: Int)
     private var origin = -1L
     private var lastAt = -1L
     private var lastGame = 0
@@ -12,7 +12,7 @@ internal class BotCpuSlices(private val capture: (Int) -> LongArray?) {
     private var window = 0
     private var reads = 0
 
-    fun sample(now: Long, frame: Long, cpu: Long, game: Int, playing: Boolean): String? {
+    fun sample(now: Long, frame: Long, cpu: Long, game: Int, playing: Boolean, worker: Int = 0): String? {
         if (window >= due.size || reads >= 8) return null
         if (game != lastGame || now - lastAt !in 1..2_000 || !playing) previous = null
         lastAt = now
@@ -34,7 +34,7 @@ internal class BotCpuSlices(private val capture: (Int) -> LongArray?) {
             return "BOT_CPU_GROUPS status=unavailable reason=budget_or_counters reads=$reads window=$window"
         }
         if (before == null) {
-            previous = Point(now, frame, cpu, rows)
+            previous = Point(now, frame, cpu, rows, worker)
             return null
         }
         previous = null
@@ -49,6 +49,7 @@ internal class BotCpuSlices(private val capture: (Int) -> LongArray?) {
         val totals = LongArray(9)
         var matched = 0
         var gameMatched = false
+        var workerMatched = false
         // The backend sorts by thread id. Merge in one pass and account
         // for missing coverage separately from observed idle threads.
         var j = 4
@@ -62,7 +63,17 @@ internal class BotCpuSlices(private val capture: (Int) -> LongArray?) {
             j += 4
             if (ticks < 0 || ticks > 7L * rows[0]) continue
             if (group == 0L && rows[i] == game.toLong()) gameMatched = true
-            totals[group.toInt()] += ticks
+            // Thread-6 through Thread-13 are unreliable after the pool shrinks.
+            // Only a registered worker present at BOTH ends can claim this time.
+            val bucket = when {
+                worker > 1 && worker == before.worker && worker != game && rows[i] == worker.toLong() -> {
+                    workerMatched = true
+                    1
+                }
+                worker != 0 && group == 1L -> 6
+                else -> group.toInt()
+            }
+            totals[bucket] += ticks
             ++matched
         }
         if (!gameMatched) return "BOT_CPU_GROUPS status=skipped reason=thread_changed"
@@ -73,12 +84,35 @@ internal class BotCpuSlices(private val capture: (Int) -> LongArray?) {
             matched * 4 + 4 == rows.size && old.size == rows.size
         // Independent process and scheduler counters have different rounding.
         // Keep the signed residual rather than assigning it to any worker.
+        val workerTime = when {
+            worker == 0 -> "numbered6to13Ms=${totals[1]}"
+            workerMatched -> "matchWorkerMs=${totals[1]}"
+            else -> "matchWorkerMs=unknown"
+        }
         return "BOT_CPU_GROUPS status=measured firstFrame=${before.frame} lastFrame=$frame intervalMs=$elapsed " +
             "processMs=$processMs matchedMs=$matchedMs matchedThreads=$matched " +
-            "gameMs=${totals[0]} numbered6to13Ms=${totals[1]} videoMs=${totals[2]} audioMs=${totals[3]} " +
+            "gameMs=${totals[0]} $workerTime videoMs=${totals[2]} audioMs=${totals[3]} " +
             "renderMs=${totals[4]} taskGraphMs=${totals[5]} otherMs=${totals[6]} " +
             "diagnosticsMs=${totals[7]} controlMs=${totals[8]} nonMainMs=${processMs-totals[0]} " +
             "residualMs=${processMs-matchedMs} complete=$complete scanFlags=${old[2]},${rows[2]} " +
             "unread=${old[3]},${rows[3]} readUs=${old[1]},${rows[1]}"
+    }
+}
+
+/** A bounded read on the existing sampler. A missing registration is not zero CPU. */
+internal class MatchWorkerProbe {
+    private var attempts = 0
+    var thread = -1
+        private set
+
+    fun observe(game: Int, read: (Int) -> Int): String? {
+        if (thread > 1 || attempts >= 5 || game <= 1) return null
+        ++attempts
+        val found = read(game)
+        if (found > 1 && found != game) {
+            thread = found
+            return "BOT_ENGINE_WORKERS status=verified created=1 issued=1 attempts=$attempts"
+        }
+        return if (attempts == 5) "BOT_ENGINE_WORKERS status=unverified attempts=$attempts" else null
     }
 }

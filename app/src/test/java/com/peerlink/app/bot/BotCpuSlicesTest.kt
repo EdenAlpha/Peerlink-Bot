@@ -84,4 +84,38 @@ class BotCpuSlicesTest {
         val line = (0L..4L).mapNotNull { sampler.sample(it*1000, 1+27*it, 2000*it, 10, true) }.single()
         assertTrue(line.contains("reason=thread_changed"))
     }
+
+    @Test fun singleWorkerUsesRegistrationAcrossBothSamplesAndKeepsTotal() {
+        fun measure(atStart: Int, atEnd: Int): String {
+            var calls = 0L
+            val sampler = BotCpuSlices { rows(++calls) }
+            return (0L..4L).mapNotNull { sampler.sample(it*1000, 1+27*it, 2000*it, 10, true,
+                if (it == 0L) atStart else atEnd) }.single()
+        }
+        val registered = measure(16, 16)
+        assertTrue(registered.contains("matchWorkerMs=450"))
+        assertTrue(registered.contains("otherMs=1700"))
+        assertTrue(registered.contains("matchedMs=5460"))
+        for (sample in listOf(measure(-1,-1),measure(-1,16),measure(17,17),measure(10,10))) {
+            assertTrue(sample.contains("matchWorkerMs=unknown"))
+            assertFalse(sample.contains("numbered6to13Ms="))
+            assertTrue(sample.contains("otherMs=2150"))
+            assertTrue(sample.contains("matchedMs=5460"))
+        }
+    }
+
+    @Test fun probeChecksTheActualWorkerOnlyDuringInitialSamples() {
+        val probe = MatchWorkerProbe()
+        assertNull(probe.observe(0) { error("no match") })
+        assertNull(probe.observe(8) { it })
+        assertNull(probe.observe(8) { 0 })
+        assertTrue(probe.observe(8) { 9 }!!.contains("status=verified created=1 issued=1"))
+        assertEquals(9, probe.thread)
+        assertNull(probe.observe(8) { error("already verified") })
+        val missing = MatchWorkerProbe()
+        repeat(4) { assertNull(missing.observe(8) { 0 }) }
+        assertTrue(missing.observe(8) { 0 }!!.contains("status=unverified"))
+        assertNull(missing.observe(8) { error("bounded") })
+        assertEquals(-1, missing.thread)
+    }
 }

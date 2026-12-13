@@ -33,6 +33,9 @@
 #include "process_memory.h"
 #include "game/database_input.h"
 #include "game/engine_version.h"
+#if defined(PEERLINK_ENGINE_LAB) && defined(__aarch64__)
+#include "game/match_worker_start.h"
+#endif
 #include "game/network_startup_diagnostics.h"
 #include "game/match_lifecycle_diagnostics.h"
 #include "game/match_stop_diagnostics.h"
@@ -93,6 +96,9 @@ std::atomic<int> g_engine_version{0};
 uintptr_t g_client = 0;
 uint32_t g_uid = 0;
 bool g_core_ready = false;
+#if defined(PEERLINK_ENGINE_LAB) && defined(__aarch64__)
+peerlink::match_worker::Startup g_match_worker;
+#endif
 bool g_saved_database_attempted = false;
 bool g_saved_database_ready = false;
 #ifdef PEERLINK_ENGINE_LAB
@@ -662,6 +668,9 @@ bool peerlink_intro_lab_ready(uintptr_t base) {
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeConfigureFiles(
         JNIEnv *env, jobject, jlong base, jstring assets) {
     if (!valid(base) || !assets) return JNI_FALSE;
+#if defined(PEERLINK_ENGINE_LAB) && defined(__aarch64__)
+    g_match_worker.seal();
+#endif
     const char *directory = env->GetStringUTFChars(assets, nullptr);
     if (!directory) return JNI_FALSE;
     int result = chdir(directory);
@@ -2287,7 +2296,34 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeEnableH
         return JNI_FALSE;
 #endif
 #endif
-    return peerlink_install_null_client_rhi(g_base, missing_match_resources == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+    if (!peerlink_install_null_client_rhi(g_base, missing_match_resources == JNI_TRUE)) return JNI_FALSE;
+#if defined(PEERLINK_ENGINE_LAB) && defined(__aarch64__)
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1120) g_match_worker.headless();
+#endif
+    return JNI_TRUE;
+}
+
+JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeStartSingleWorker(
+        JNIEnv *, jobject, jlong base) {
+#if defined(PEERLINK_ENGINE_LAB) && defined(__aarch64__)
+    if (valid(base) && !g_core_ready && !g_client && !g_match_stage &&
+        peerlink_engine_version() == PEERLINK_ENGINE_1120) return g_match_worker.install(g_base);
+#else
+    (void)base;
+#endif
+    return -1;
+}
+
+JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSingleWorkerThread(
+        JNIEnv *, jobject, jlong base, jint game) {
+#if defined(PEERLINK_ENGINE_LAB) && defined(__aarch64__)
+    if (valid(base) && peerlink_engine_version() == PEERLINK_ENGINE_1120)
+        return g_match_worker.registeredThread(g_base, game);
+#else
+    (void)base;
+    (void)game;
+#endif
+    return 0;
 }
 
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeHeadlessState(

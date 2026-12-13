@@ -1149,6 +1149,8 @@ private fun SettingsPage(
     var sustainedMatch by remember(ctx) { mutableStateOf(roomPrefs.getBoolean(sustainedKey, false)) }
     var skipBotPitch by remember { mutableStateOf(BotRendering.skipPitch(ctx)) }
     var reducedMatchWork by remember(ctx) { mutableStateOf(MatchWork.reduced(ctx)) }
+    val showSingleWorker = remember(ctx) { MatchWork.singleAvailable(ctx) }
+    var singleWorker by remember(ctx) { mutableStateOf(MatchWork.single(ctx)) }
     var balanceWorkers by remember(ctx) { mutableStateOf(MatchWork.balance(ctx)) }
     var extraSetupTime by remember(ctx) { mutableStateOf(MatchWork.extraSetupTime(ctx)) }
     var trimBotMedia by remember(ctx) { mutableStateOf(MatchWork.trimMedia(ctx)) }
@@ -1238,20 +1240,29 @@ private fun SettingsPage(
                         MatchWork.setReduced(ctx, it)
                     }
                     HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
-                    PrimeSwitchRow("Trim bot audio and video", "Experimental. Compare CPU use with and without lighter media processing during play. Applies from the next room.", trimBotMedia) {
-                        trimBotMedia = it
-                        MatchWork.setTrimMedia(ctx, it)
+                    if (showSingleWorker) {
+                        PrimeSwitchRow("One match worker", "Experimental. Start the bot with one worker for match calculations. Heavy plays may take longer. Replaces worker balancing and the media test. Close the room and start a new one to apply.", singleWorker) {
+                            singleWorker = it
+                            MatchWork.setSingle(ctx, it)
+                        }
+                        HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
                     }
-                    HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
-                    PrimeSwitchRow("Balance bot workers", "Experimental. When play falls behind, try matching eight workers to the match thread’s priority. Reverts if timing fails to improve.", balanceWorkers) {
-                        balanceWorkers = it
-                        MatchWork.setBalance(ctx, it)
+                    if (!singleWorker) {
+                        PrimeSwitchRow("Trim bot audio and video", "Experimental. Compare CPU use with and without lighter media processing during play. Applies from the next room.", trimBotMedia) {
+                            trimBotMedia = it
+                            MatchWork.setTrimMedia(ctx, it)
+                        }
+                        HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
+                        PrimeSwitchRow("Balance bot workers", "Experimental. When play falls behind, try matching eight workers to the match thread’s priority. Reverts if timing fails to improve.", balanceWorkers) {
+                            balanceWorkers = it
+                            MatchWork.setBalance(ctx, it)
+                        }
+                        if (trimBotMedia && balanceWorkers) {
+                            Text("Worker balancing can start once PeerLink switches the media settings back after an unsuccessful test.", color = PL.muted, fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp))
+                        }
+                        HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
                     }
-                    if (trimBotMedia && balanceWorkers) {
-                        Text("Worker balancing can start once PeerLink switches the media settings back after an unsuccessful test.", color = PL.muted, fontSize = 12.sp,
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp))
-                    }
-                    HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
                     if (sustainedMatchSupported) {
                         PrimeSwitchRow("Sustained match performance", "Let Android balance speed and heat while the Prime room display is active. Applies from the next room.", sustainedMatch) {
                             sustainedMatch = it

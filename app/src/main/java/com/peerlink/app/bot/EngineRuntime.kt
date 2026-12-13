@@ -36,6 +36,10 @@ internal object EngineRuntime {
         private set
     @Volatile private var ownerUid = 0L
     private var gameHost: GameAndroidRuntime? = null
+    @Volatile var singleWorkerRequested = false
+        private set
+    @Volatile var singleWorkerInstalled = false
+        private set
     private var loadedEngineFile: File? = null
     private var loadedInstallation: EngineBridge.GameInstallation? = null
     private var discovery: BotDiscoveryServer? = null
@@ -147,7 +151,7 @@ internal object EngineRuntime {
     }
 
     @Synchronized
-    fun prepare(context: Context, uid: Long): Boolean {
+    fun prepare(context: Context, uid: Long, singleWorker: Boolean = false): Boolean {
         startupRetryable = true
         if (!nativeAvailable || uid !in 1..0xffffffffL) return false
         val app = context.applicationContext ?: context
@@ -240,6 +244,22 @@ internal object EngineRuntime {
                     startupRetryable = false
                     error("The graphics-free bot could not start. Export diagnostics for the startup details.")
                 }
+            }
+            // Process lifetime choice. Never change a pool that may already be running.
+            if (gameHost == null && !singleWorkerRequested && headless && updatedLab && singleWorker) {
+                singleWorkerRequested = true
+                val result = nativeStartSingleWorker(base)
+                singleWorkerInstalled = result == 1
+                val state = when (result) {
+                    1 -> "installed"
+                    -2 -> "image_mismatch"
+                    -3 -> "already_initialized"
+                    -4 -> "mapping_unchanged"
+                    else -> "unavailable"
+                }
+                val detail = "BOT_ENGINE_WORKERS requested=1 status=$state"
+                audit(detail)
+                journal(detail)
             }
             if (headless) gameplayTimingAvailable = nativeInstallGameplayTiming(base)
             report("Starting bot simulation")
@@ -621,6 +641,8 @@ internal object EngineRuntime {
     private external fun nativeOpenKeeperJournal(path: String): Boolean
     private external fun nativeOpenRestartJournal(path: String): Boolean
     private external fun nativeJournal(line: String)
+    private external fun nativeStartSingleWorker(base: Long): Int
+    external fun nativeSingleWorkerThread(base: Long, game: Int): Int
     private external fun nativeEnableHeadless(base: Long, missingMatchResources: Boolean): Boolean
     private external fun nativeHeadlessState(base: Long): Int
     private external fun nativeHeadlessDiagnostics(base: Long): String

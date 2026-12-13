@@ -91,6 +91,7 @@ class BotEngineService : Service() {
         performanceHints?.update(tid)
     }
 
+    private val registeredWorker = MatchWorkerProbe()
     private var checkedExclusiveCores = false // Only read and written on the memory worker.
     private var nextPolicySample = 0L // Independent of the slower memory sampling schedule.
     private val gameThreadWait = GameThreadWait()
@@ -184,7 +185,7 @@ class BotEngineService : Service() {
                 }
                 EngineProtocol.PREPARE -> {
                     detailedMemory = args.getBoolean("detailedMemory")
-                    result.putBoolean("ok", EngineRuntime.prepare(this, args.getLong("uid")))
+                    result.putBoolean("ok", EngineRuntime.prepare(this, args.getLong("uid"), args.getBoolean("singleWorker")))
                     result.putInt("pid", Process.myPid())
                     result.putBoolean("retryable", EngineRuntime.startupRetryable)
                     result.putString("savedDatabaseSha256", EngineRuntime.savedDatabasePack?.fingerprint?.sha256)
@@ -287,7 +288,8 @@ class BotEngineService : Service() {
                     if (EngineRuntime.gameplayTimingAvailable) EngineRuntime.nativeSetHiddenPitchPlay(false)
                     reduceBackgroundWork = !detailedChecks && args.getBoolean("reduceBackgroundWork")
                     media?.close()
-                    val mediaReady = if (args.getBoolean("trimMedia")) {
+                    val allowComparisons = !EngineRuntime.singleWorkerRequested
+                    val mediaReady = if (allowComparisons && args.getBoolean("trimMedia")) {
                         val bindings = runCatching { EngineRuntime.nativeBotMediaBindings() }.getOrDefault(-1)
                         MatchMedia.preflight(bindings, EngineRuntime.gameplayTimingAvailable, EngineRuntime::journal)
                     } else false
@@ -297,14 +299,15 @@ class BotEngineService : Service() {
                             { delay, callback -> timer.postDelayed({ callback() }, delay) }, EngineRuntime::journal)
                     } else null
                     balance?.close()
-                    balance = if (args.getBoolean("balanceWorkers") && EngineRuntime.gameplayTimingAvailable) {
+                    balance = if (allowComparisons && args.getBoolean("balanceWorkers") && EngineRuntime.gameplayTimingAvailable) {
                         val watchdog = Handler(Looper.getMainLooper())
                         MatchWorkerBalance(LocalBotWorkers, SystemClock::elapsedRealtime,
                             { delayMs, callback -> check(watchdog.postDelayed({ callback() }, delayMs)) },
                             EngineRuntime::journal)
                     } else null
                     EngineRuntime.journal("BOT_MATCH_WORK detailedChecks=$detailedChecks skipHiddenPitch=$skipPitch " +
-                        "controllerTid=${Process.myTid()} reduceBackgroundWork=$reduceBackgroundWork balanceWorkers=${balance != null} trimMedia=${media != null}")
+                        "controllerTid=${Process.myTid()} reduceBackgroundWork=$reduceBackgroundWork balanceWorkers=${balance != null} trimMedia=${media != null} " +
+                        "singleWorkerInstalled=${EngineRuntime.singleWorkerInstalled}")
                     val ok = EngineRuntime.setupMatch(args.getLong("peer"), args.getLong("gameId"),
                         requireNotNull(args.getString("sid")), "MYCLUB_LOBBY_ROOM_MATCH_1VS1",
                         requireNotNull(args.getString("keyword")), requireNotNull(args.getByteArray("squad")),
@@ -438,6 +441,11 @@ class BotEngineService : Service() {
                 }
                 if (sampleMemory && inSetup && !playing && !enteredGameplay) EngineRuntime.reclaimMatchPool()
                 if (sampleScheduler) {
+                    if (EngineRuntime.singleWorkerInstalled && inPlay && playable && state.connected) {
+                        registeredWorker.observe(tid.toInt()) {
+                            EngineRuntime.nativeSingleWorkerThread(EngineRuntime.base, it)
+                        }?.let(EngineRuntime::journal)
+                    }
                     val firstPlaySample = enteredGameplay && !checkedExclusiveCores
                     if (firstPlaySample) {
                         val cores = runCatching { Process.getExclusiveCores().joinToString(",").ifEmpty { "none" } }
@@ -513,7 +521,8 @@ class BotEngineService : Service() {
                     if (sampleThreadCpu) botThreadCpu.sample(state.commandFrame, tid.toInt())?.let(EngineRuntime::journal)
                     else if (skipPitch && !detailedMemory) {
                         cpuSlices.sample(started, state.commandFrame, processCpuMs, tid.toInt(),
-                            inPlay && playable && SystemClock.elapsedRealtime() - started < 100L)
+                            inPlay && playable && SystemClock.elapsedRealtime() - started < 100L,
+                            if (EngineRuntime.singleWorkerInstalled) registeredWorker.thread else 0)
                             ?.let(EngineRuntime::journal)
                     }
                 }

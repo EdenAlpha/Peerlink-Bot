@@ -271,6 +271,8 @@ object EngineHost {
             val result = request(EngineProtocol.PREPARE, Bundle().apply {
                 putLong("uid", uid)
                 putBoolean("detailedMemory", BotHeapRecording.requested)
+                putBoolean("singleWorker", installation.versionName == GameDatabaseSchema.CURRENT_VERSION &&
+                    MatchWork.single(owner))
             }, 300)
             EngineBridge.checkInstallation(owner, installation)
             startupRetryable = result.getBoolean("retryable", true)

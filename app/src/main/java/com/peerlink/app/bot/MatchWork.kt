@@ -7,7 +7,18 @@ internal object MatchWork {
     private const val KEY = "reduce_match_background_work"
     private const val BALANCE = "balance_bot_workers"
     private const val MEDIA = "trim_headless_bot_media"
+    private const val SINGLE = "single_match_worker_preview35"
     private const val EXTRA_SETUP = "extra_team_setup_time"
+
+    // Only this independent preview defaults to the new engine startup path.
+    fun singleAvailable(context: Context) = EngineBridge.updatedRoomLab(context) &&
+        context.packageName == "com.peerlink.app.preview.enginetest" && BotRendering.headless(context)
+
+    fun single(context: Context) = singleAvailable(context) && prefs(context).getBoolean(SINGLE, true)
+
+    fun setSingle(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(SINGLE, enabled).apply()
+    }
 
     fun extraSetupTime(context: Context) = prefs(context).getBoolean(EXTRA_SETUP, false)
     fun setExtraSetupTime(context: Context, enabled: Boolean) {
