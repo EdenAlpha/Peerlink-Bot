@@ -62,6 +62,7 @@ class BotEngineService : Service() {
     private var detailedMemory = false
     private var skipPitch = false
     private var quietVideo = false
+    private val matchDisplay = MatchDisplay()
     @Volatile private var pss = -1L
     @Volatile private var memoryReserveKiB = 0L
     private var memorySample: Future<*>? = null
@@ -288,6 +289,7 @@ class BotEngineService : Service() {
                     detailedTickTiming = detailedChecks
                     EngineRuntime.nativeSetDetailedMatchChecks(detailedChecks)
                     skipPitch = args.getBoolean("skipPitch") && EngineRuntime.gameplayTimingAvailable
+                    matchDisplay.reset()
                     if (EngineRuntime.gameplayTimingAvailable) EngineRuntime.nativeSetHiddenPitchPlay(false)
                     reduceBackgroundWork = !detailedChecks && args.getBoolean("reduceBackgroundWork")
                     media?.close()
@@ -411,9 +413,16 @@ class BotEngineService : Service() {
         val tid = values.getOrNull(33) ?: 0L
         val matchEnded = reportedRoundEnd != null || pollTask?.isCancelled == true
         if (skipPitch) {
-            val live = !matchEnded && state.roundEnd == null && state.canTestPass
-            val frame = if (quietVideo && live && !waitingAfterGoal) state.commandFrame else 0L
-            EngineRuntime.nativeSetHiddenPitchPlay(live, frame)
+            val active = !matchEnded && state.roundEnd == null
+            if (quietVideo) {
+                val frame = matchDisplay.update(
+                    active && state.matchConstructed && state.connected && !waitingAfterGoal,
+                    state.canTestPass, state.commandFrame, now
+                )
+                EngineRuntime.nativeSetHiddenPitchPlay(frame > 0L, frame)
+            } else {
+                EngineRuntime.nativeSetHiddenPitchPlay(active && state.canTestPass)
+            }
         }
         val needsMatchCpu = state.needsMatchCpu(enteredGameplay, matchEnded)
         val trial = balance
@@ -816,7 +825,10 @@ class BotEngineService : Service() {
             val afterGoal = celebration.observingGoal(state)
             if (afterGoal != waitingAfterGoal) {
                 waitingAfterGoal = afterGoal
-                if (afterGoal && skipPitch && quietVideo) EngineRuntime.nativeSetHiddenPitchPlay(true)
+                if (afterGoal && skipPitch && quietVideo) {
+                    matchDisplay.reset()
+                    EngineRuntime.nativeSetHiddenPitchPlay(false)
+                }
                 EngineRuntime.journal("BOT_GOAL_INPUT frame=${state.frame} paused=$afterGoal ballX=${state.ball.x} ballZ=${state.ball.z}")
             }
             if (afterGoal) {

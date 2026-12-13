@@ -201,7 +201,11 @@ internal object GameAssets {
                     "recordStride=${stride ?: "not_in_native_builder"} records=${records ?: "not_checked"} container=VALID")
             }
         }
-        val command = "-opengl -nosound -unattended -NoSplash -culture=en -featureleveles31 " +
+        val serialRender = com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB &&
+            android.app.Application.getProcessName().endsWith(":botengine") && BotRendering.headless(owner) &&
+            File(owner.filesDir, "early-channel-test/serial-render").isFile
+        val render = if (serialRender) "-norenderthread -norhithread " else ""
+        val command = render + "-opengl -nosound -unattended -NoSplash -culture=en -featureleveles31 " +
             "-ResX=320 -ResY=180 -ProjectDir=${prepared.project.absolutePath}/\n"
         for (relative in listOf("internal/UE4CommandLine.txt", "internal/UE4Game/PesMobile/UE4CommandLine.txt",
             "external/UE4Game/PesMobile/UE4CommandLine.txt", "external/PesMobile/UE4CommandLine.txt")) {
