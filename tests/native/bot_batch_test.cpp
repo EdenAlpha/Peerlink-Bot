@@ -44,17 +44,27 @@ int main() {
         a[row+0x64]=50+i;
     }
     Pool last, current;
-    assert(inspect(mem,base,42,last) && last.size==8 && last.issued==8);
+    const char* issue = nullptr;
+    a[owner+0x18]=0;
+    assert(!inspect(mem,base,42,last,issue) && !strcmp(issue,"first_job_pending"));
+    assert(!last.address && last.size == 0);
+    a[owner+0x18]=8;
+    a[0x1064]=0;
+    assert(!inspect(mem,base,42,last,issue) && !strcmp(issue,"id_pending"));
+    a[0x1064]=51;
+    assert(!inspect(mem,base,42,last,issue) && !strcmp(issue,"duplicate_id"));
+    a[0x1064]=50;
+    assert(inspect(mem,base,42,last,issue) && last.size==8 && last.issued==8);
     a[owner+0x18]=1;
-    assert(inspect(mem,base,42,current) && last.same(current) && current.issued==1);
-    assert(!inspect(mem,base,50,current));
+    assert(inspect(mem,base,42,current,issue) && last.same(current) && current.issued==1);
+    assert(!inspect(mem,base,50,current,issue));
     for (auto pair : { std::pair<uintptr_t,uintptr_t>{pool+0x18,begin+300},
             {owner+0x18,9},{owner+0x18,0},{0x1164,50},{0x1000,0},{0x1460,0},{0x1358,link},
             {pool,owner},{pool+0x18,begin+17},{begin,0},{owner+0x48,0},{link,0},{base+ownerOffset,0}}) {
         Table bad=mem;
         bad.rows[pair.first]=pair.second;
-        assert(!inspect(bad,base,42,current));
+        assert(!inspect(bad,base,42,current,issue));
     }
     a[0x1164]=350;
-    assert(inspect(mem,base,42,current) && !last.same(current));
+    assert(inspect(mem,base,42,current,issue) && !last.same(current));
 }

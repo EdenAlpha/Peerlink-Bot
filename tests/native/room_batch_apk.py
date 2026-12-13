@@ -7,6 +7,7 @@ import sys
 from room_media_apk import Room, NORMAL, ENV, IMAGE, JNI, ZipFile, reg, UC_HOOK_CODE
 
 READ, START, RELEASE = [JNI+"LocalBatch_"+call for call in ("read","start","release")]
+FAILURE = JNI+"LocalBatch_readFailure"
 LIMIT = IMAGE+0xa7edac0
 OWNER = IMAGE+0x12000
 POOL = IMAGE+0x14000
@@ -19,6 +20,7 @@ class Fixture(Room):
         self.ready = True
         self.vm.hook_add(UC_HOOK_CODE, self.headless, begin=self.symbols["peerlink_null_client_rhi_ready"],
                          end=self.symbols["peerlink_null_client_rhi_ready"])
+        self.put(ENV+0x1538, self.stub('newString'))
         self.put(ENV+0x15a0, self.stub('newArray'))
         self.put(ENV+0x16a0, self.stub('setArray'))
         self.vm.mem_map(IMAGE+0x6ab8000,0x5000)
@@ -70,6 +72,9 @@ class Fixture(Room):
             return
         if name=='sysconf':
             result=100
+        elif name=='newString':
+            self.reason=self.text(b)
+            result=ENV+0x6700
         elif name=='newArray':
             assert b==5
             result=ENV+0x6600
@@ -123,6 +128,11 @@ def run(apk):
     f=Fixture(lib)
     assert f.call(NORMAL)==IMAGE and f.walks==0
     assert not f.call(START,99)
+    f.put(OWNER+0x18,0)
+    assert not f.call(READ,99) and f.get(LIMIT)==0
+    assert f.call(FAILURE) and f.reason=='first_job_pending'
+    assert not f.call(START,99)
+    f.put(OWNER+0x18,8)
     assert f.call(READ,99) and f.result==(8,8,8,100,800),getattr(f,'result',None)
     assert f.walks==1 and not f.call(START,98) and f.get(LIMIT)==0
     assert f.call(START,99) and f.get(LIMIT)==1 and f.get(OWNER+0x18)==8
@@ -140,6 +150,9 @@ def run(apk):
         if error=='changed_layout': f.put(IMAGE+0x6ab85bc,0)
         pre=f.get(LIMIT)
         assert not f.call(READ,99) and not f.call(START,99) and f.get(LIMIT)==pre,error
+        expected={'wrong_build':'image_check','missing_pool':'pool_layout','foreign_setting':'foreign_limit',
+                  'wrong_worker':'pool_layout','not_headless':'renderer_pending','changed_layout':'image_check'}
+        assert f.call(FAILURE) and f.reason==expected[error],(error,f.reason)
     print('ARM64 packaged entry points passed registration, timing, next-batch limit, restore and six refusals')
 
 

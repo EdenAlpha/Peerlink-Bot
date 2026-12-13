@@ -9,7 +9,7 @@ using Pacer = peerlink::IdleRoomPacer;
 int main() {
     assert(!Pacer::eligible(0) && !Pacer::eligible(30) && !Pacer::eligible(NAN));
     assert(Pacer::eligible(60) && Pacer::eligible(120) && !Pacer::eligible(241));
-    static_assert(Pacer::period == 66666667ns);
+    static_assert(Pacer::period == 125ms);
     Pacer room;
     assert(!room.active());
     room.pace(1);

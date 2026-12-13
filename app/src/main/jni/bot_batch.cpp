@@ -16,6 +16,9 @@ Limit limit;
 Pool verified;
 std::array<peerlink::workers::Task, maxWorkers> tasks{};
 int verifiedGame = 0;
+// Accessed under guard by the single service sampler. Never include addresses or IDs.
+const char* issue = "not_sampled";
+bool reject(const char* why) { issue = why; return false; }
 
 #if defined(PEERLINK_ENGINE_LAB) && defined(__aarch64__)
 // Only bind the pinned client's writable, zero-initialized data. No library
@@ -61,7 +64,7 @@ struct Table {
 };
 
 bool eligible(int game, Pool& pool) {
-    if (game <= 1 || peerlink_engine_version()!=PEERLINK_ENGINE_1120) return false;
+    if (game <= 1 || peerlink_engine_version()!=PEERLINK_ENGINE_1120) return reject("engine");
 #if defined(PEERLINK_ENGINE_LAB) && defined(__aarch64__)
     // Do not enumerate modules for users who leave the switch off.
     if (pending) {
@@ -69,9 +72,11 @@ bool eligible(int game, Pool& pool) {
         pending = 0;
     }
 #endif
-    if (!slot || !peerlink_null_client_rhi_ready(base) || !limit.matches(slot)) return false;
+    if (!slot) return reject("image_check");
+    if (!peerlink_null_client_rhi_ready(base)) return reject("renderer_pending");
+    if (!limit.matches(slot)) return reject("foreign_limit");
     Table table;
-    return inspect(table,base,game,pool);
+    return inspect(table,base,game,pool,issue);
 }
 }
 void peerlink_prepare_bot_batch(uintptr_t image) {
@@ -84,23 +89,36 @@ void peerlink_prepare_bot_batch(uintptr_t image) {
 #endif
 }
 
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_peerlink_app_bot_LocalBatch_readFailure(JNIEnv* env,jobject) {
+    std::lock_guard<std::mutex> lock(guard);
+    return env->NewStringUTF(issue);
+}
+
 extern "C" JNIEXPORT jlongArray JNICALL
 Java_com_peerlink_app_bot_LocalBatch_read(JNIEnv* env,jobject,jint game) {
     std::lock_guard<std::mutex> lock(guard);
     Pool pool;
     if (!eligible(game,pool)) return nullptr;
     const bool initial = !verifiedGame;
-    if (!initial && (game != verifiedGame || !verified.same(pool))) return nullptr;
+    if (!initial && (game != verifiedGame || !verified.same(pool))) {
+        issue = "pool_changed";
+        return nullptr;
+    }
     const auto hz = sysconf(_SC_CLK_TCK);
-    if (hz <= 0 || hz > 100000) return nullptr;
+    if (hz <= 0 || hz > 100000) { issue = "clock"; return nullptr; }
     auto sample = tasks;
     peerlink::workers::Local os;
     int named = 0;
     int64_t ticks = 0;
     for (unsigned i = 0; i < pool.size; ++i) {
         auto& t = sample[i];
-        if (!os.read(pool.ids[i], t) || (!initial && (!tasks[i].same(t) || t.cpu < tasks[i].cpu)) ||
-            t.cpu > (INT64_MAX - ticks)) return nullptr;
+        if (!os.read(pool.ids[i], t)) { issue = "task_read"; return nullptr; }
+        if ((!initial && (!tasks[i].same(t) || t.cpu < tasks[i].cpu)) ||
+            t.cpu > (INT64_MAX - ticks)) {
+            issue = "task_changed";
+            return nullptr;
+        }
         if (peerlink::workers::worker_index(t.name) >= 0) ++named;
         ticks += t.cpu;
     }

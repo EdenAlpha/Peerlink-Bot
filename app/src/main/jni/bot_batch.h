@@ -55,10 +55,11 @@ constexpr uintptr_t workerType = 0x9b2a528;
 // thread IDs, independent of Android names or scheduler weights. A malformed
 // or changing table never provides a baseline.
 template<class Memory>
-bool inspect(Memory& m, uintptr_t image, int game, Pool& out) {
+bool inspect(Memory& m, uintptr_t image, int game, Pool& out, const char*& issue) {
+    issue = "pool_layout";
     if (!image || game <= 1) return false;
     auto link = m.ptr(image + ownerOffset);
-    if (!link) return false;
+    if (!link) { issue = "owner_pending"; return false; }
     auto owner = m.ptr(link);
     if (!owner || m.ptr(owner) != image + ownerType) return false;
     auto pool = m.ptr(owner + 0x48);
@@ -75,15 +76,18 @@ bool inspect(Memory& m, uintptr_t image, int game, Pool& out) {
         if (!worker || m.ptr(worker) != image + workerType || m.ptr(worker + 0x48) != link ||
             m.ptr(worker + 0x58) != pool || m.u32(worker + 0x60) != i) return false;
         int id = static_cast<int>(m.u32(worker + 0x64));
-        if (id <= 1 || id == game) return false;
-        for (unsigned j = 0; j < i; ++j) if (result.ids[j] == id) return false;
+        if (id == 0) { issue = "id_pending"; return false; }
+        if (id <= 1 || id == game) { issue = "invalid_id"; return false; }
+        for (unsigned j = 0; j < i; ++j) if (result.ids[j] == id) { issue = "duplicate_id"; return false; }
         result.ids[i] = id;
     }
     const auto issued = m.ptr(owner + 0x18);
-    if (issued < 1 || issued > result.size || m.ptr(image + ownerOffset) != link ||
+    if (issued > result.size || m.ptr(image + ownerOffset) != link ||
         m.ptr(owner + 0x48) != pool || m.ptr(pool + 0x10) != begin || m.ptr(pool + 0x18) != end) return false;
+    if (!issued) { issue = "first_job_pending"; return false; }
     result.issued = static_cast<unsigned>(issued);
     out = result;
+    issue = "ok";
     return true;
 }
 } // namespace peerlink::batch

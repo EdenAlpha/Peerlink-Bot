@@ -13,7 +13,10 @@ namespace peerlink {
 class IdleRoomPacer {
 public:
     using Clock = std::chrono::steady_clock;
-    static constexpr auto period = std::chrono::nanoseconds(66'666'667);
+    // Room occupancy and connection notifications arrive on a separate thread.
+    // Releasing the lease interrupts this wait immediately.
+    static constexpr int targetHz = 8;
+    static constexpr auto period = std::chrono::nanoseconds(1'000'000'000 / targetHz);
     static constexpr auto lifetime = std::chrono::seconds(8);
     struct Stats {
         uint64_t callbacks = 0;

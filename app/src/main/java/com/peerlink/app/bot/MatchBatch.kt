@@ -3,12 +3,14 @@ package com.peerlink.app.bot
 internal interface BatchControl {
     // Physical pool size, last batch width, matching old names, clock Hz, summed ticks.
     fun read(game: Int): LongArray?
+    fun readFailure(): String = "unknown"
     fun start(game: Int): Boolean
     fun release(): Boolean
 }
 
 internal object LocalBatch : BatchControl {
     external override fun read(game: Int): LongArray?
+    external override fun readFailure(): String
     external override fun start(game: Int): Boolean
     external override fun release(): Boolean
 }
@@ -46,6 +48,13 @@ internal class MatchBatch(
     private var normal: Window? = null
     private var workerCost = 0.0
     private var baselineWorkers = 0L
+
+    // These budgets belong to the room, even across brief breaks in control at kickoff.
+    // Never retry a mutation, a lost identity or a failed read after verification.
+    private var verifiedOnce = false
+    private var startupFailures = 0
+    private var retryAfter = 0L
+    private var slowBaselines = 0
 
     @Synchronized fun playing(tid: Int): Long {
         if (!disabled && game != tid) {
@@ -99,6 +108,7 @@ internal class MatchBatch(
             frame <= 0 || cpu <= 0 || timing == null || (active && now >= expires))
             return reset("stale", active)
         try {
+            if (now < retryAfter) return
             val point = Point(now,frame,cpu,waitNs)
             val prior = last
             last = point
@@ -142,8 +152,15 @@ internal class MatchBatch(
             val workerMs = (current[4]-prev[4])*1000/current[3]
             if (workerMs > sum.cpu + current[0]*1000/current[3]) return reset("inconsistent",true)
             if (!active) {
-                if (sum.rate < 20 || sum.speed < 40 || current[1] == 1L || workerMs <= 0)
+                if (current[1] == 1L || workerMs <= 0)
                     return reset("baseline_ineligible",true)
+                if (sum.rate < 20 || sum.speed < 40) {
+                    // Wait for a fresh complete window. Do not start on a slow baseline
+                    // or include any of that interval in a later CPU comparison.
+                    if (++slowBaselines >= 3) return reset("baseline_slow",true)
+                    log("status=deferred reason=baseline_slow attempt=$slowBaselines ${sum.log()}")
+                    return
+                }
                 baselineWorkers = workerMs
                 workerCost = workerMs.toDouble()/sum.frames
                 normal = sum
@@ -178,11 +195,25 @@ internal class MatchBatch(
 
     private fun read(): LongArray? {
         val c = control.read(game)
-        if (c == null || c.size != 5 || c[0] !in 2L..16L || c[1] !in 1..c[0] ||
+        if (c == null) {
+            val reason = control.readFailure()
+            val pending = when (reason) {
+                "owner_pending", "id_pending", "first_job_pending", "renderer_pending", "task_read" -> true
+                else -> false
+            }
+            if (!verifiedOnce && !active && pending && ++startupFailures < 4) {
+                reset("pending",false)
+                retryAfter = clock() + 1500L
+                log("status=deferred reason=$reason attempt=$startupFailures")
+            } else reset("unverified_pool detail=$reason",true)
+            return null
+        }
+        if (c.size != 5 || c[0] !in 2L..16L || c[1] !in 1..c[0] ||
             c[2] !in 0..c[0] || c[3] !in 1L..100000L || c[4] < 0) {
             reset("unverified_pool",true)
             return null
         }
+        verifiedOnce = true
         return c
     }
 }

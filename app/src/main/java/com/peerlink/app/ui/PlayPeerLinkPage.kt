@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.ActivityOptions
 import android.content.Context
 import android.os.Build
+import android.os.PowerManager
 import android.os.SystemClock
 import android.view.Display
 import android.widget.Toast
@@ -39,6 +40,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.peerlink.app.BuildConfig
 import com.peerlink.app.bot.BotPacketCounts
@@ -49,6 +51,41 @@ import java.text.NumberFormat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+internal fun roomHeatMessage(status: Int?): String? = when (status) {
+    PowerManager.THERMAL_STATUS_CRITICAL, PowerManager.THERMAL_STATUS_EMERGENCY,
+    PowerManager.THERMAL_STATUS_SHUTDOWN ->
+        "Phone too hot. Stop playing and let it cool before starting another match."
+    PowerManager.THERMAL_STATUS_SEVERE ->
+        "Android is limiting performance because of heat. Let your phone cool for smoother play."
+    else -> null
+}
+
+// The room page only. No ongoing temperature polling or work on the bot thread.
+@Composable
+private fun RoomHeatNotice(ctx: Context) {
+    if (Build.VERSION.SDK_INT < 29) return
+    var status by remember(ctx) { mutableStateOf<Int?>(null) }
+    LifecycleStartEffect(ctx) {
+        val power = ctx.getSystemService(PowerManager::class.java)
+        var listening = true
+        val listener = PowerManager.OnThermalStatusChangedListener { if (listening) status = it }
+        status = runCatching { power?.currentThermalStatus }.getOrNull()
+        val registered = power != null && runCatching {
+            power.addThermalStatusListener(ctx.mainExecutor, listener)
+        }.isSuccess
+        onStopOrDispose {
+            listening = false
+            if (registered) runCatching { power?.removeThermalStatusListener(listener) }
+        }
+    }
+    roomHeatMessage(status)?.let { message ->
+        Text(message, color = PL.gold, fontSize = 13.sp, lineHeight = 18.sp,
+            modifier = Modifier.fillMaxWidth().testTag("bot-room-heat")
+                .semantics { liveRegion = LiveRegionMode.Polite }
+                .background(PL.gold.copy(alpha = 0.09f), RoundedCornerShape(14.dp)).padding(12.dp))
+    }
+}
 
 /** The bot hosts; the player joins the displayed room in their own game. */
 @Composable
@@ -161,10 +198,13 @@ internal fun PlayPeerLinkContent(
             }
         }
         item(key = "room") {
-            MatchRoomCard(room, onCopyRoom = copyRoom, onOpenGame = openGame, onExportLogs = onExportLogs,
-                onEnd = { confirmEnd = true }, canCreate = data.canCreateRoom, onCreateRoom = onCreateRoom,
-                onReplaceRoom = onReplaceRoom,
-                primeSetup = if (primeActive) null else onOpenPrime, openingGame = openingGame)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                RoomHeatNotice(ctx)
+                MatchRoomCard(room, onCopyRoom = copyRoom, onOpenGame = openGame, onExportLogs = onExportLogs,
+                    onEnd = { confirmEnd = true }, canCreate = data.canCreateRoom, onCreateRoom = onCreateRoom,
+                    onReplaceRoom = onReplaceRoom,
+                    primeSetup = if (primeActive) null else onOpenPrime, openingGame = openingGame)
+            }
         }
         if (BuildConfig.DEBUG && room.canEditGameData) {
             item(key = "game-data") {

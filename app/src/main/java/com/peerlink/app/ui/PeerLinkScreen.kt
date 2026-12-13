@@ -1239,7 +1239,7 @@ private fun SettingsPage(
                         MatchWork.setReduced(ctx, it)
                     }
                     HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
-                    PrimeSwitchRow("Single bot worker", "Experimental. Run each batch of bot jobs on one worker. Keep it only if CPU use drops and play stays on pace. Applies from the next room.", singleBatch) {
+                    PrimeSwitchRow("Single bot worker", "Experimental. Try one worker after the bot verifies the group. Keep the change only if CPU use drops and play stays on pace. Applies from the next room.", singleBatch) {
                         singleBatch = it
                         MatchWork.setSingle(ctx, it)
                     }

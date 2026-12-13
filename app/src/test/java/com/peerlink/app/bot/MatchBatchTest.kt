@@ -16,6 +16,8 @@ class MatchBatchTest {
         var enabled = false
         var failStart = false
         var unavailable = false
+        var problem = "first_job_pending"
+        override fun readFailure() = problem
         var brokenTimer = false
         var width = 1L
         var size = 8L
@@ -54,6 +56,72 @@ class MatchBatchTest {
             repeat(4) { step(); assertFalse(enabled) }
             step()
             assertTrue(enabled)
+        }
+    }
+
+    @Test fun earlyUninitializedTableWaitsForFreshChecksAndFullBaseline() {
+        for (failure in listOf("owner_pending","first_job_pending","id_pending","renderer_pending","task_read")) {
+            val d = Driver()
+            d.problem = failure
+            d.unavailable = true
+            d.step()
+            assertTrue(d.log.single().contains("status=deferred reason=$failure"))
+            d.engine.playing(0)
+            d.token = d.engine.playing(777)
+            d.unavailable = false
+            d.step()
+            assertEquals(1,d.reads)
+            d.start()
+            assertEquals(3,d.reads)
+            d.engine.close()
+            assertEquals(1,d.restores)
+        }
+    }
+
+    @Test fun retriesStayBoundedAcrossBreaksAndRejectUnknownOrUnsafeStates() {
+        for (failure in listOf("first_job_pending","pool_changed","pool_layout","foreign_limit","image_check","duplicate_id","unknown")) {
+            val d = Driver()
+            d.problem = failure
+            d.unavailable = true
+            repeat(16) {
+                d.engine.playing(0)
+                d.token = d.engine.playing(777)
+                d.step()
+            }
+            d.unavailable = false
+            repeat(10) { d.step() }
+            assertEquals(if (failure=="first_job_pending") 4 else 1,d.reads)
+            assertTrue(d.log.last().contains("status=skipped reason=unverified_pool detail=$failure"))
+            assertEquals(0,d.calls)
+            assertEquals(0,d.restores)
+        }
+    }
+
+    @Test fun noRetryAfterLosingAnAlreadyVerifiedGroup() {
+        for (started in listOf(false,true)) {
+            val d = Driver()
+            if (started) d.start() else d.step()
+            d.unavailable = true
+            repeat(4) { d.step() }
+            d.unavailable = false
+            repeat(8) { d.step() }
+            assertFalse(d.enabled)
+            assertEquals(if (started) 1 else 0,d.calls)
+            assertEquals(d.calls,d.restores)
+        }
+    }
+
+    @Test fun recoveryNeedsAWholeFreshBaselineAndNeverStartsInSustainedSlowdown() {
+        for (recover in listOf(false,true)) {
+            val d = Driver()
+            d.step()
+            repeat(if (recover) 8 else 12) { d.step(steps=37); assertFalse(d.enabled) }
+            repeat(3) { d.step(); assertFalse(d.enabled) }
+            d.step()
+            assertEquals(recover,d.enabled)
+            if (recover) assertTrue(d.log.last().contains("ticks=236"))
+            else assertTrue(d.log.last().contains("status=skipped reason=baseline_slow"))
+            d.engine.close()
         }
     }
 
