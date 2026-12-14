@@ -20,6 +20,10 @@ inline int group(const workers::Task& t, int game) {
 
 constexpr int max_tasks = 384;
 constexpr int64_t budget_ns = 4'000'000;
+// Never extend the read loop. A task read or descheduling may finish after
+// the cutoff. Keep the rows already gathered, with explicit partial coverage,
+// only while their timestamp skew is below 0.5% of the shortest 4 s sample.
+constexpr int64_t max_age_ns = 20'000'000;
 inline int64_t stamp() {
     timespec t{};
     if (clock_gettime(CLOCK_MONOTONIC, &t)) return 0;
@@ -79,7 +83,7 @@ int snapshot(I* dest, int game, int max_rows = max_tasks) {
     }
     closedir(dir);
     const auto duration = stamp() - start;
-    if (count < 2 || duration < 0 || duration >= budget_ns) return 0;
+    if (count < 2 || duration < 0 || duration >= max_age_ns) return 0;
     std::sort(entries, entries+count, [](const Entry& l,const Entry& r) { return l.tid < r.tid; });
     dest[0] = hz;
     dest[2] = coverage;
@@ -92,7 +96,8 @@ int snapshot(I* dest, int game, int max_rows = max_tasks) {
         dest[used++] = entries[i].category;
     }
     const auto total = stamp() - start;
-    if (total < 0 || total >= budget_ns) return 0;
+    if (total < duration || total >= max_age_ns) return 0;
+    if (total >= budget_ns) dest[2] = Deadline;
     dest[1] = total / 1000;
     return used;
 }

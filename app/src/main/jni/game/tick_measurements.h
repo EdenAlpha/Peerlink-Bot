@@ -7,7 +7,11 @@
 
 namespace peerlink {
 
+enum class LiveWait : uint8_t { Other, Fallback, Recovered };
+
 struct TickWindow {
+    uint32_t fallback_samples = 0, recovered_samples = 0, recovered_late = 0;
+    int64_t fallback_pacing_ns = 0, recovered_pacing_ns = 0;
     uint32_t ticks = 0, over_budget = 0, cpu_samples = 0, gap_samples = 0, long_gaps = 0;
     int64_t budget_ns = 0, elapsed_ns = 0, cpu_ns = 0, cpu_sampled_elapsed_ns = 0;
     // Misses on which CPU time alone already exceeded the deadline are a
@@ -39,7 +43,8 @@ public:
 
     void record(uint64_t token, uint64_t frame, int64_t pacing, int64_t start,
                 int64_t elapsed, int64_t budget, int64_t cpu, bool sampled_wait = false,
-                int64_t wait = -1, int64_t pacing_cpu = -1) {
+                int64_t wait = -1, int64_t pacing_cpu = -1,
+                LiveWait kind = LiveWait::Other, bool late_wake = false) {
         if (!static_cast<uint32_t>(token) || start <= 0 || elapsed <= 0 || budget <= 0) return;
         std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
         if (!lock || token != selection()) return;
@@ -84,6 +89,14 @@ public:
                 ++w.pacing_cpu_samples;
                 w.pacing_cpu_ns += pacing_cpu;
                 w.pacing_cpu_elapsed_ns += start - pacing;
+                if (kind == LiveWait::Fallback) {
+                    ++w.fallback_samples;
+                    w.fallback_pacing_ns += pacing_cpu;
+                } else if (kind == LiveWait::Recovered) {
+                    ++w.recovered_samples;
+                    w.recovered_pacing_ns += pacing_cpu;
+                    if (late_wake) ++w.recovered_late;
+                }
             }
         }
         if (previous_start_ && frame == previous_frame_ + 1 && start > previous_start_) {

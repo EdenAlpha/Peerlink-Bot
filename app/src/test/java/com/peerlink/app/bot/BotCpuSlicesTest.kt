@@ -23,6 +23,18 @@ class BotCpuSlicesTest {
             assertTrue(line.contains("renderMs=130 taskGraphMs=90 otherMs=450"))
         }
     }
+    @Test fun preserveBoundedPartialRowsWhenDescheduledWithoutExtraScans() {
+        var calls = 0L
+        val sampler = BotCpuSlices { rows(++calls).apply { this[1] = 4_010; this[2] = 1 } }
+        val sample = (0L..4L).mapNotNull { sampler.sample(it*1000, 1+27*it, 2000*it, 10, true) }.single()
+        assertEquals(2L, calls)
+        assertTrue(sample.contains("status=measured"))
+        assertTrue(sample.contains("complete=false scanFlags=1,1"))
+        assertTrue(sample.contains("readUs=4010,4010"))
+        val stale = BotCpuSlices { rows(0).apply { this[1] = 20_000; this[2] = 1 } }
+        assertTrue(stale.sample(1000, 27, 2000, 10, true)!!.contains("status=unavailable"))
+    }
+
     @Test fun neverCompareAcrossAStoppageOrLongGap() {
         var calls = 0L
         val sampler = BotCpuSlices { rows(++calls) }

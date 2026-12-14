@@ -43,6 +43,8 @@ struct PacingBudget {
     uint64_t observation = 0;
     int64_t pacing_start_ns = 0;
     int64_t pacing_cpu_start_ns = 0;
+    peerlink::LiveWait wait_kind = peerlink::LiveWait::Other;
+    bool late_wake = false;
 };
 thread_local PacingBudget budget;
 
@@ -98,16 +100,34 @@ void peerlink_rest_before_tick(float seconds, double deadline_seconds) {
         original(seconds);
         return;
     }
+    const bool live = active && budget.nanoseconds == 16'666'666 &&
+                      skip_live_pitch.load(std::memory_order_relaxed);
+    if (active && !live) rest.resetEvidence();
     const auto target = rest.plan(now, deadline, coarse, active ? budget.nanoseconds : setup_period);
     if (!target) {
-        if (active) rest_cooling.store(rest.cooling(), std::memory_order_relaxed);
+        const bool observe = live && rest.cooling() && rest.cooling() != UINT32_MAX;
         errno = saved_errno;
         original(seconds);
+        const int result_errno = errno;
+        if (observe) {
+            const auto woke = read_clock_ns(CLOCK_MONOTONIC);
+            if (budget.observation == measurements.selection() &&
+                skip_live_pitch.load(std::memory_order_relaxed)) {
+                budget.wait_kind = peerlink::LiveWait::Fallback;
+                rest.observeFallback(now, deadline, coarse, budget.nanoseconds, woke);
+            } else rest.resetEvidence();
+        }
+        if (active) rest_cooling.store(rest.cooling(), std::memory_order_relaxed);
+        errno = result_errno;
         return;
     }
     const timespec wake{static_cast<time_t>(target / 1'000'000'000), static_cast<long>(target % 1'000'000'000)};
     const auto status = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &wake, nullptr);
     const auto woke = read_clock_ns(CLOCK_MONOTONIC);
+    if (live && rest.recovered(now) && !status && woke >= target) {
+        budget.wait_kind = peerlink::LiveWait::Recovered;
+        budget.late_wake = woke >= deadline;
+    }
     rest.complete(target, woke, deadline, status == 0);
     if (active) {
         rests.fetch_add(1, std::memory_order_relaxed);
@@ -295,7 +315,8 @@ void peerlink_observe_game_tick(uintptr_t engine, uint32_t idle, GameTick tick, 
             start, end - start, timing_sample.nanoseconds, cpu_start && cpu_end >= cpu_start ? cpu_end - cpu_start : -1,
             check_queue, valid_probe ? queue_after - queue_before : -1,
             timing_sample.pacing_cpu_start_ns > 0 && cpu_start >= timing_sample.pacing_cpu_start_ns
-                ? cpu_start - timing_sample.pacing_cpu_start_ns : -1);
+                ? cpu_start - timing_sample.pacing_cpu_start_ns : -1,
+            timing_sample.wait_kind, timing_sample.late_wake);
     }
     errno = after_errno;
 }
@@ -483,7 +504,9 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_peerlink_app_bot_EngineRuntime_nat
         " pacingCpuTicks=%u pacingCpuUs=%" PRId64 " pacingSampledWallUs=%" PRId64
         " lateQueueTicks=%u lateQueueCpuUs=%" PRId64 " lateQueueWaitUs=%" PRId64
         " lateQueueOtherUs=%" PRId64
-        " restsTotal=%u lateRestsTotal=%u restErrorsTotal=%u restGuardUs=%u restCooldown=%u",
+        " restsTotal=%u lateRestsTotal=%u restErrorsTotal=%u restGuardUs=%u restCooldown=%u"
+        " fallbackSteps=%u fallbackPacingCpuUs=%" PRId64
+        " recoveredSteps=%u recoveredPacingCpuUs=%" PRId64 " recoveredLate=%u",
         w.ticks, w.over_budget, w.elapsed_ns / 1000,
         w.budget_ns / 1000, w.max_elapsed_ns / 1000, w.cpu_samples, w.cpu_ns / 1000,
         (w.cpu_sampled_elapsed_ns - w.cpu_ns) / 1000, w.gap_samples, w.long_gaps, w.max_gap_ns / 1000,
@@ -495,7 +518,9 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_peerlink_app_bot_EngineRuntime_nat
         w.late_queue_other_ns / 1000,
         rests.load(std::memory_order_relaxed), rest_late.load(std::memory_order_relaxed),
         rest_errors.load(std::memory_order_relaxed), rest_guard_us.load(std::memory_order_relaxed),
-        rest_cooling.load(std::memory_order_relaxed));
+        rest_cooling.load(std::memory_order_relaxed),
+        w.fallback_samples, w.fallback_pacing_ns / 1000,
+        w.recovered_samples, w.recovered_pacing_ns / 1000, w.recovered_late);
     return env->NewStringUTF(line);
 }
 

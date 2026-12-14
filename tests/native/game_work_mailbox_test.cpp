@@ -10,6 +10,22 @@ using peerlink::GameWorkSample;
 using namespace std::chrono_literals;
 
 static void test_tick_measurements() {
+    {
+        peerlink::TickMeasurements meter;
+        meter.select(12);
+        const auto token=meter.selection();
+        using peerlink::LiveWait;
+        meter.record(token, 1, 100, 190, 4, 100, 4, false, -1, 19, LiveWait::Fallback);
+        meter.record(token, 2, 200, 290, 5, 100, 5, false, -1, 10, LiveWait::Recovered, true);
+        meter.record(token, 3, 300, 390, 5, 100, 5, false, -1, 9, LiveWait::Recovered);
+        meter.record(token, 4, 400, 490, 5, 100, 5, false, -1, 91, LiveWait::Recovered);
+        meter.record(token, 5, 500, 590, 5, 100, 5, false, -1, 6);
+        const auto w=meter.drain(12);
+        assert(w.pacing_cpu_samples==4 && w.pacing_cpu_ns==44);
+        assert(w.recovered_samples==2 && w.recovered_late==1 && w.recovered_pacing_ns==19);
+        assert(w.fallback_samples==1 && w.fallback_pacing_ns==19);
+        assert(meter.drain(12).recovered_samples==0);
+    }
     peerlink::TickMeasurements timing;
     timing.select(19);
     const auto first = timing.selection();

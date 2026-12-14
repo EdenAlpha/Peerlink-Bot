@@ -25,7 +25,8 @@ internal class BotCpuSlices(private val capture: (Int) -> LongArray?) {
         ++reads
         val rows = try { capture(game) } catch (_: LinkageError) { null }
         if (rows == null || rows.size !in 12..1540 || rows.size % 4 != 0 ||
-            rows[0] !in 1..100_000L || rows[1] !in 0..3_999L ||
+            rows[0] !in 1..100_000L || rows[1] !in 0..19_999L ||
+            (rows[1] >= 4_000L && rows[2] != 1L) ||
             rows[2] !in 0..2L || rows[3] < 0) {
             // Never chase a failed read during play. Keep the next planned
             // window instead of abandoning the entire match on one slow read.

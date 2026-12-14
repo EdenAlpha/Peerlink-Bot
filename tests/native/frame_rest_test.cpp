@@ -90,4 +90,85 @@ int main() {
             if(t) assert(t>=now+jitter*1000+req+150000 && t<=end-330000 && end<=now+jitter*1000+period+20000);
         }
     }
+    // Live fallback evidence comes from the ordinary sleep only.
+    auto backoff = [&]() {
+        FrameRest f;
+        for (int i=0; i<3; i++) {
+            auto t = f.plan(now,deadline,coarse,period);
+            assert(t > 0);
+            f.complete(t,deadline+1,deadline,true);
+        }
+        assert(f.cooling() == 600);
+        return f;
+    };
+    auto evidence = [&](FrameRest& f, int i, int64_t offset=100000,
+                        int64_t rate=16666666) {
+        const auto start=deadline+period*(i+1);
+        const auto end=start+coarse+2000000;
+        assert(f.plan(start,end,coarse,rate)==0);
+        return f.observeFallback(start,end,coarse,rate,start+coarse+offset);
+    };
+    {
+        auto f=backoff();
+        for (int i=0; i<31; ++i) assert(!evidence(f,i));
+        assert(evidence(f,31));
+        assert(!f.cooling() && f.recoveries()==1);
+        const auto ns=deadline+period*33;
+        assert(f.recovered(ns) && f.guard() >= 1500000);
+        for (int i=0; i<90; ++i) {
+            const auto start=ns+i*period;
+            const auto end=start+coarse+2000000;
+            const auto aim=f.plan(start,end,coarse,period);
+            assert(aim >= start+coarse && aim <= end-1500000);
+            f.complete(aim,aim+10,end,true);
+        }
+        const auto start=ns+90*period;
+        const auto end=start+coarse+2000000;
+        f.complete(f.plan(start,end,coarse,period),end+1,end,true);
+        assert(f.cooling()==600 && !f.recovered(end+1));
+        for(int i=124;i<240;++i) assert(!evidence(f,i));
+        assert(f.recoveries()==1);
+    }
+    // A slow wake, even one well before the deadline, permanently disables
+    // the early restart on this thread. The original timer still recovers.
+    {
+        auto f=backoff();
+        for(int i=0;i<32;++i) assert(evidence(f,i)==(i==31));
+        auto start=deadline+period*33;
+        auto end=start+coarse+2000000;
+        auto aim=f.plan(start,end,coarse,period);
+        assert(aim>0 && aim+250001 < end);
+        f.complete(aim,aim+250001,end,true);
+        assert(f.cooling()==600);
+        for(int i=34;i<306;++i) assert(!evidence(f,i));
+        start+=11000000000LL;
+        end=start+coarse+2000000;
+        aim=f.plan(start,end,coarse,period);
+        assert(aim>0 && !f.cooling() && !f.recovered(start));
+        f.complete(aim,end+2500000,end,true);
+        for(int i=0;i<60;++i){
+            start+=period;
+            end=start+coarse+2000000;
+            assert(!f.plan(start,end,coarse,period));
+            assert(!f.observeFallback(start,end,coarse,period,start+coarse+10000));
+        }
+        assert(f.recoveries()==1);
+    }
+    for (int scenario=0; scenario<7; ++scenario) {
+        auto f=backoff();
+        for(int i=0;i<31;++i) assert(!evidence(f,i));
+        switch(scenario) {
+        case 0: assert(!evidence(f,31,250001)); break;
+        case 1: assert(!evidence(f,31,-1)); break;
+        case 2: assert(!evidence(f,31,2000000)); break;
+        case 3: assert(!evidence(f,31,0,33333333)); break;
+        case 4: f.resetEvidence(); break;
+        case 5: break; // stale history after a gap
+        case 6: assert(!evidence(f,31,0,8333333)); break;
+        }
+        for(int i=36;i<67;++i) assert(!evidence(f,i));
+        assert(evidence(f,67));
+    }
+    for(int i=0;i<40;++i) assert(!evidence(unsupported,i));
+    assert(unsupported.cooling()==UINT32_MAX);
 }

@@ -737,11 +737,16 @@ class UpdatedEngineStartupPhoneTest {
                                                                                 if (inspectPreMenu) {
                                                                                     fun verifySafeDiagnostics() {
                                                                                         val database = "DATABASE_SIGNATURES unavailable=unverified_engine_version"
-                                                                                        val loading = "MATCH_LOADING unavailable=unverified_engine_version"
+                                                                                        fun verifyMatchLoading(text: String) {
+                                                                                            assertTrue(text, text.startsWith("MATCH_LOADING_1120 "))
+                                                                                            val fields = text.split(' ').toSet()
+                                                                                            for (key in listOf("resourceReady", "contextReady", "rulesReady", "settingsTask"))
+                                                                                                assertTrue("Missing $key in $text", "$key=1" in fields)
+                                                                                        }
                                                                                         assertEquals(database, labDatabaseDiagnostics(base))
-                                                                                        assertEquals(loading, labLoadingDiagnostics(base))
+                                                                                        verifyMatchLoading(labLoadingDiagnostics(base))
                                                                                         assertEquals(database, EngineHost.databaseDiagnosticsLab())
-                                                                                        assertEquals(loading, EngineHost.loadingDiagnostics())
+                                                                                        verifyMatchLoading(EngineHost.loadingDiagnostics())
                                                                                     }
                                                                                     verifySafeDiagnostics()
                                                                                     Log.i("PeerlinkUpdatedEngineTest", "UPDATED_PAIR_DIAGNOSTICS_SAFE")
