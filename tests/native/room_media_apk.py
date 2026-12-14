@@ -106,9 +106,15 @@ class Room:
         assert vm.reg_read(reg.UC_ARM64_REG_PC)==STOP
         return vm.reg_read(reg.UC_ARM64_REG_W0)
 
-def run(apk,old):
+def run(apk,old,preview38=False):
     with ZipFile(apk) as z:
         library=z.read('lib/arm64-v8a/libpeerlinkbackend.so')
+    # Inspect the actual ARM64 binary as well as both loader paths. A stale
+    # native library must fail even when the UI no longer exposes the option.
+    pause = {'criMana_GetAllPauseFlag', 'criMana_SetAllPauseFlag'}
+    if not old:
+        for name in pause:
+            assert (name.encode() in library) == preview38, name
     for entry in [NORMAL,LAB]:
         room=Room(library)
         assert room.call(entry)==IMAGE
@@ -118,10 +124,16 @@ def run(apk,old):
             continue
         if not old:
             assert room.call(PREFLIGHT)==0x40a
-        count = 15 if old else 17
+        count = 17 if preview38 else 15
         assert len(set(room.lookups)) == count and len(room.lookups) == count
         if not old:
-            assert {'criMana_GetAllPauseFlag','criMana_SetAllPauseFlag'} <= set(room.lookups)
+            assert pause.intersection(room.lookups) == (pause if preview38 else set())
+            if not preview38:
+                # Enter play, leave for a goal, restart, reach halftime and
+                # re-enter. No movie API call is allowed on a pitch change.
+                for active in (0,1,1,0,1,0,0,1,0):
+                    room.call(JNI+'EngineRuntime_nativeSetHiddenPitchPlay',active)
+                assert len(room.lookups)==count and room.threshold==5
         assert room.call(CONTROL)==7 and room.threshold==1
         assert room.call(CONTROL,0)==0 and room.threshold==5
         assert room.call(NORMAL)==IMAGE and len(room.lookups)==count
@@ -138,6 +150,8 @@ def run(apk,old):
 if __name__ == '__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('apk',type=Path)
-    parser.add_argument('--expect-old-bug',action='store_true')
+    control = parser.add_mutually_exclusive_group()
+    control.add_argument('--expect-old-bug',action='store_true')
+    control.add_argument('--expect-preview38',action='store_true')
     args=parser.parse_args()
-    run(args.apk,args.expect_old_bug)
+    run(args.apk,args.expect_old_bug,args.expect_preview38)

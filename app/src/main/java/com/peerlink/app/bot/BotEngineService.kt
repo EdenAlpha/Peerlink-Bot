@@ -325,7 +325,7 @@ class BotEngineService : Service() {
                     } else null
                     EngineRuntime.journal("BOT_MATCH_WORK detailedChecks=$detailedChecks skipHiddenPitch=$skipPitch " +
                         "controllerTid=${Process.myTid()} reduceBackgroundWork=$reduceBackgroundWork balanceWorkers=${balance != null} trimMedia=${media != null} " +
-                        "singleWorkerInstalled=${EngineRuntime.singleWorkerInstalled} lightGraphics=$lightGraphics")
+                        "singleWorkerInstalled=${EngineRuntime.singleWorkerInstalled} lightGraphics=$lightGraphics videoClock=engine")
                     val ok = EngineRuntime.setupMatch(args.getLong("peer"), args.getLong("gameId"),
                         requireNotNull(args.getString("sid")), "MYCLUB_LOBBY_ROOM_MATCH_1VS1",
                         requireNotNull(args.getString("keyword")), requireNotNull(args.getByteArray("squad")),
@@ -433,7 +433,8 @@ class BotEngineService : Service() {
                     active && state.matchConstructed && state.connected && !waitingAfterGoal,
                     state.canTestPass, state.commandFrame, now
                 )
-                EngineRuntime.nativeSetHiddenPitchPlay(frame > 0L, frame)
+                // Draw suppression must never stop the hidden video clock.
+                EngineRuntime.nativeSetHiddenPitchPlay(frame > 0L)
             } else {
                 EngineRuntime.nativeSetHiddenPitchPlay(active && state.canTestPass)
             }

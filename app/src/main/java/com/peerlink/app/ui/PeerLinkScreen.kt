@@ -1261,7 +1261,7 @@ private fun SettingsPage(
                             HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
                         }
                         if (singleWorker && skipBotPitch) {
-                            PrimeSwitchRow("Lighter bot graphics", "Use fewer graphics threads and pause hidden videos while the ball is in play. Restart the room to apply.", lightGraphics) {
+                            PrimeSwitchRow("Lighter bot graphics", "Use fewer graphics threads while the bot plays. This keeps match videos running on the normal clock. Applies to the next room.", lightGraphics) {
                                 lightGraphics = it
                                 MatchWork.setLightGraphics(ctx, it)
                             }

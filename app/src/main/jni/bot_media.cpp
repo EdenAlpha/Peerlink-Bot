@@ -1,6 +1,4 @@
 #include "bot_media.h"
-#include "game/hidden_video.h"
-#include <atomic>
 #include "game/engine_version.h"
 #include <jni.h>
 #include <mutex>
@@ -15,10 +13,6 @@ Video video;
 bool bound = false;
 int audioBindings = 0;
 int videoBindings = 0;
-#if defined(PEERLINK_ENGINE_LAB)
-peerlink::VideoControl movies;
-std::atomic<bool> moviesBound{false};
-#endif
 
 template<typename T>
 T symbol(void* library, void* image, const char* name) {
@@ -50,12 +44,6 @@ void peerlink_prepare_bot_media(void* library, void* image) {
     BIND(video.skipEnabled,criMana_GetDecodeSkipFlag);
     BIND(video.threshold,criMana_GetDecodeSkipThresholdFactor);
     BIND(video.setThreshold,criMana_SetDecodeSkipThresholdFactor);
-#if defined(PEERLINK_ENGINE_LAB)
-    movies.ready = video.ready;
-    BIND(movies.paused,criMana_GetAllPauseFlag);
-    BIND(movies.pause,criMana_SetAllPauseFlag);
-    moviesBound.store(true, std::memory_order_release);
-#endif
 #undef BIND
     audioBindings = !!audio.ready + !!audio.enumerate + !!audio.last + !!audio.status +
         !!audio.elapsed + !!audio.voice + !!audio.readVolume + !!audio.readMode +
@@ -64,12 +52,6 @@ void peerlink_prepare_bot_media(void* library, void* image) {
     bound = true;
 }
 
-#if defined(PEERLINK_ENGINE_LAB)
-const peerlink::VideoControl& peerlink_bot_video() {
-    static constexpr peerlink::VideoControl unavailable{};
-    return moviesBound.load(std::memory_order_acquire) ? movies : unavailable;
-}
-#endif
 
 // A read-only preflight for the room. No middleware call is made here.
 extern "C" JNIEXPORT jint JNICALL
