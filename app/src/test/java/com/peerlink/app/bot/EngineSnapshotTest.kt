@@ -11,6 +11,19 @@ class EngineSnapshotTest {
         this[11] = 1; this[16] = 1; this[17] = 1
         this[29] = 1
     }
+    @Test fun setupTimerOnlyRunsOnConfirmedConnectedPreMatchSnapshots() {
+        val setup = state().copyOf(35).also { it[8] = 0; it[29] = 0 }
+        fun ready(v: LongArray) = EngineSnapshot(v).waitingForSetup(false, false)
+        assertTrue(ready(setup))
+        assertFalse(ready(setup.copyOf(31)))
+        assertFalse(EngineSnapshot(setup).waitingForSetup(true, false))
+        assertFalse(EngineSnapshot(setup).waitingForSetup(false, true))
+        for ((field, value) in listOf(2 to 0L, 3 to 0L, 4 to 0L, 5 to 0L, 6 to 0L, 7 to 1L,
+            8 to 17L, 8 to 20L, 8 to 21L, 29 to 1L, 30 to 1L, 30 to -1L, 34 to 1L)) {
+            assertFalse("field $field set to $value", ready(setup.copyOf().also { it[field] = value }))
+        }
+    }
+
     @Test fun connectionAndTeamsAloneDoNotAuthorizeGameplayInputs() {
         val values = state().apply { this[8] = 0; this[9] = 0; this[10] = 0; this[11] = 0 }
         val snapshot = EngineSnapshot(values)

@@ -14,6 +14,8 @@ internal class BotPerformanceHints(private val context: Context) {
     private val reporter = Executors.newSingleThreadExecutor { Thread(it, "bot-performance-hints") }
     @Volatile private var requestId = 0L
     private var selectedTid = 0
+    @Volatile private var efficient = false
+    fun allowEfficiency(enabled: Boolean) { efficient = enabled }
     private var closed = false
 
     @Synchronized
@@ -50,6 +52,8 @@ internal class BotPerformanceHints(private val context: Context) {
         var targetUpdatedAt = 0L
         var samplesSent = 0L
         var loggedIdle = false
+        var tryEfficiency = efficient && Build.VERSION.SDK_INT >= 35
+        var policy: PowerPreference? = null
         try {
             val manager = context.getSystemService(PerformanceHintManager::class.java)
             val preferredRate = manager?.preferredUpdateRateNanos ?: -1L
@@ -75,6 +79,7 @@ internal class BotPerformanceHints(private val context: Context) {
                     if (session != null) {
                         session.close()
                         session = null
+                        policy = null
                         EngineRuntime.journal("BOT_CPU_HINT status=idle tid=$tid samplesSent=$samplesSent")
                     } else if (!loggedIdle) {
                         loggedIdle = true
@@ -92,6 +97,7 @@ internal class BotPerformanceHints(private val context: Context) {
                         EngineRuntime.journal("BOT_CPU_HINT status=unavailable tid=$tid reason=session_rejected preferredUpdateNs=$preferredRate")
                         break
                     }
+                    if (tryEfficiency) policy = PowerPreference()
                     target = budget
                     targetUpdatedAt = now
                     EngineRuntime.journal("BOT_CPU_HINT status=session_open tid=$tid targetNs=$target " +
@@ -123,6 +129,32 @@ internal class BotPerformanceHints(private val context: Context) {
                     }
                 } else {
                     session.reportActualWorkDuration(elapsed)
+                }
+                // Always deliver the real measurement first. A failed preference call
+                // must not disable performance reporting on a vendor implementation.
+                if (Build.VERSION.SDK_INT >= 35 && policy != null && requestId == request) {
+                    val change = policy.sample(start, elapsed, budget)
+                    if (change != null) {
+                        val accepted = try {
+                            session.setPreferPowerEfficiency(change)
+                            true
+                        } catch (_: RuntimeException) {
+                            false
+                        } catch (_: LinkageError) {
+                            false
+                        }
+                        EngineRuntime.journal("BOT_CPU_HINT efficiency=$change callSucceeded=$accepted")
+                        if (!accepted || !change) {
+                            policy = null
+                            tryEfficiency = false
+                            // On failure restoring normal scheduling, close the old
+                            // session and resume regular reporting on the next sample.
+                            if (!accepted) {
+                                session.close()
+                                session = null
+                            }
+                        }
+                    }
                 }
                 if (++samplesSent == 1L) {
                     EngineRuntime.journal("BOT_CPU_HINT status=sample_sent tid=$tid targetNs=$target actualNs=$elapsed")

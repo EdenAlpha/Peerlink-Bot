@@ -1151,6 +1151,7 @@ private fun SettingsPage(
     var reducedMatchWork by remember(ctx) { mutableStateOf(MatchWork.reduced(ctx)) }
     val showSingleWorker = remember(ctx) { MatchWork.singleAvailable(ctx) }
     var lightGraphics by remember(ctx) { mutableStateOf(MatchWork.lightGraphics(ctx)) }
+    var efficient by remember(ctx) { mutableStateOf(MatchWork.efficient(ctx)) }
     var frameRest by remember(ctx) { mutableStateOf(MatchWork.frameRest(ctx)) }
     var singleWorker by remember(ctx) { mutableStateOf(MatchWork.single(ctx)) }
     var balanceWorkers by remember(ctx) { mutableStateOf(MatchWork.balance(ctx)) }
@@ -1248,6 +1249,17 @@ private fun SettingsPage(
                             MatchWork.setFrameRest(ctx, it)
                         }
                         HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
+                        if (android.os.Build.VERSION.SDK_INT >= 35) {
+                            PrimeSwitchRow(
+                                "Prefer lower power during play",
+                                "Experimental. On supported phones the bot asks Android to save power while updates are on time. Starts next room.",
+                                efficient,
+                            ) {
+                                efficient = it
+                                MatchWork.setEfficient(ctx, it)
+                            }
+                            HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
+                        }
                         if (singleWorker && skipBotPitch) {
                             PrimeSwitchRow("Lighter bot graphics", "Use fewer graphics threads and pause hidden videos while the ball is in play. Restart the room to apply.", lightGraphics) {
                                 lightGraphics = it

@@ -69,11 +69,24 @@ int64_t read_clock_ns(clockid_t clock) {
 constexpr uintptr_t kCoarseCall = 0x617cecc;
 constexpr uintptr_t kOriginalSleep = 0x43f76e0;
 
+// Only the pre-match interval uses this lease. The clock and frame are
+// read on the same thread as the original sleep. A missed service poll
+// or a switch to active match timing cannot extend it indefinitely.
+static std::atomic<int64_t> setup_until_ns{0};
+static std::atomic<bool> setup_available{false};
+static std::atomic<uint32_t> setup_rests{0}, setup_late{0};
+static thread_local uint64_t setup_frame = 0;
+static thread_local int64_t setup_period = 0;
+
+
 extern "C" __attribute__((used, noinline, visibility("hidden")))
 void peerlink_rest_before_tick(float seconds, double deadline_seconds) {
     auto original = reinterpret_cast<void (*)(float)>(engine_base + kOriginalSleep);
-    if (!budget.observation || budget.observation != measurements.selection() ||
-        budget.frame != engine_frame() || !(seconds > 0.f && seconds < .042f) ||
+    const bool active = budget.observation && budget.observation == measurements.selection() &&
+                        budget.frame == engine_frame();
+    const auto until = !active && setup_period && setup_frame == engine_frame()
+        ? setup_until_ns.load(std::memory_order_relaxed) : 0;
+    if ((!active && !until) || !(seconds > 0.f && seconds < .042f) ||
         !(deadline_seconds > 0. && deadline_seconds < 4.0e9)) {
         original(seconds);
         return;
@@ -81,11 +94,18 @@ void peerlink_rest_before_tick(float seconds, double deadline_seconds) {
     const int saved_errno = errno;
     const auto deadline = static_cast<int64_t>(deadline_seconds * 1.0e9);
     const auto coarse = static_cast<int64_t>(static_cast<double>(seconds) * 1.0e9);
-    thread_local peerlink::FrameRest rest;
+    thread_local peerlink::FrameRest match_rest, setup_rest;
+    auto& rest = active ? match_rest : setup_rest;
     const auto now = read_clock_ns(CLOCK_MONOTONIC);
-    const auto target = rest.plan(now, deadline, coarse, budget.nanoseconds);
+    if (!active && (now <= 0 || now >= until || deadline >= until || empty_room.active() ||
+        static_cast<uint32_t>(measurements.selection()) || static_cast<uint32_t>(work.selection()))) {
+        errno = saved_errno;
+        original(seconds);
+        return;
+    }
+    const auto target = rest.plan(now, deadline, coarse, active ? budget.nanoseconds : setup_period);
     if (!target) {
-        rest_cooling.store(rest.cooling(), std::memory_order_relaxed);
+        if (active) rest_cooling.store(rest.cooling(), std::memory_order_relaxed);
         errno = saved_errno;
         original(seconds);
         return;
@@ -94,10 +114,15 @@ void peerlink_rest_before_tick(float seconds, double deadline_seconds) {
     const auto status = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &wake, nullptr);
     const auto woke = read_clock_ns(CLOCK_MONOTONIC);
     rest.complete(target, woke, deadline, status == 0);
-    rests.fetch_add(1, std::memory_order_relaxed);
-    if (woke >= deadline) rest_late.fetch_add(1, std::memory_order_relaxed);
-    rest_guard_us.store(static_cast<uint32_t>(rest.guard() / 1000), std::memory_order_relaxed);
-    rest_cooling.store(rest.cooling(), std::memory_order_relaxed);
+    if (active) {
+        rests.fetch_add(1, std::memory_order_relaxed);
+        if (woke >= deadline) rest_late.fetch_add(1, std::memory_order_relaxed);
+        rest_guard_us.store(static_cast<uint32_t>(rest.guard() / 1000), std::memory_order_relaxed);
+        rest_cooling.store(rest.cooling(), std::memory_order_relaxed);
+    } else {
+        setup_rests.fetch_add(1, std::memory_order_relaxed);
+        if (woke >= deadline) setup_late.fetch_add(1, std::memory_order_relaxed);
+    }
     errno = saved_errno;
     if (status || woke < target) {
         rest_errors.fetch_add(1, std::memory_order_relaxed);
@@ -130,6 +155,15 @@ extern "C" __attribute__((used, noinline, visibility("hidden")))
 uintptr_t peerlink_observe_pacing_budget(float frames_per_second) {
     const auto token = work.selection();
     const auto observation = measurements.selection();
+#if defined(PEERLINK_ENGINE_LAB)
+    setup_period = 0;
+    if (!static_cast<uint32_t>(token) && !static_cast<uint32_t>(observation) &&
+        setup_until_ns.load(std::memory_order_relaxed) && !empty_room.active() &&
+        frames_per_second == 60.0f) {
+        setup_frame = engine_frame();
+        setup_period = 1'000'000'000LL / 60;
+    }
+#endif
     if (!static_cast<uint32_t>(token) && !static_cast<uint32_t>(observation) &&
         empty_room.active() && peerlink::IdleRoomPacer::eligible(frames_per_second)) {
         const int saved_errno = errno;
@@ -384,6 +418,7 @@ bool install_timing(uintptr_t base, const TimingProfile &profile, peerlink::Code
             if (frame_rest && &profile == &kTiming1120) {
                 peerlink::CodePatchFailure reason{"wait_instruction_check", 0, 0};
                 const bool ok = install_rest(base, entry + 2 * sizeof(Thunk), reason);
+                setup_available.store(ok, std::memory_order_release);
                 peerlink_journal("BOT_FRAME_REST installed=%u operation=%s errno=%d",
                                  unsigned(ok), ok ? "none" : reason.operation, reason.error);
             }
@@ -417,6 +452,22 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_na
 #else
     (void)base;
     return JNI_FALSE;
+#endif
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSetupRest(
+        JNIEnv *, jobject, jboolean waiting) {
+#if defined(PEERLINK_ENGINE_LAB) && defined(__aarch64__)
+    if (!setup_available.load(std::memory_order_acquire)) return;
+    const auto now = waiting == JNI_TRUE ? read_clock_ns(CLOCK_MONOTONIC) : 0;
+    const auto until = now > 0 ? now + 1'500'000'000LL : 0;
+    const auto previous = setup_until_ns.exchange(until, std::memory_order_relaxed);
+    if (!previous && until) peerlink_journal("BOT_FRAME_SETUP enabled=1");
+    if (previous && !until)
+        peerlink_journal("BOT_FRAME_SETUP enabled=0 rests=%u late=%u",
+            setup_rests.load(std::memory_order_relaxed), setup_late.load(std::memory_order_relaxed));
+#else
+    (void)waiting;
 #endif
 }
 

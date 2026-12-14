@@ -21,6 +21,14 @@ internal object MatchWork {
         prefs(context).edit().putBoolean(LIGHT_GRAPHICS, enabled).apply()
     }
 
+    private const val EFFICIENT = "prefer_efficient_match_cpu"
+    fun efficient(context: Context) = android.os.Build.VERSION.SDK_INT >= 35 &&
+        singleAvailable(context) && prefs(context).getBoolean(EFFICIENT, false)
+
+    fun setEfficient(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(EFFICIENT, enabled).apply()
+    }
+
     private const val REST = "match_frame_rest_preview36"
     fun frameRest(context: Context) = singleAvailable(context) && prefs(context).getBoolean(REST, true)
 

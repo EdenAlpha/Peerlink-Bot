@@ -275,6 +275,8 @@ object EngineHost {
                     MatchWork.single(owner))
                 putBoolean("frameRest", installation.versionName == GameDatabaseSchema.CURRENT_VERSION &&
                     MatchWork.frameRest(owner))
+                putBoolean("preferEfficient", installation.versionName == GameDatabaseSchema.CURRENT_VERSION &&
+                    MatchWork.efficient(owner))
                 putBoolean("lightGraphics", installation.versionName == GameDatabaseSchema.CURRENT_VERSION &&
                     MatchWork.single(owner) && BotRendering.skipPitch(owner) && MatchWork.lightGraphics(owner))
             }, 300)
@@ -529,6 +531,12 @@ data class EngineSnapshot(val values: LongArray) {
     val connected get() = sessionConnected && field(3) == 4L && field(4) == 4L
     val metadataReady get() = field(5) == 5L && field(6) == 1L && field(7) == 0L
     val matchConstructed get() = field(8) == 17L && field(9) == 54L && field(10) == 22L
+    // A connected room can spend time waiting for team setup at 60 Hz.
+    // A new engine owns every round. Never count breaks as setup.
+    internal fun waitingForSetup(played: Boolean, terminal: Boolean): Boolean =
+        !played && !terminal && values.size >= 35 && roundEnd == null && connected && metadataReady &&
+            field(8) == 0L && commandFrame == 0L && !simulationInputReady
+
     internal fun needsMatchCpu(played: Boolean, terminal: Boolean): Boolean =
         !terminal && roundEnd == null && (matchConstructed || played && connected)
     internal fun needsMatchHints(played: Boolean, terminal: Boolean): Boolean =

@@ -78,6 +78,13 @@ class BotEngineService : Service() {
     private var detailedTickTiming = false
     private var measuringTickRunQueue = false
     private var measuredTickTid = 0
+    private var setupRest = false
+    private fun updateSetupRest(waiting: Boolean) {
+        if (!EngineRuntime.gameplayTimingAvailable || (!waiting && !setupRest)) return
+        setupRest = waiting
+        EngineRuntime.nativeSetupRest(waiting)
+    }
+
 
     @Synchronized
     private fun updateTickThread(tid: Int) {
@@ -190,6 +197,9 @@ class BotEngineService : Service() {
                 }
                 EngineProtocol.PREPARE -> {
                     detailedMemory = args.getBoolean("detailedMemory")
+                    if (Build.VERSION.SDK_INT >= 35) {
+                        performanceHints?.allowEfficiency(args.getBoolean("preferEfficient"))
+                    }
                     lightGraphics = args.getBoolean("lightGraphics") && args.getBoolean("singleWorker")
                     result.putBoolean("ok", EngineRuntime.prepare(this, args.getLong("uid"), args.getBoolean("singleWorker"),
                         args.getBoolean("frameRest"), lightGraphics))
@@ -344,6 +354,7 @@ class BotEngineService : Service() {
                     com.peerlink.app.BuildConfig.DEBUG && args.getInt("pid") == Process.myPid() && EngineRuntime.probeHeapRecording())
                 EngineProtocol.PROBE_PREVIEW -> result.putBoolean("ok", EngineRuntime.probePreviewCallback())
                 EngineProtocol.STOP -> {
+                    updateSetupRest(false)
                     diagnostic("PEERLINK_STOP component=engine_service reason=stop_command")
                     sampleDiagnostics()
                     if (skipPitch) EngineRuntime.nativeSetHiddenPitchPlay(false)
@@ -427,6 +438,7 @@ class BotEngineService : Service() {
                 EngineRuntime.nativeSetHiddenPitchPlay(active && state.canTestPass)
             }
         }
+        updateSetupRest(state.waitingForSetup(enteredGameplay, matchEnded))
         val needsMatchCpu = state.needsMatchCpu(enteredGameplay, matchEnded)
         val trial = balance
         val playable = needsMatchCpu && enteredGameplay && state.canTestPass && !state.matchAtBreak
