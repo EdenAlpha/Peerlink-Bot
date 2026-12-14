@@ -86,7 +86,7 @@ class PeerLinkUiTest {
     @Test fun connectionActionsRequireConfirmationToDisconnect() {
         var disconnected = 0
         show(active = true, disconnect = { disconnected++ })
-        compose.onNodeWithText("Open eFootball").assertIsDisplayed()
+        compose.onNodeWithText("Open eFootball").performScrollTo().assertIsDisplayed()
         screenshot("connected")
         compose.onNodeWithTag("home-list").performScrollToNode(hasText("Disconnect"))
         compose.onNodeWithText("Disconnect").performClick()
@@ -112,8 +112,8 @@ class PeerLinkUiTest {
         show()
         compose.onNodeWithText("Play PeerLink", useUnmergedTree = true).performClick()
         compose.onNodeWithTag("bot-match-page").assertIsDisplayed()
-        compose.onNodeWithTag("bot-create-room").assertIsDisplayed()
-        compose.onNodeWithTag("bot-clear-ram").assertIsDisplayed()
+        compose.onNodeWithTag("bot-create-room").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("bot-clear-ram").performScrollTo().assertIsDisplayed()
         compose.onAllNodesWithText("Create room").assertCountEquals(1)
         screenshot("bot-match")
     }
@@ -176,7 +176,7 @@ class PeerLinkUiTest {
         screenshot("settings")
         compose.onNodeWithTag("settings-list").performScrollToNode(hasText("Crash logs & advanced"))
         compose.onNodeWithText("Crash logs & advanced").performClick()
-        compose.onNodeWithText("Crash Logs").assertIsDisplayed()
+        compose.onNodeWithText("Crash Logs").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun readyBotRoomShowsCodeAndSeparateGameTraffic() {
@@ -295,12 +295,12 @@ class PeerLinkUiTest {
             compose.waitUntilAtLeastOneExists(hasTestTag("bot-create-room") and isEnabled(), 5000)
             // The screen attaches its production service when it enters composition.
             compose.runOnIdle { PlayRoomController.attach(failingBackend, context) }
-            compose.onNodeWithTag("bot-create-room").performClick()
+            compose.onNodeWithTag("bot-create-room").performScrollTo().performClick()
             compose.waitUntil(5000) { PlayRoomController.state.value is RoomState.Failed }
-            compose.onNodeWithText("Couldn't open the room").assertIsDisplayed()
-            compose.onNodeWithText("The graphics-free bot could not start.").assertIsDisplayed()
-            compose.onNodeWithText("Try again").assertIsDisplayed()
-            compose.onNodeWithText("Export diagnostics").assertIsDisplayed()
+            compose.onNodeWithText("Couldn't open the room").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("The graphics-free bot could not start.").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Try again").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Export diagnostics").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("Setting things up").assertDoesNotExist()
             screenshot("bot-startup-failure")
         } finally {
@@ -324,6 +324,12 @@ class PeerLinkUiTest {
         // Robolectric can recreate the test application while Prime's process singleton remains alive.
         val owner = GodModeManager::class.java.getDeclaredField("appContext").apply { isAccessible = true }
             .get(GodModeManager) as Context
+        // Only the disconnected, disposable lab needs a fresh local keypair.
+        // No actual pairing, certificate exchange, or privileged command.
+        if (InstrumentationRegistry.getArguments().getString("freshPhoneLab") == "true") {
+            check(owner.packageName == "com.peerlink.app.preview.enginetest")
+            com.peerlink.app.godmode.AdbKeyManager.getPublicKey(owner)
+        }
         val prefs = owner.getSharedPreferences("godmode_prefs", Context.MODE_PRIVATE)
         val original = prefs.all
         val paired = "paired_trust_confirmed"
