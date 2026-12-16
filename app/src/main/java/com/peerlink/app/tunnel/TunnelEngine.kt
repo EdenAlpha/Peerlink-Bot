@@ -2870,7 +2870,7 @@ fun exactWifiUdpNetwork(): android.net.Network? {
             if (bridgeMode && BotMode.active && inet6Addr is Inet6Address &&
                 StunBindingForwarder.isRequest(buffer, payloadStart, payloadLen)) {
                 val selector = ipv6UdpSelector ?: return
-                bindingForwarder.send(InetSocketAddress(Inet6Address.getByAddress(null, srcAddr, -1), srcPort),
+                forwardBinding(InetSocketAddress(Inet6Address.getByAddress(null, srcAddr, -1), srcPort),
                     InetSocketAddress(inet6Addr, destPort), buffer, payloadStart, payloadLen, selector)
                 AppState.passedThrough.incrementAndGet()
                 return
@@ -3216,7 +3216,7 @@ fun exactWifiUdpNetwork(): android.net.Network? {
                 val payloadLength = qp.totalLength - payloadOffset
                 if (payloadLength <= 0 || payloadOffset + payloadLength > qp.length) continue
                 if (bridgeMode && BotMode.active && StunBindingForwarder.isRequest(qp.data, payloadOffset, payloadLength)) {
-                    bindingForwarder.send(InetSocketAddress(InetAddress.getByAddress(qp.sourceIpBytes), srcPort),
+                    forwardBinding(InetSocketAddress(InetAddress.getByAddress(qp.sourceIpBytes), srcPort),
                         InetSocketAddress(InetAddress.getByAddress(qp.destIpBytes), destPort),
                         qp.data, payloadOffset, payloadLength, selector)
                     continue
@@ -3245,7 +3245,7 @@ fun exactWifiUdpNetwork(): android.net.Network? {
                 }
                 channel?.write(ByteBuffer.wrap(qp.data, payloadOffset, payloadLength))
             } catch (e: Exception) {
-                if (isRunning.get()) debugLog("UDP-OUT", "Error: ${e.message}")
+                if (isRunning.get()) debugLog("UDP-OUT", "Error: ${e.javaClass.simpleName} ${e.message.orEmpty()}")
             } finally {
                 // A send, bind, or registration failure must not leak the
                 // pooled packet and create growing allocation/GC pressure.
@@ -3254,15 +3254,29 @@ fun exactWifiUdpNetwork(): android.net.Network? {
         }
     }
 
+    private fun forwardBinding(client: InetSocketAddress, server: InetSocketAddress, data: ByteArray,
+                               offset: Int, size: Int, selector: ReadinessSelector) {
+        val family = if (server.address is Inet6Address) 6 else 4
+        try {
+            if (bindingForwarder.send(client, server, data, offset, size, selector)) {
+                AppState.appendFileOnly("[STUN-NET] sent ipv=$family")
+            }
+        } catch (e: Exception) {
+            if (isRunning.get()) AppState.appendFileOnly("[STUN-NET] send_failed ipv=$family error=${e.javaClass.simpleName}")
+        }
+    }
+
     private fun receiveBindingReply(key: SelectionKey, flow: StunBindingForwarder.Flow, buffer: ByteBuffer) {
         buffer.clear()
         val server = try {
             flow.channel.receive(buffer) as? InetSocketAddress ?: return
         } catch (_: PortUnreachableException) {
+            AppState.appendFileOnly("[STUN-NET] unreachable")
             return
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             key.cancel()
             flow.channel.closeQuietly()
+            if (isRunning.get()) AppState.appendFileOnly("[STUN-NET] receive_failed error=${e.javaClass.simpleName}")
             return
         }
         val payload = ByteArray(buffer.position())
@@ -3276,6 +3290,8 @@ fun exactWifiUdpNetwork(): android.net.Network? {
         PassthroughRecorder.recordRx(packet, packet.size)
         if (!ipv6 && strategicBlockReasonRx(server.address.address, server.port, payload) != null) return
         offerToDevice(packet, packet.size, "STUN-UDP-PASS")
+        val result = if (payload[1].toInt() == 1) "success" else "error"
+        AppState.appendFileOnly("[STUN-NET] reply_queued ipv=${if (ipv6) 6 else 4} result=$result")
     }
 
     private fun udpInputLoop() {

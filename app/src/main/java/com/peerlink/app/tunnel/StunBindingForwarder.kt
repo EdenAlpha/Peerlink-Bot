@@ -2,9 +2,10 @@ package com.peerlink.app.tunnel
 
 import java.io.Closeable
 import java.io.IOException
-import java.net.SocketException
+import java.net.BindException
 import java.net.DatagramSocket
 import java.net.Inet6Address
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.StandardProtocolFamily
 import java.nio.ByteBuffer
@@ -56,8 +57,8 @@ internal class StunBindingForwarder(
     }
 
     @Synchronized fun send(client: InetSocketAddress, server: InetSocketAddress, data: ByteArray,
-                           offset: Int, size: Int, selector: ReadinessSelector) {
-        if (!running()) return
+                           offset: Int, size: Int, selector: ReadinessSelector): Boolean {
+        if (!running()) return false
         var flow = flows[client]
         if (flow == null || !flow.channel.isOpen) {
             val family = if (server.address is Inet6Address) StandardProtocolFamily.INET6 else StandardProtocolFamily.INET
@@ -66,12 +67,13 @@ internal class StunBindingForwarder(
                 channel.configureBlocking(false)
                 if (!prepare(channel.socket())) throw IOException("VPN socket protection failed")
                 if (!channel.socket().isBound) {
+                    val port = client.port.takeIf { it >= 1024 } ?: 0
                     try {
-                        // Preserve the game port when Android permits an exclusive bind.
-                        channel.bind(if (client.port >= 1024) InetSocketAddress(client.port) else null)
-                    } catch (_: SocketException) {
-                        // The game or another process owns it. Let Android allocate an unused port.
-                        channel.bind(null)
+                        channel.bind(bindAddress(family, port))
+                    } catch (e: BindException) {
+                        if (port == 0) throw e
+                        // The game can own this port. Keep one OS-selected port across servers.
+                        channel.bind(bindAddress(family, 0))
                     }
                 }
                 flow = Flow(client, channel)
@@ -89,6 +91,7 @@ internal class StunBindingForwarder(
             }
         }
         flow.send(server, data, offset, size)
+        return true
     }
 
     @Synchronized override fun close() {
@@ -97,6 +100,12 @@ internal class StunBindingForwarder(
     }
 
     companion object {
+        // Android's InetSocketAddress(port) always uses ::, which an INET channel rejects.
+        internal fun bindAddress(family: StandardProtocolFamily, port: Int): InetSocketAddress {
+            val wildcard = InetAddress.getByAddress(ByteArray(if (family == StandardProtocolFamily.INET) 4 else 16))
+            return InetSocketAddress(wildcard, port)
+        }
+
         fun isRequest(data: ByteArray, offset: Int, size: Int): Boolean =
             hasHeader(data, offset, size) && word(data, offset) == 0x0001
 
