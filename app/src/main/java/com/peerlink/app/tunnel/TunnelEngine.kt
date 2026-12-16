@@ -305,6 +305,7 @@ class TunnelEngine(
         },
         running = isRunning::get,
         opened = { keptPort -> AppState.appendLog("[STUN] Real Binding checks share one socket keptGamePort=$keptPort") },
+        onRecovered = { cause -> AppState.appendFileOnly("[STUN-NET] socket_recovered error=$cause") },
     )
 
     private val MTU = 1400

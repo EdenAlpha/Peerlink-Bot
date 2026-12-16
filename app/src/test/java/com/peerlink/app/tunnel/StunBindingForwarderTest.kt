@@ -1,6 +1,10 @@
 package com.peerlink.app.tunnel
 
+import java.io.IOException
 import java.net.DatagramPacket
+import java.net.NoRouteToHostException
+import java.net.PortUnreachableException
+import java.nio.channels.DatagramChannel
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -142,6 +146,162 @@ class StunBindingForwarderTest {
                 StunBindingForwarder({ true }, { true }, { assertTrue(it) }).use { proxy ->
                     proxy.send(client, remote.localSocketAddress as InetSocketAddress, req, 0, req.size, selector)
                     assertEquals(availablePort, received(remote, req).port)
+                }
+            }
+        }
+    }
+
+    @Test fun staleOpenSocketIsReplacedOnceWithoutRestartingTheRoom() {
+        for (ip in listOf("127.0.0.1", "::1")) {
+            val host = InetAddress.getByName(ip)
+            val sockets = mutableListOf<DatagramSocket>()
+            var attempts = 0
+            val recovered = mutableListOf<String>()
+            ReadinessSelector().use { selector ->
+                StunBindingForwarder({ sockets.add(it) }, { true }, {}, onRecovered = recovered::add, write = { channel, bytes, target ->
+                    attempts++
+                    if (channel.socket() === sockets.first()) throw NoRouteToHostException()
+                    channel.send(bytes, target)
+                }).use { proxy ->
+                    DatagramSocket(0, host).use { a ->
+                        DatagramSocket(0, host).use { b ->
+                            val client = InetSocketAddress(host, 53)
+                            var observed: InetSocketAddress? = null
+                            repeat(6) { i ->
+                                val server = if (i < 3) a else b
+                                val request = packet(200 + i)
+                                val frame = ByteArray(28) + request
+                                assertTrue(proxy.send(client, server.localSocketAddress as InetSocketAddress,
+                                    frame, 28, request.size, selector))
+                                val source = received(server, request)
+                                if (observed == null) observed = source
+                                assertEquals(observed, source)
+                            }
+                            assertEquals(7, attempts)
+                            assertEquals(listOf("NoRouteToHostException"), recovered)
+                            assertEquals(2, sockets.size)
+                            assertTrue(sockets.first().isClosed)
+                        }
+                    }
+                }
+                assertTrue(sockets.all { it.isClosed })
+            }
+        }
+    }
+
+    @Test fun persistentFailureIsBoundedAndCannotPoisonTheNextCheck() {
+        val channels = mutableListOf<DatagramChannel>()
+        ReadinessSelector().use { selector ->
+            StunBindingForwarder({ true }, { true }, {}, write = { channel, _, _ ->
+                channels.add(channel)
+                throw NoRouteToHostException()
+            }).use { proxy ->
+                val client = InetSocketAddress(loopback, 53)
+                val server = InetSocketAddress(loopback, 55555)
+                repeat(2) { i ->
+                    try {
+                        proxy.send(client, server, packet(i), 0, 20, selector)
+                        fail("a failed write must not be reported as sent")
+                    } catch (_: NoRouteToHostException) { }
+                    assertEquals(2 * (i + 1), channels.distinct().size)
+                    assertTrue(channels.none { it.isOpen })
+                }
+            }
+        }
+    }
+
+    @Test fun shutdownServerRejectionAndFailedProtectionNeverCauseExtraTraffic() {
+        for (condition in listOf("stop", "unreachable", "denied")) {
+            val sockets = mutableListOf<DatagramSocket>()
+            var active = true
+            var writes = 0
+            ReadinessSelector().use { selector ->
+                StunBindingForwarder({
+                    sockets.add(it)
+                    condition != "denied" || sockets.size == 1
+                }, { active }, {}, onRecovered = { fail("false recovery") }, write = { _, _, _ ->
+                    writes++
+                    if (condition == "stop") active = false
+                    if (condition == "unreachable") throw PortUnreachableException()
+                    throw NoRouteToHostException()
+                }).use { proxy ->
+                    try {
+                        proxy.send(InetSocketAddress(loopback, 53), InetSocketAddress(loopback, 55555),
+                            packet(1), 0, 20, selector)
+                        fail("failed write")
+                    } catch (_: IOException) { }
+                    assertEquals(1, writes)
+                    assertEquals(if (condition == "denied") 2 else 1, sockets.size)
+                }
+                assertTrue(sockets.all { it.isClosed })
+            }
+        }
+    }
+
+    @Test fun anotherPendingCheckKeepsItsReplySocketOnALaterError() {
+        var writes = 0
+        val sockets = mutableListOf<DatagramSocket>()
+        ReadinessSelector().use { selector ->
+            StunBindingForwarder({ sockets.add(it) }, { true }, {}, write = { channel, bytes, server ->
+                if (++writes == 2) throw NoRouteToHostException()
+                channel.send(bytes, server)
+            }).use { proxy ->
+                DatagramSocket(0, loopback).use { server ->
+                    val client = InetSocketAddress(loopback, 53)
+                    val target = server.localSocketAddress as InetSocketAddress
+                    proxy.send(client, target, packet(1), 0, 20, selector)
+                    val first = received(server, packet(1))
+                    try {
+                        proxy.send(client, target, packet(2), 0, 20, selector)
+                        fail("failed second request")
+                    } catch (_: NoRouteToHostException) { }
+                    assertEquals(1, sockets.size)
+                    assertFalse(sockets.single().isClosed)
+                    proxy.send(client, target, packet(3), 0, 20, selector)
+                    assertEquals(first, received(server, packet(3)))
+                    assertEquals(3, writes)
+                }
+            }
+        }
+    }
+
+    @Test fun genuineRepliesFromNewAddressesFollowTheOriginalRequest() {
+        val other = InetAddress.getByName("127.0.0.2")
+        val client = InetSocketAddress(loopback, 53)
+        ReadinessSelector().use { selector ->
+            var outbound: DatagramChannel? = null
+            StunBindingForwarder({ true }, { true }, {}, write = { channel, bytes, target ->
+                outbound = channel
+                channel.send(bytes, target)
+            }).use { proxy ->
+                DatagramSocket(0, loopback).use { a ->
+                    DatagramSocket(0, other).use { b ->
+                        val from = a.localSocketAddress as InetSocketAddress
+                        val alternate = b.localSocketAddress as InetSocketAddress
+                        val request = packet(400, change = 6)
+                        proxy.send(client, from, request, 0, request.size, selector)
+                        val seen = received(a, request)
+                        val response = packet(400, type = 0x0101)
+                        b.send(DatagramPacket(response, response.size, seen))
+                        val timer = java.util.Timer(true)
+                        timer.schedule(object : java.util.TimerTask() {
+                            override fun run() { selector.wakeup() }
+                        }, 1600)
+                        val deadline = System.nanoTime() + 1_500_000_000L
+                        try {
+                            while (selector.select() <= 0) check(System.nanoTime() < deadline)
+                            val flow = selector.selectedKeys().single().attachment() as StunBindingForwarder.Flow
+                            val data = ByteBuffer.allocate(128)
+                            val actual = flow.channel.receive(data)
+                            assertSame(outbound, flow.channel)
+                            assertEquals(alternate, actual)
+                            assertFalse(flow.accepts(alternate, packet(500, type = 0x0101)))
+                            assertTrue(flow.accepts(alternate, data.array().copyOf(data.position())))
+                            assertFalse(flow.accepts(alternate, response))
+                        } finally {
+                            timer.cancel()
+                        }
+                    }
                 }
             }
         }

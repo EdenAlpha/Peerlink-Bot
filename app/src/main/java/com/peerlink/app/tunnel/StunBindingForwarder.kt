@@ -7,8 +7,12 @@ import java.net.DatagramSocket
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.PortUnreachableException
+import java.net.SocketException
 import java.net.StandardProtocolFamily
 import java.nio.ByteBuffer
+import java.nio.channels.ClosedByInterruptException
+import java.nio.channels.ClosedChannelException
 import java.nio.channels.DatagramChannel
 import java.nio.channels.SelectionKey
 import java.util.concurrent.TimeUnit
@@ -18,6 +22,9 @@ internal class StunBindingForwarder(
     private val prepare: (DatagramSocket) -> Boolean,
     private val running: () -> Boolean,
     private val opened: (Boolean) -> Unit,
+    private val onRecovered: (String) -> Unit = {},
+    private val write: (DatagramChannel, ByteBuffer, InetSocketAddress) -> Int =
+        { socket, data, peer -> socket.send(data, peer) },
 ) : Closeable {
     private val flows = LinkedHashMap<InetSocketAddress, Flow>(8, 0.75f, true)
 
@@ -26,17 +33,23 @@ internal class StunBindingForwarder(
                                    val changes: Int, val expires: Long)
         private val requests = ArrayDeque<Request>()
 
-        @Synchronized fun send(server: InetSocketAddress, data: ByteArray, offset: Int, size: Int) {
+        @Synchronized fun send(server: InetSocketAddress, data: ByteArray, offset: Int, size: Int,
+                               write: (DatagramChannel, ByteBuffer, InetSocketAddress) -> Int) {
             val now = System.nanoTime()
             while (requests.isNotEmpty() && requests.first().expires - now <= 0) requests.removeFirst()
             val transaction = transactionId(data, offset)
             val changes = changeRequest(data, offset, size)
-            if (channel.send(ByteBuffer.wrap(data, offset, size), server) != size) {
+            if (write(channel, ByteBuffer.wrap(data, offset, size), server) != size) {
                 throw IOException("Could not send STUN Binding request")
             }
             requests.removeAll { it.transaction == transaction && it.server == server }
             if (requests.size == 64) requests.removeFirst()
             requests.addLast(Request(transaction, server, changes, now + TimeUnit.SECONDS.toNanos(45)))
+        }
+
+        @Synchronized fun hasPendingReplies(): Boolean {
+            val now = System.nanoTime()
+            return requests.any { it.expires - now > 0 }
         }
 
         /** Accept only a matching outstanding transaction and its permitted reply origin. */
@@ -59,6 +72,41 @@ internal class StunBindingForwarder(
     @Synchronized fun send(client: InetSocketAddress, server: InetSocketAddress, data: ByteArray,
                            offset: Int, size: Int, selector: ReadinessSelector): Boolean {
         if (!running()) return false
+        val flow = socketFor(client, server, selector)
+        if (!running()) return false
+        try {
+            flow.send(server, data, offset, size, write)
+            return true
+        } catch (error: IOException) {
+            // A dead network can leave its UDP channel open. Only replace it after a
+            // failed local write, never on a timeout or after a successful handoff.
+            if (error is PortUnreachableException || error is ClosedByInterruptException ||
+                (error !is SocketException && error !is ClosedChannelException) ||
+                !running() || Thread.currentThread().isInterrupted ||
+                (flow.channel.isOpen && flow.hasPendingReplies())) throw error
+            discard(flow, selector)
+            if (!running()) return false
+            // Re-evaluate the active network and require VPN protection again.
+            val replacement = socketFor(client, server, selector)
+            if (!running()) return false
+            try {
+                replacement.send(server, data, offset, size, write)
+            } catch (again: IOException) {
+                discard(replacement, selector)
+                throw again
+            }
+            onRecovered(error.javaClass.simpleName)
+            return true
+        }
+    }
+
+    private fun discard(flow: Flow, selector: ReadinessSelector) {
+        flows.remove(flow.client)
+        runCatching { flow.channel.close() }
+        selector.wakeup()
+    }
+
+    private fun socketFor(client: InetSocketAddress, server: InetSocketAddress, selector: ReadinessSelector): Flow {
         var flow = flows[client]
         if (flow == null || !flow.channel.isOpen) {
             val family = if (server.address is Inet6Address) StandardProtocolFamily.INET6 else StandardProtocolFamily.INET
@@ -90,8 +138,7 @@ internal class StunBindingForwarder(
                 throw e
             }
         }
-        flow.send(server, data, offset, size)
-        return true
+        return flow
     }
 
     @Synchronized override fun close() {
