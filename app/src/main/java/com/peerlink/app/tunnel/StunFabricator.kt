@@ -4,13 +4,13 @@ import com.peerlink.app.core.AppState
 
 /**
  * STUN responses for explicitly supported eFootball server profiles.
- * Unknown profiles, unsupported attributes and native IPv6 server addresses
- * return null so the caller can preserve normal Internet passthrough.
+ * The normal peer VPN only uses its existing profiles. Same-device rooms
+ * can also supply a private per-VPN discovery service.
  */
 object StunFabricator {
 
     // A separate, explicitly local profile for the private bot's discovery.
-    // Public game interception still accepts only the capture-backed profiles.
+    // The SDK's loopback listeners are independent of game-side room aliases.
     internal val LOCAL_BOT_SERVERS = listOf("127.0.0.80", "127.0.0.81", "127.0.0.82")
     private val LOCAL_BOT_CLUSTER = ServerCluster("127.0.0.80", "127.0.0.81", "127.0.0.82")
     internal data class LocalBindingReply(
@@ -150,7 +150,8 @@ object StunFabricator {
         rawDataLength: Int = rawData.size,
         fabricatedIp: String,
         fabricatedPort: Int,
-        vpnAddress: String
+        vpnAddress: String,
+        room: RoomDiscovery? = null,
     ): ByteArray? {
         try {
             val udpPayloadOffset = originalPacket.udpPayloadOffset
@@ -164,7 +165,14 @@ object StunFabricator {
             val parsed = parseStunRequest(rawData, udpPayloadOffset, udpPayloadLength) ?: return null
             
             val requestType = classifyRequest(parsed)
-            val cluster = getCluster(originalPacket.destIp) ?: run {
+            val cluster = getCluster(originalPacket.destIp)?.takeIf {
+                room == null || originalPacket.destPort == it.primaryPort || originalPacket.destPort == it.alternatePort
+            } ?: run {
+                if (room != null) {
+                    if (originalPacket.sourceIp != vpnAddress) return null
+                    return roomResponse(room, parsed, originalPacket.destIpBytes, originalPacket.destPort,
+                        originalPacket.sourceIpBytes, originalPacket.sourcePort, fabricatedIp)
+                }
                 AppState.appendLog("[STUN] No verified server profile for ${originalPacket.destIp}; using normal Internet path")
                 return null
             }
@@ -247,7 +255,8 @@ object StunFabricator {
         ipv6Packet: ByteArray,
         length: Int,
         fabricatedIpv4: String,
-        fabricatedPort: Int
+        fabricatedPort: Int,
+        room: RoomDiscovery? = null,
     ): ByteArray? {
         try {
             if (!isIpv6Stun(ipv6Packet, length)) return null
@@ -263,14 +272,12 @@ object StunFabricator {
             System.arraycopy(ipv6Packet, 8, clientAddr, 0, 16)
             System.arraycopy(ipv6Packet, 24, serverAddr, 0, 16)
 
-            // Do not claim a reply came from an unrelated IPv4 server when
-            // the actual destination was a native IPv6 address. No verified
-            // native IPv6 server profiles are bundled yet.
-            if (!(0 until 10).all { serverAddr[it] == 0.toByte() } ||
-                serverAddr[10] != 0xFF.toByte() || serverAddr[11] != 0xFF.toByte()) return null
+            val mapped = (0 until 10).all { serverAddr[it] == 0.toByte() } &&
+                serverAddr[10] == (-1).toByte() && serverAddr[11] == (-1).toByte()
+            if (!mapped && room == null) return null
             val serverIpv4 = (12..15).joinToString(".") { (serverAddr[it].toInt() and 255).toString() }
-            val cluster = getCluster(serverIpv4) ?: return null
-            
+            val cluster = if (mapped) getCluster(serverIpv4) else null
+
             // Extract ports from UDP header (starts at byte 40)
             val srcPort = ((ipv6Packet[40].toInt() and 255) shl 8) or (ipv6Packet[41].toInt() and 255)
             val dstPort = ((ipv6Packet[42].toInt() and 255) shl 8) or (ipv6Packet[43].toInt() and 255)
@@ -286,6 +293,9 @@ object StunFabricator {
                 ?: return null
             
             val requestType = classifyRequest(parsed)
+            if (cluster == null || (room != null && dstPort != cluster.primaryPort && dstPort != cluster.alternatePort)) {
+                return roomResponse(room ?: return null, parsed, serverAddr, dstPort, clientAddr, srcPort, fabricatedIpv4)
+            }
             if (dstPort != cluster.primaryPort && dstPort != cluster.alternatePort) return null
             
             val responseSource = determineResponseSource(
@@ -453,6 +463,28 @@ object StunFabricator {
         return ResponseSource(sourceIp, sourcePort, sourceIp, sourcePort, partnerIp, partnerPort)
     }
     
+    // A same-phone room has a private address space. Terminate its Binding
+    // exchange in process. Only the VPN client receives the resulting datagram.
+    private fun roomResponse(room: RoomDiscovery, request: ParsedStunRequest,
+                             destination: ByteArray, port: Int, client: ByteArray,
+                             clientPort: Int, mappedIp: String): ByteArray? {
+        if (!room.owns(client) || clientPort !in 1..65535 || !room.discoveryPort(port)) return null
+        val pair = room.resolve(destination) ?: return null
+        val other = if (destination.contentEquals(pair.alternate)) pair.primary else pair.alternate
+        val otherPort = port xor 1
+        val origin = if (request.changeFlags and 4 != 0) other else destination
+        val originPort = if (request.changeFlags and 2 != 0) otherPort else port
+        val replyPort = responseDestinationPort(request, clientPort)
+        val response = encodeResponse(request.transactionId, ipToBytes(mappedIp), clientPort,
+            origin, originPort, other, otherPort, if (request.hasKonamiExt) pair.third4 else null)
+        val v6 = client.size == 16
+        val reply = if (v6) buildIpv6UdpPacket(origin, client, originPort, replyPort, response)
+            else buildUdpIpPacket(origin, client, originPort, replyPort, response)
+        AppState.appendLog("[ROOM-DISCOVERY] local STUN[${getTypeName(classifyRequest(request))}] " +
+            "ipv=${if (v6) 6 else 4} alternate=${origin !== destination} followUp=${room.isAlias(destination)}")
+        return reply
+    }
+
     // ==================== RESPONSE BUILDING (SHARED IPv4/IPv6) ====================
     
     private fun buildStunResponse(
@@ -464,19 +496,25 @@ object StunFabricator {
         includeKonamiExt: Boolean,
         ipv6Transport: Boolean = false
     ): ByteArray {
+        val origin = ipToBytes(responseSource.responseOriginIp)
+        val other = ipToBytes(responseSource.otherAddressIp)
+        return encodeResponse(transactionId, fabricatedIp, fabricatedPort,
+            if (ipv6Transport) ipv4MappedAddress(origin) else origin, responseSource.responseOriginPort,
+            if (ipv6Transport) ipv4MappedAddress(other) else other, responseSource.otherAddressPort,
+            if (includeKonamiExt) cluster.thirdServer else null)
+    }
+
+    private fun encodeResponse(transactionId: ByteArray, fabricatedIp: ByteArray, fabricatedPort: Int,
+                               origin: ByteArray, originPort: Int, other: ByteArray, otherPort: Int,
+                               third: String?): ByteArray {
         val attributes = mutableListOf<ByteArray>()
-        
         attributes.add(buildXorMappedAddress(fabricatedIp, fabricatedPort))
         attributes.add(buildSoftware())
         attributes.add(buildMappedAddress(fabricatedIp, fabricatedPort))
-        val origin = ipToBytes(responseSource.responseOriginIp)
-        val other = ipToBytes(responseSource.otherAddressIp)
-        attributes.add(buildAddressAttr(0x802B, if (ipv6Transport) ipv4MappedAddress(origin) else origin, responseSource.responseOriginPort))
-        attributes.add(buildAddressAttr(0x802C, if (ipv6Transport) ipv4MappedAddress(other) else other, responseSource.otherAddressPort))
-        if (includeKonamiExt) {
-            attributes.add(buildKonamiExtension(ipToBytes(cluster.thirdServer)))
-        }
-        
+        attributes.add(buildAddressAttr(0x802B, origin, originPort))
+        attributes.add(buildAddressAttr(0x802C, other, otherPort))
+        if (third != null) attributes.add(buildKonamiExtension(ipToBytes(third)))
+
         var attrLength = attributes.sumOf { it.size }
         val totalAttrLength = attrLength + 8
         

@@ -15,6 +15,7 @@ class PassthroughBridgeEngine(
     protectDatagramSocket: (DatagramSocket) -> Boolean,
     protectTcpSocket: (Socket) -> Boolean,
     recordPassthrough: Boolean = true,
+    roomDiscovery: RoomDiscovery? = null,
 ) {
     private val engine = TunnelEngine(
         context = context,
@@ -23,6 +24,7 @@ class PassthroughBridgeEngine(
         protectTcpSocket = protectTcpSocket,
         bridgeMode = true,
         recordPassthrough = recordPassthrough,
+        roomDiscovery = roomDiscovery,
     )
 
     fun start() {

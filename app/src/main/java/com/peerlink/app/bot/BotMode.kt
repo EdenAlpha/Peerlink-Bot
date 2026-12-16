@@ -27,8 +27,8 @@ import com.peerlink.app.network.LanPathResolver
  *    peer-mode-only requirements; their absence was the 2026-10-15
  *    "Peer LAN IP is not set" failure). The mode marker is persisted so a
  *    process restart (START_STICKY) comes back as a bot-mode session.
- *  - T7 beats run for the bot uid from the app process (outside the per-app
- *    VPN), so Konami STUN sees the bot alive.
+ *  - Standard private rooms keep STUN local. Only an explicit phone-network
+ *    retry uses the legacy standalone heartbeat.
  *
  * Peer mode is untouched: it keeps computing the pair from both phones' LANs
  * and nothing here runs unless a room is created in bot mode.
@@ -107,7 +107,7 @@ object BotMode {
             .putLong("uid", uid)
             .putBoolean(ROOM_PHONE_NETWORK, phoneNetwork)
             .apply()
-        startBeats(uid)
+        configureBeats(uid, phoneNetwork)
         // BotRoomService prepares the separate engine before opening a room.
         // Never race a second loader against the first session's handshake.
     }
@@ -126,12 +126,18 @@ object BotMode {
         ensurePair()
         active = true
         val uid = p.getLong("uid", 0L)
-        if (uid != 0L) startBeats(uid)
+        if (uid != 0L) configureBeats(uid, p.getBoolean(ROOM_PHONE_NETWORK, false))
     }
 
-    /** Start (or keep) the bot's T7 beats for [uid]. Idempotent. */
+    /** The SDK already talks to a local responder in a standard bot room.
+     * The optional phone-network action is the only external discovery mode. */
     @Synchronized
-    fun startBeats(uid: Long) {
+    private fun configureBeats(uid: Long, phoneNetwork: Boolean) {
+        if (!phoneNetwork) {
+            keepalive?.stop()
+            keepalive = null
+            return
+        }
         if (keepalive != null) return
         val k = T7Keepalive(listOf(uid.toString()), BOT_LOCAL_PORT)
         k.start()

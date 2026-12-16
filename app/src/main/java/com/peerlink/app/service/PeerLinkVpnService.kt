@@ -32,6 +32,7 @@ import com.peerlink.app.tunnel.NativeBackendConfig
 import com.peerlink.app.tunnel.NativeBackendStats
 import com.peerlink.app.tunnel.NativePeerLinkBackend
 import com.peerlink.app.tunnel.RawCaptureStats
+import com.peerlink.app.tunnel.RoomDiscovery
 import com.peerlink.app.tunnel.PassthroughBridgeEngine
 import com.peerlink.app.ui.MainActivity
 import java.io.File
@@ -734,15 +735,12 @@ class PeerLinkVpnService : VpnService() {
                 .setSession("LanLink")
                 .setMtu(1400)
                 .setBlocking(true)
-                .allowBypass()
+            if (phoneNetwork) builder.allowBypass()
             BotRoomVpnRoutes.configure(builder, BotMode.BOT_FAB_IP, phoneNetwork)
-            try {
-                builder.addAllowedApplication(EFOOTBALL_PACKAGE)
-                AppState.appendLog("[VPN-START ] Per-app VPN: $EFOOTBALL_PACKAGE only")
-            } catch (e: Exception) {
-                if (phoneNetwork) throw e
-                AppState.appendLog("[VPN-START ] eFootball not installed - capturing all traffic")
-            }
+            // Private discovery is only for the game. Do not broaden a failed
+            // package selection into a whole-device VPN.
+            builder.addAllowedApplication(EFOOTBALL_PACKAGE)
+            AppState.appendLog("[VPN-START ] Per-app VPN: $EFOOTBALL_PACKAGE only")
 
             val iface = builder.establish()
             if (iface == null) {
@@ -786,6 +784,10 @@ class PeerLinkVpnService : VpnService() {
                 localInterfaceIndex = 0,
                 rawCapturePath = lastRawCapturePath,
             )
+            val roomDiscovery = if (phoneNetwork) null else checkNotNull(
+                RoomDiscovery.forBot(backendConfig, gameOnly = true)
+            ) { "The private discovery service needs a local bot connection" }
+            AppState.appendLog("[ROOM-DISCOVERY] gameOnly=true local=${roomDiscovery != null}")
             nativeBackend = NativePeerLinkBackend(
                 config = backendConfig,
                 callbacks = object : NativePeerLinkBackend.Callbacks {
@@ -794,6 +796,7 @@ class PeerLinkVpnService : VpnService() {
                     }
 
                     override fun fabricateStunResponse(packet: ByteArray, length: Int): ByteArray? {
+                        if (roomDiscovery != null) return roomDiscovery.reply(packet, length)
                         return NativePeerLinkBackend.fabricateStunWithExistingLogic(
                             config = backendConfig,
                             packet = packet,
@@ -842,6 +845,7 @@ class PeerLinkVpnService : VpnService() {
                 vpnInterface = bridgePfd,
                 protectDatagramSocket = { socket -> protect(socket) },
                 protectTcpSocket = { socket -> protect(socket) },
+                roomDiscovery = roomDiscovery,
                 recordPassthrough = BotHeapRecording.enabledForRooms(this),
             )
             passthroughBridgeEngine?.start()

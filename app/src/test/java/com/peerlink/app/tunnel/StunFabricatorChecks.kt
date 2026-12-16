@@ -159,5 +159,87 @@ object StunFabricatorChecks {
         println("PASS STUN regression matrix: $assertions assertions")
     }
 
-    @JvmStatic fun main(args: Array<String>) { verifyAll() }
+
+    fun verifyPrivateRoom() {
+        assertions = 0
+        val config = NativeBackendConfig("127.0.0.1", 55001, "203.0.113.1", "203.0.113.2", "127.0.0.1", 0)
+        fun room() = checkNotNull(RoomDiscovery.forBot(config, true))
+        val active = room()
+        expect(RoomDiscovery.forBot(config, false) == null, "requires game-only VPN")
+        expect(RoomDiscovery.forBot(config.copy(peerLanIp="192.0.2.40"), true) == null, "no ordinary peer")
+        expect(RoomDiscovery.forBot(config.copy(localInterfaceIndex=4), true) == null, "no underlay interface")
+        expect(RoomDiscovery.forBot(config.copy(peerPort=0), true) == null, "no missing peer")
+        fun bytesToIp(b: ByteArray) = b.joinToString(".") { (it.toInt() and 255).toString() }
+        fun answer(raw: ByteArray) = checkNotNull(active.reply(raw,raw.size)) { "missing private response" }
+        val initial = request(attr(0xf000, ByteArray(0)))
+        val server = "192.0.2.123"
+        val first = packet(initial, server)
+        expect(reply(first) == null, "unknown destination still uses normal peer policy")
+        val firstReply = answer(first)
+        val attrs = attributes(firstReply,28)
+        val second = attrs.getValue(0x802c).copyOfRange(4,8)
+        val third = attrs.getValue(0xf000).copyOfRange(12,16)
+        expect(active.isAlias(second) && active.isAlias(third) && !second.contentEquals(third), "in-room alternates")
+        expect(firstReply.contentEquals(answer(first)), "stable duplicate")
+        val secondPacket = packet(request(),bytesToIp(second),3479)
+        address(attributes(answer(secondPacket),28).getValue(0x802c),ip(server),3478)
+        address(attributes(answer(packet(request(),bytesToIp(third))),28).getValue(0x802c),second,3479)
+        expect(room().reply(secondPacket, secondPacket.size)==null, "another room cannot use a stale alias")
+        val otherReply = answer(packet(initial, "198.51.100.24"))
+        expect(!attributes(otherReply,28).getValue(0x802c).contentEquals(attrs.getValue(0x802c)), "per-endpoint pairing")
+        expect(answer(first).contentEquals(firstReply), "interleaving preserves the first pair")
+        val known = packet(initial)
+        expect(answer(known).contentEquals(reply(known)), "known server remains byte-identical")
+        val shapes = listOf(initial, request(portAttr(60321)), request(), request(intAttr(3,6)),
+            request(intAttr(3,4)), request(intAttr(3,2)), request(attr(0x9090,ByteArray(24))))
+        for (port in 3478..3481) for ((idx,body) in shapes.withIndex()) {
+            val raw = packet(body,server,port)
+            expect(active.handles(raw,28,body.size,ip(server),port), "local check")
+            val result = answer(raw)
+            val expected = if (idx in 3..4) second else ip(server)
+            val originPort = if (idx == 3 || idx == 5) port xor 1 else port
+            expect(result.copyOfRange(12,16).contentEquals(expected), "reply origin")
+            expect(result.copyOfRange(16,20).contentEquals(ip("10.0.0.2")), "only the original local game")
+            expect(u16(result,20)==originPort && u16(result,22)==if (idx==1) 60321 else 56008,"ports")
+            expect(result.copyOfRange(36,48).contentEquals(body.copyOfRange(8,20)), "transaction")
+            expect(sum(result,0,20)==65535, "checksum")
+            val pseudo = result.copyOfRange(12,20) + byteArrayOf(0,17) + result.copyOfRange(24,26)
+            expect(sum(pseudo + result.copyOfRange(20,result.size))==65535, "UDP checksum")
+            val responseAttrs=attributes(result,28)
+            address(responseAttrs.getValue(0x802b),expected,originPort)
+            address(responseAttrs.getValue(0x802c),second,port xor 1)
+        }
+        val unsupported = packet(request(attr(6,ByteArray(4))),server)
+        expect(active.handles(unsupported,28,unsupported.size-28,ip(server),3478), "unsupported check stays local")
+        expect(active.reply(unsupported,unsupported.size)==null, "unsupported attribute gets no success")
+        val malformed=first.copyOf().apply { this[31]=1 }
+        expect(active.handles(malformed,28,malformed.size-28,ip(server),3478), "invalid length stays local")
+        expect(active.reply(malformed,malformed.size)==null,"invalid check gets no success")
+        expect(active.reply(first.copyOf().apply { this[15]=3 },first.size)==null,"wrong client")
+        expect(!active.handles(ByteArray(32),0,32,ip(server),3478),"ordinary UDP")
+        expect(!active.handles(request().apply { this[1]=3 },0,20,ip(server),3478),"unrelated method")
+        expect(active.handles(ByteArray(32),0,32,second,3478),"aliases never leave VPN")
+        val client6=ByteArray(16).apply { this[0]=0xfd.toByte();this[15]=2 }
+        fun ipv6(destination:ByteArray,body:ByteArray,port:Int=3478) = ByteArray(48+body.size).also {
+            it[0]=0x60;it[6]=17;it[7]=64;w16(it,4,it.size-40);client6.copyInto(it,8)
+            destination.copyInto(it,24);w16(it,40,56008);w16(it,42,port);w16(it,44,it.size-40)
+            body.copyInto(it,48)
+        }
+        for (dest in listOf(mapped(server), ByteArray(16).also { it[0]=0x20;it[1]=1;it[2]=13;it[3]=0xb8.toByte();it[15]=5 })) {
+            val base=answer(ipv6(dest,initial))
+            val next=attributes(base,48).getValue(0x802c).copyOfRange(4,20)
+            expect(active.isAlias(next), "IPv6 alternate stays in the room")
+            val changed=answer(ipv6(dest,request(intAttr(3,6),portAttr(61000))))
+            address(attributes(changed,48).getValue(0x802b),next,3479,2)
+            expect(changed.copyOfRange(8,24).contentEquals(next) && u16(changed,42)==61000,"IPv6 alternate")
+            expect(changed.copyOfRange(24,40).contentEquals(client6),"IPv6 client")
+            val pseudo=changed.copyOfRange(8,40)+ByteArray(8).also { w32(it,0,(changed.size-40).toLong());it[7]=17 }
+            expect(sum(pseudo+changed.copyOfRange(40,changed.size))==65535,"IPv6 checksum")
+            val reverse = answer(ipv6(next,request(intAttr(3,6)),3479))
+            address(attributes(reverse,48).getValue(0x802b),dest,3478,2)
+        }
+        println("PASS private room discovery: $assertions assertions")
+    }
+
+    @JvmStatic fun main(args: Array<String>) { verifyAll(); verifyPrivateRoom() }
 }

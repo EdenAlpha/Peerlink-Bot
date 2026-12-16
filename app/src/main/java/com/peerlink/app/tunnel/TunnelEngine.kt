@@ -49,6 +49,7 @@ class TunnelEngine(
     private val protectTcpSocket: (Socket) -> Boolean,
     private val bridgeMode: Boolean = false,
     private val recordPassthrough: Boolean = true,
+    private val roomDiscovery: RoomDiscovery? = null,
 ) {
 
     // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
@@ -2867,6 +2868,7 @@ fun exactWifiUdpNetwork(): android.net.Network? {
             val payloadLen = length - payloadStart
             if (payloadLen <= 0) { AppState.passedThrough.incrementAndGet(); return }
             
+            if (roomDiscovery != null && handleRoomDiscovery(buffer, length, payloadStart, payloadLen, destAddr, destPort)) return
             val inet6Addr = Inet6Address.getByAddress(destAddr)
             if (bridgeMode && BotMode.active && inet6Addr is Inet6Address &&
                 StunBindingForwarder.isRequest(buffer, payloadStart, payloadLen)) {
@@ -3216,6 +3218,8 @@ fun exactWifiUdpNetwork(): android.net.Network? {
                 val payloadOffset = qp.headerLength + 8
                 val payloadLength = qp.totalLength - payloadOffset
                 if (payloadLength <= 0 || payloadOffset + payloadLength > qp.length) continue
+                if (roomDiscovery != null && handleRoomDiscovery(qp.data, qp.length, payloadOffset,
+                        payloadLength, qp.destIpBytes, destPort)) continue
                 if (bridgeMode && BotMode.active && StunBindingForwarder.isRequest(qp.data, payloadOffset, payloadLength)) {
                     forwardBinding(InetSocketAddress(InetAddress.getByAddress(qp.sourceIpBytes), srcPort),
                         InetSocketAddress(InetAddress.getByAddress(qp.destIpBytes), destPort),
@@ -3253,6 +3257,18 @@ fun exactWifiUdpNetwork(): android.net.Network? {
                 udpTcpPacketPool.release(qp)
             }
         }
+    }
+
+    // The native backend hands unhandled datagrams to this bridge. A rejected
+    // discovery packet must never fall through to a protected internet socket.
+    private fun handleRoomDiscovery(data: ByteArray, length: Int, offset: Int, size: Int,
+                                    destination: ByteArray, port: Int): Boolean {
+        val room = roomDiscovery ?: return false
+        if (!room.handles(data, offset, size, destination, port)) return false
+        val response = room.reply(data, length)
+        if (response != null) offerToDevice(response, response.size, "ROOM-DISCOVERY")
+        else AppState.appendFileOnly("[ROOM-DISCOVERY] unsupported local check discarded")
+        return true
     }
 
     private fun forwardBinding(client: InetSocketAddress, server: InetSocketAddress, data: ByteArray,
