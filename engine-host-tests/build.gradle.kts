@@ -12,6 +12,7 @@ val hostFiles = tasks.register<Sync>("prepareHostFiles") {
         include("com/peerlink/app/bot/GameResourceImportProvider.java")
         include("com/peerlink/app/bot/EngineProcessExitReports.java")
         include("com/peerlink/app/bot/EngineNativeCrashTrace.java")
+        include("com/peerlink/app/bot/ProtoFields.java")
     }
     into(layout.buildDirectory.dir("hostFiles"))
 }
