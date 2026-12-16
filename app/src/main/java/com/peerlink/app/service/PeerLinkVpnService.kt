@@ -79,6 +79,16 @@ class PeerLinkVpnService : VpnService() {
         @Volatile
         private var activeServiceRef: WeakReference<PeerLinkVpnService>? = null
 
+        // Android can keep a VpnService bound after Context.stopService().
+        // Explicitly close the old tunnel before a replacement chooses its routes.
+        internal fun closeBotRoomVpn(): kotlinx.coroutines.Deferred<Unit>? {
+            val current = activeServiceRef?.get() ?: return null
+            return current.shutdown.closeRoom {
+                current.startupCancelled.set(true)
+                current.stopVpn(reason = "room_closed")
+            }
+        }
+
         internal fun canUsePhoneNetworkForRoom(): Boolean {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
             return runCatching { activeServiceRef?.get()?.isLockdownEnabled == false }.getOrDefault(false)
@@ -180,8 +190,7 @@ class PeerLinkVpnService : VpnService() {
     private var wifiHighPerformanceLock: android.net.wifi.WifiManager.WifiLock? = null
     private var notificationRefreshExecutor: ScheduledExecutorService? = null
     private val startupExecutor get() = vpnLifecycleExecutor
-    private val cleanupComplete = java.util.concurrent.atomic.AtomicBoolean(false)
-    private val serviceDestroyed = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val shutdown = VpnShutdown()
     private val startupInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
     private val startupCancelled = java.util.concurrent.atomic.AtomicBoolean(false)
     // Callback snapshots are processed in order on the path monitor executor.
@@ -372,6 +381,8 @@ class PeerLinkVpnService : VpnService() {
             // are peer-mode-only requirements (the 2026-10-15 "Peer LAN IP is
             // not set" failure).
             if (BotMode.active) {
+                shutdown.markRoom()
+                if (startupCancelled.get() || stopVpnGuard.get()) return
                 startBotModeVpn()
                 return
             }
@@ -834,6 +845,8 @@ class PeerLinkVpnService : VpnService() {
                 recordPassthrough = BotHeapRecording.enabledForRooms(this),
             )
             passthroughBridgeEngine?.start()
+
+            if (startupCancelled.get() || stopVpnGuard.get()) return
 
             // BOT MODE: when the peer slot binds (the driver arms it on
             // go_match), re-connect the native peer socket -- see the note
@@ -1318,14 +1331,14 @@ class PeerLinkVpnService : VpnService() {
             AppState.closeFileLog()
 
             AppState.sessionStartedElapsedMs.set(0L)
-            cleanupComplete.set(true)
+            shutdown.cleanedUp()
             finishStoppedUiIfReady()
             runCatching { stopSelf() }
         }
     }
 
     private fun finishStoppedUiIfReady() {
-        if (cleanupComplete.get() && serviceDestroyed.get()) {
+        if (shutdown.complete) {
             AppState.sessionPhase.compareAndSet(PeerSessionPhase.STOPPING, PeerSessionPhase.IDLE)
         }
     }
@@ -1520,7 +1533,7 @@ class PeerLinkVpnService : VpnService() {
         AppState.appendLog("[T-STATE   ] VPN service onDestroy")
         if (activeServiceRef?.get() === this) activeServiceRef = null
         startupCancelled.set(true)
-        serviceDestroyed.set(true)
+        shutdown.serviceDestroyed()
         // Preserve recovery preferences for system-driven recreation; explicit
         // Stop already cleared them. Do not discard a queued native cleanup.
         stopVpn(clearSavedSession = false, reason = "vpn_service_onDestroy")

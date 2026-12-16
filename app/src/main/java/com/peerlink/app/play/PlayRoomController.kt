@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.peerlink.app.bot.BotMatchDriver
 import com.peerlink.app.bot.BotHeapRecording
 import com.peerlink.app.bot.BotMatchDiagnostics
@@ -280,6 +282,9 @@ object PlayRoomController {
                     ctx.getSharedPreferences(PeerLinkVpnService.SESSION_STATE_PREFS, Context.MODE_PRIVATE)
                         .edit().clear().commit()
                 }
+                val vpnClosed = withContext(Dispatchers.Main.immediate) {
+                    PeerLinkVpnService.closeBotRoomVpn()
+                }
                 val serviceRunning = PeerBotService.running
                 PeerBotService.stop(ctx)
                 if (!serviceRunning) {
@@ -290,6 +295,7 @@ object PlayRoomController {
                     if (EngineHost.isReady) EngineHost.stop("user_end_session")
                 }
                 val stopped = withTimeoutOrNull(45_000L) {
+                    vpnClosed?.await()
                     while (PeerBotService.running || EngineHost.isReady || !BotMatchDriver.isIdle) delay(100L)
                     true
                 } == true
