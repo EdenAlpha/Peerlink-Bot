@@ -51,6 +51,8 @@ android {
 
 tasks.named("preBuild") { dependsOn(hostFiles, udpTests) }
 
+kotlin { compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
+
 dependencies {
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
