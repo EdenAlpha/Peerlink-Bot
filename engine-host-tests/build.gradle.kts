@@ -44,8 +44,8 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    sourceSets.getByName("main").java.srcDir(hostFiles)
-    sourceSets.getByName("androidTest").java.srcDir(udpTests)
+    sourceSets.getByName("main").java.srcDir(layout.buildDirectory.dir("hostFiles").get().asFile)
+    sourceSets.getByName("androidTest").java.srcDir(layout.buildDirectory.dir("udpTests").get().asFile)
 }
 
 tasks.named("preBuild") { dependsOn(hostFiles, udpTests) }
