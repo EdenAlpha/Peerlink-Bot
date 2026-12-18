@@ -3248,7 +3248,9 @@ void peer_rx_loop(BackendState *state) {
                 state->rx_batch_max_kernel_span_us = 0;
             }
         }
-        drain_peer_tx_timestamps(state);
+        if (state->peer_tx_kernel_timestamp_enabled || (peer_errors & POLLERR) != 0) {
+            drain_peer_tx_timestamps(state);
+        }
         maybe_log_action_summary(env, state, false);
     }
     maybe_log_action_summary(env, state, true);
@@ -3369,8 +3371,9 @@ void keepalive_loop(BackendState *state) {
         if (last_keepalive_ns > 0 && now_ns - last_keepalive_ns > keepalive_interval_ns) {
             send_keepalive(state);
         }
-        // Drain pending TX timestamps periodically (was previously done in peer_rx_loop idle)
-        drain_peer_tx_timestamps(state);
+        // The RX poller always handles real socket errors, including when
+        // diagnostic TX timestamps are switched off.
+        if (state->peer_tx_kernel_timestamp_enabled) drain_peer_tx_timestamps(state);
         maybe_log_action_summary(env, state, false);
     }
     maybe_log_action_summary(env, state, true);
@@ -3395,7 +3398,7 @@ void peer_tx_loop(BackendState *state) {
         }
         while (state->running.load(std::memory_order_acquire)) {
             const uint64_t send_attempt_ns = monotonic_ns();
-            const uint64_t send_attempt_rt_ns = realtime_ns();
+            const uint64_t send_attempt_rt_ns = state->peer_tx_kernel_timestamp_enabled ? realtime_ns() : 0;
             append_tunnel_diag_header(frame, state, job.seq, job.t0_ns, job.s1_ns, send_attempt_ns, job.flow_hash, job.payload.size(), job.tunnel_flags);
             std::memcpy(frame.data() + kTunnelDiagHeaderSize, job.payload.data(), job.payload.size());
             const uint64_t trace_ordinal = record_udp_trace(state,
@@ -3683,18 +3686,18 @@ Java_com_peerlink_app_tunnel_NativePeerLinkBackend_nativeStart(
     state->mtu = mtu > 0 ? mtu : 1400;
     state->sender_id = static_cast<int>(monotonic_ns() & 0x7FFFFFFF);
     state->last_keepalive_sent_ns.store(monotonic_ns(), std::memory_order_release);
-    // Reserve the match-length timing ring without faulting its unused
-    // pages in while the game is loading. Keep the fallback capacities.
-    static const size_t kUdpTraceCapacityFallbacks[] = {
-        kUdpTraceCapacity, 131072, 65536, 32768, 0,
-    };
-    for (const size_t cap : kUdpTraceCapacityFallbacks) {
-        if (cap == 0) break;
-        auto buf = reserve_udp_trace_storage(cap);
-        if (!buf) continue;
-        state->udp_trace_buffer = std::move(buf);
-        state->udp_trace_capacity = cap;
-        break;
+    const std::string raw_capture_path_str = jstring_to_string(env, raw_capture_path);
+    // Packet contents, the long timing ring and TX timestamp notifications
+    // are opt-in. RX timing summaries and peer counters stay available.
+    const bool detailed = !raw_capture_path_str.empty();
+    if (detailed) {
+        for (const size_t cap : {kUdpTraceCapacity, size_t{131072}, size_t{65536}, size_t{32768}}) {
+            auto buf = reserve_udp_trace_storage(cap);
+            if (!buf) continue;
+            state->udp_trace_buffer = std::move(buf);
+            state->udp_trace_capacity = cap;
+            break;
+        }
     }
 
     const std::string peer_lan_ip_str = jstring_to_string(env, peer_lan_ip);
@@ -3703,7 +3706,6 @@ Java_com_peerlink_app_tunnel_NativePeerLinkBackend_nativeStart(
     const std::string vpn_address_str = jstring_to_string(env, vpn_address);
     const std::string vpn_address_ipv6_str = jstring_to_string(env, vpn_address_ipv6);
     const std::string local_lan_ip_str = jstring_to_string(env, local_lan_ip);
-    const std::string raw_capture_path_str = jstring_to_string(env, raw_capture_path);
 
     if (inet_pton(AF_INET, peer_lan_ip_str.c_str(), state->peer_lan_ip.data()) != 1 ||
         inet_pton(AF_INET, my_fabricated_ip_str.c_str(), state->my_fabricated_ip.data()) != 1 ||
@@ -3811,7 +3813,8 @@ Java_com_peerlink_app_tunnel_NativePeerLinkBackend_nativeStart(
                              SOF_TIMESTAMPING_TX_SOFTWARE |
                              SOF_TIMESTAMPING_OPT_ID |
                              SOF_TIMESTAMPING_OPT_TSONLY;
-    state->peer_tx_kernel_timestamp_enabled = (setsockopt(state->peer_fd, SOL_SOCKET, SO_TIMESTAMPING, &tx_timestamp_flags, sizeof(tx_timestamp_flags)) == 0);
+    state->peer_tx_kernel_timestamp_enabled = state->udp_trace_capacity > 0 &&
+        (setsockopt(state->peer_fd, SOL_SOCKET, SO_TIMESTAMPING, &tx_timestamp_flags, sizeof(tx_timestamp_flags)) == 0);
     state->next_peer_tx_timestamp_id = 0u;
     state->pending_tx_timestamps.clear();
     char qos_msg[256];
@@ -3829,7 +3832,7 @@ Java_com_peerlink_app_tunnel_NativePeerLinkBackend_nativeStart(
                     kNativeLogInfo,
                     false,
                     std::string("[WIFI-TRUTH] tx_timestamping=") +
-                        (state->peer_tx_kernel_timestamp_enabled ? "enabled" : "failed") +
+                        (state->peer_tx_kernel_timestamp_enabled ? "enabled" : detailed ? "unavailable" : "off") +
                         " flags=SOFTWARE|TX_SCHED|TX_SOFTWARE|OPT_ID|OPT_TSONLY");
 
     // Source IPv4/interface were locked by the resolver before creating the VPN.
@@ -3886,8 +3889,7 @@ Java_com_peerlink_app_tunnel_NativePeerLinkBackend_nativeStart(
     state->peer_socket_connected.store(true, std::memory_order_release);
 
     // Raw byte capture: start the PCAPNG writer when the JVM supplied a path.
-    // Empty path keeps the previous timing-only behaviour (writer off, bytes
-    // never touch disk, forwarding and metadata continue as before).
+    // Empty path leaves the writer and its queues unallocated.
     const bool capture_ok = start_raw_capture(state, raw_capture_path_str);
 
     jlongArray result = env->NewLongArray(2);

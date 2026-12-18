@@ -17,11 +17,6 @@ import com.peerlink.app.core.AppState
 import com.peerlink.app.core.PeerInfo
 import com.peerlink.app.core.PeerSessionPhase
 import com.peerlink.app.godmode.GodModeManager
-import com.peerlink.app.bot.BotPacketCounts
-import com.peerlink.app.bot.RoomSessionConnection
-import com.peerlink.app.play.RoomState
-import com.peerlink.app.play.BotRoomBackend
-import com.peerlink.app.play.PlayRoomController
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
@@ -108,63 +103,35 @@ class PeerLinkUiTest {
         compose.onNodeWithTag("home-list").assertIsDisplayed()
     }
 
-    @Test fun botPageShowsBothRoomActionsWithoutOpeningAMenu() {
+    @Test fun playPeerLinkIsAPreviewWithAWayBackToWifi() {
         show()
-        compose.onNodeWithText("Play PeerLink", useUnmergedTree = true).performClick()
-        compose.onNodeWithTag("bot-match-page").assertIsDisplayed()
-        compose.onNodeWithTag("bot-create-room").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag("bot-clear-ram").performScrollTo().assertIsDisplayed()
-        compose.onAllNodesWithText("Create room").assertCountEquals(1)
-        screenshot("bot-match")
+        compose.onNodeWithText("Play PeerLink").performClick()
+        compose.onNodeWithText("Coming soon").assertIsDisplayed()
+        compose.onNodeWithTag("bot-create-room").assertDoesNotExist()
+        compose.onNodeWithTag("bot-clear-ram").assertDoesNotExist()
+        compose.onNodeWithText("Create room").assertDoesNotExist()
+        screenshot("coming-soon")
+        compose.onNodeWithTag("back-to-wifi").performScrollTo().performClick()
+        compose.onNodeWithText("Good games.", substring = true).assertIsDisplayed()
     }
 
-    @Test fun roomButtonsRequestTheRightModeAndRespectDataVerification() {
-        val primeActive = androidx.compose.runtime.mutableStateOf(false)
-        val data = androidx.compose.runtime.mutableStateOf(BotDataState())
-        val pack = com.peerlink.app.bot.GameDatabaseUpdate.current
-        val requested = mutableListOf<Boolean>()
-        compose.setContent {
-            PeerLinkTheme {
-                PlayPeerLinkContent(context, RoomState.Idle, primeReady = primeActive.value,
-                    primeActive = primeActive.value, botSession = false, traffic = BotPacketCounts(),
-                    onExportLogs = {}, data = data.value, onCreateRoom = { requested.add(it) })
-            }
+    @Test fun wifiSettingsKeepDetailedCaptureOptional() {
+        val prefs = context.getSharedPreferences("peerlink_prefs", Context.MODE_PRIVATE)
+        val key = com.peerlink.app.godmode.WifiMatchSupport.CAPTURE
+        val previous = prefs.all[key] as? Boolean
+        try {
+            prefs.edit().remove(key).commit()
+            assertEquals(false, com.peerlink.app.godmode.WifiMatchSupport.recordPackets(context))
+            show()
+            compose.onNodeWithContentDescription("Settings").performClick()
+            compose.onNodeWithTag("settings-list").performScrollToNode(hasText("Wi-Fi background protection"))
+            compose.onNodeWithText("Wi-Fi background protection").assertIsDisplayed()
+            compose.onNodeWithTag("settings-list").performScrollToNode(hasText("Detailed packet recording"))
+            compose.onNodeWithText("Detailed packet recording").assertIsDisplayed()
+            screenshot("wifi-settings")
+        } finally {
+            prefs.edit().apply { if (previous == null) remove(key) else putBoolean(key, previous) }.commit()
         }
-        val create = compose.onNodeWithTag("bot-create-room")
-        val clear = compose.onNodeWithTag("bot-clear-ram")
-        create.assertIsDisplayed().performClick()
-        clear.assertIsDisplayed().assertTextEquals("Clear RAM and create room").performClick()
-        compose.runOnIdle { primeActive.value = true }
-        clear.assertIsDisplayed().performClick()
-        compose.runOnIdle {
-            assertEquals(listOf(false, true, true), requested)
-            data.value = BotDataState(busy = "Checking saved data…")
-        }
-        create.assertIsNotEnabled()
-        clear.assertIsNotEnabled()
-        compose.runOnIdle { data.value = BotDataState(invalid = true) }
-        create.assertIsNotEnabled()
-        clear.assertIsNotEnabled()
-        compose.runOnIdle { data.value = BotDataState(pack = pack) }
-        create.assertIsEnabled()
-        clear.assertIsEnabled()
-        compose.onNodeWithTag("bot-match-page").performScrollToNode(hasText("Saved update · ${pack.date}"))
-        compose.onNodeWithTag("bot-match-page").performScrollToNode(hasText("Replace saved update"))
-        compose.onNodeWithText("Replace saved update").assertIsDisplayed()
-    }
-
-    @Test fun recordedRoomRetryPreservesRecordingAndOffersOrdinaryRoom() {
-        val requested = mutableListOf<Boolean>()
-        compose.setContent {
-            PeerLinkTheme {
-                PlayPeerLinkContent(context, RoomState.Failed("Prime did not respond.", clearRamOnRetry = true),
-                    primeReady = true, primeActive = false, botSession = false, traffic = BotPacketCounts(),
-                    onExportLogs = {}, onCreateRoom = { requested.add(it) })
-            }
-        }
-        compose.onNodeWithText("Retry RAM cleanup and create room").performClick()
-        compose.onNodeWithText("Create room without cleanup").performClick()
-        compose.runOnIdle { assertEquals(listOf(true, false), requested) }
     }
 
     @Test fun settingsOpensPrimeSetupAndKeepsCrashLogsReachable() {
@@ -177,138 +144,6 @@ class PeerLinkUiTest {
         compose.onNodeWithTag("settings-list").performScrollToNode(hasText("Crash logs & advanced"))
         compose.onNodeWithText("Crash logs & advanced").performClick()
         compose.onNodeWithText("Crash Logs").performScrollTo().assertIsDisplayed()
-    }
-
-    @Test fun readyBotRoomShowsCodeAndSeparateGameTraffic() {
-        compose.setContent {
-            PeerLinkTheme {
-                Surface(Modifier.fillMaxSize(), color = PL.bg) {
-                PlayPeerLinkContent(context, RoomState.Ready("123456789", "your game joined -- the bot is firing its half",
-                    diagnosticsNote = "Android returned no verified live memory samples for the bot."), primeReady = false, primeActive = false,
-                    botSession = true, traffic = BotPacketCounts(2765, 2774, android.os.SystemClock.elapsedRealtime()),
-                    onExportLogs = {})
-                }
-            }
-        }
-        compose.onNodeWithTag("bot-room-code").assertTextEquals("123456789")
-        compose.onNodeWithText("Your game joined. The bot is getting ready.").assertIsDisplayed()
-        compose.onNodeWithText("Android returned no verified live memory samples for the bot.").assertIsDisplayed()
-        compose.onNodeWithTag("bot-open-game").assertIsDisplayed()
-        screenshot("bot-room-ready")
-        compose.onNodeWithTag("bot-match-page").performScrollToNode(hasTestTag("bot-traffic-card"))
-        compose.onNodeWithText("From your game").assertIsDisplayed()
-        compose.onNodeWithText("Sent to your game").assertIsDisplayed()
-        compose.onNodeWithText(java.text.NumberFormat.getIntegerInstance().format(2765)).assertIsDisplayed()
-        compose.onNodeWithText(java.text.NumberFormat.getIntegerInstance().format(2774)).assertIsDisplayed()
-        screenshot("bot-traffic")
-    }
-
-    @Test fun blockedBotRoomOffersANewRoomInsteadOfSendingThePlayerBackToTheOldCode() {
-        var replaced: String? = null
-        val reason = "eFootball is still holding this room for the previous match."
-        compose.setContent {
-            PeerLinkTheme {
-                Surface(Modifier.fillMaxSize(), color = PL.bg) {
-                    PlayPeerLinkContent(context, RoomState.Ready("123456789", recoveryReason = reason),
-                        false, false, true, BotPacketCounts(), onExportLogs = {},
-                        onReplaceRoom = { replaced = it })
-                }
-            }
-        }
-        compose.onNodeWithText(reason).assertIsDisplayed()
-        compose.onNodeWithTag("bot-open-game").assertDoesNotExist()
-        compose.onNodeWithTag("bot-replace-room").assertTextEquals("Create a new room").performClick()
-        compose.runOnIdle { assertEquals("123456789", replaced) }
-    }
-
-    @Test fun connectionRepliesShowDistinctReasonsAfterReady() {
-        val ready = RoomState.Ready("12345678")
-        val room = mutableStateOf(ready)
-        var replaced: String? = null
-        compose.setContent {
-            PeerLinkTheme {
-                Surface(Modifier.fillMaxSize(), color = PL.bg) {
-                    PlayPeerLinkContent(context, room.value, false, false, true, BotPacketCounts(),
-                        onExportLogs = {}, onReplaceRoom = { replaced = it })
-                }
-            }
-        }
-
-        val incomplete = mapOf("result" to "NOERR")
-        val direct = incomplete + ("game_sycom" to "P2P")
-        val peer = mapOf("user_id" to 2L)
-        var reads = 0
-        fun decision(first: Map<*, *>, next: Map<*, *>) = RoomSessionConnection.await(
-            first, null, { true }, { reads++; next }, { peer }, {}, {}, {},
-        )
-
-        assertTrue(decision(incomplete, direct) is RoomSessionConnection.Direct)
-        assertEquals(1, reads)
-        compose.onNodeWithTag("bot-replace-room").assertDoesNotExist()
-
-        val unknown = decision(incomplete, incomplete) as RoomSessionConnection.Unavailable
-        assertEquals(3, reads)
-        compose.runOnIdle { room.value = ready.copy(recoveryReason = unknown.message, offerPhoneNetwork = unknown.relayAssigned) }
-        compose.onNodeWithText("hasn't confirmed", substring = true).assertIsDisplayed()
-        compose.onNodeWithTag("bot-replace-room").assertTextEquals("Create a new room")
-
-        val assigned = incomplete + mapOf("game_sycom" to "SC",
-            "gamerelay" to mapOf("ip_addr" to "192.0.2.7", "port" to 5000))
-        val relay = decision(assigned, incomplete) as RoomSessionConnection.Unavailable
-        assertEquals(3, reads)
-        compose.runOnIdle { room.value = ready.copy(recoveryReason = relay.message, offerPhoneNetwork = relay.relayAssigned) }
-        compose.onNodeWithText("assigned a relay", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("hasn't confirmed", substring = true).assertDoesNotExist()
-        compose.onNodeWithTag("bot-open-game").assertDoesNotExist()
-        compose.onNodeWithTag("bot-replace-room").assertTextEquals("Retry with phone network").performClick()
-        compose.runOnIdle { assertEquals(ready.number, replaced) }
-    }
-
-    @Test fun failedBotRoomOffersDiagnostics() {
-        var exported = 0
-        compose.setContent {
-            PeerLinkTheme {
-                Surface(Modifier.fillMaxSize(), color = PL.bg) {
-                PlayPeerLinkContent(context, RoomState.Failed("The room could not be reached."), false, false,
-                    false, BotPacketCounts(), onExportLogs = { exported++ })
-                }
-            }
-        }
-        compose.onNodeWithText("Couldn't open the room").assertIsDisplayed()
-        compose.onNodeWithText("Export diagnostics").performClick()
-        compose.runOnIdle { assertEquals(1, exported) }
-        screenshot("bot-error")
-    }
-
-    @OptIn(ExperimentalTestApi::class)
-    @Test fun startupFailureLeavesPreparationAndShowsRetry() {
-        val previous = PlayRoomController.backend
-        val failingBackend = object : BotRoomBackend {
-            override suspend fun createRoom(ctx: Context, allowResourceDownload: Boolean, verifyEngine: ((Int) -> Unit)?,
-                                            onMatchStarting: (() -> Unit)?, phoneNetwork: Boolean): String {
-                error("The graphics-free bot could not start.")
-            }
-        }
-        try {
-            show()
-            compose.onNodeWithText("Play PeerLink", useUnmergedTree = true).performClick()
-            compose.waitUntilAtLeastOneExists(hasTestTag("bot-create-room") and isEnabled(), 5000)
-            // The screen attaches its production service when it enters composition.
-            compose.runOnIdle { PlayRoomController.attach(failingBackend, context) }
-            compose.onNodeWithTag("bot-create-room").performScrollTo().performClick()
-            compose.waitUntil(5000) { PlayRoomController.state.value is RoomState.Failed }
-            compose.onNodeWithText("Couldn't open the room").performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("The graphics-free bot could not start.").performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("Try again").performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("Export diagnostics").performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("Setting things up").assertDoesNotExist()
-            screenshot("bot-startup-failure")
-        } finally {
-            PlayRoomController.backend = previous
-            // No service was started by this deliberately failing backend.
-            PlayRoomController.endSession()
-            compose.waitUntil(5000) { PlayRoomController.state.value is RoomState.Idle }
-        }
     }
 
     @Test fun primeSetupShowsPairingActions() {

@@ -21,7 +21,7 @@ int main() {
         s->sender_id = 123;
         s->peer_tx_kernel_timestamp_enabled = true;
         s->udp_trace_capacity = 64;
-        s->udp_trace_buffer = std::make_unique<UdpTraceEvent[]>(64);
+        s->udp_trace_buffer = reserve_udp_trace_storage(64);
         std::unique_lock<std::mutex> stalled_collector(s->timestamp_mutex);
         std::thread sender([&] { peer_tx_loop(s.get()); });
         for (uint8_t n = 0; n < 32; ++n) {

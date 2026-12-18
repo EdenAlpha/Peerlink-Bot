@@ -21,13 +21,6 @@ import java.util.concurrent.atomic.AtomicReference
 class PeerLinkApp : Application() {
     override fun onCreate() {
         super.onCreate()
-        // The private engine process has no ADB/UI/VPN role. Avoid initializing
-        // those singletons or copying/probing the game twice.
-        val processName = if (android.os.Build.VERSION.SDK_INT >= 28) getProcessName() else ""
-        if (processName.endsWith(":botengine")) {
-            CrashLogger.install(this)
-            return
-        }
         try {
             // Conscrypt MUST be installed first — libadb-android's TLS 1.3 mutual auth
             // silently fails on Android 11+ without it.
@@ -42,23 +35,6 @@ class PeerLinkApp : Application() {
 
         try {
             com.peerlink.app.godmode.GodModeManager.init(this)
-        } catch (_: Throwable) {
-        }
-
-        // Engine bridge, first step -- and the ONLY one that happens on its
-        // own. It finds the game's own engine and fingerprints it (size +
-        // SHA-256), which is what pins every address we hold to the build
-        // actually installed on this phone. It reads the file in 1 MB chunks
-        // and writes nothing, so it costs no meaningful memory and is safe
-        // even if it lands while a match is running.
-        //
-        // It is deliberately NOT triggered from the match path or from bot
-        // mode start. An earlier version did exactly that and ran a 161 MB
-        // copy plus a 161 MB library load during the handshake, which stopped
-        // the bot reaching match. The heavy half (actually loading the
-        // engine) now lives in EngineBridge.loadTest and is never automatic.
-        try {
-            com.peerlink.app.bot.EngineBridge.identifyOnce(this)
         } catch (_: Throwable) {
         }
 

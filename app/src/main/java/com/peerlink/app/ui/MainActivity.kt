@@ -102,7 +102,6 @@ import com.peerlink.app.core.PeerSessionPhase
 import com.peerlink.app.core.AppState
 import com.peerlink.app.discovery.NsdDiscovery
 import com.peerlink.app.godmode.GodModeManager
-import com.peerlink.app.service.PeerBotService
 import com.peerlink.app.service.PeerLinkVpnService
 import com.peerlink.app.tunnel.PassthroughRecorder
 import com.peerlink.app.service.CallMonitorService
@@ -209,9 +208,6 @@ class MainActivity : AppCompatActivity(), NsdDiscovery.NsdCallback {
             }
         }
 
-        // Bot mode: the create-room flow asks for the one-time VPN permission
-        // through this action; the launcher below starts the VPN on approval.
-        if (intent?.action == PeerBotService.ACTION_VPN_CONSENT) requestBotVpnConsent()
 
         setContent {
             val screenState = rememberSaveableStateHolder()
@@ -380,52 +376,15 @@ class MainActivity : AppCompatActivity(), NsdDiscovery.NsdCallback {
                                     .getOrDefault("")
                                 val passCap = runCatching { PassthroughRecorder.snapshotForExport() }.getOrNull()
                                 val rawCap = runCatching { PeerLinkVpnService.snapshotRawCapture() }.getOrNull()
-                                val botWires = runCatching { com.peerlink.app.bot.BotWireRecorder.snapshots(this@MainActivity) }
-                                    .getOrDefault(emptyList())
                                 val shots = com.peerlink.app.service.ScoreCaptureDump.exportedFiles()
 
                                 // Bundle EVERYTHING into a single zip file.
                                 val entries = mutableListOf<ZipEntryData>()
                                 entries.add(ZipEntryData(name = "match_log.txt", text = fullLog))
-                                entries.add(ZipEntryData(name = "engine_exit_report.txt", text =
-                                    com.peerlink.app.bot.EngineProcessExitReports.export(this@MainActivity)))
-                                val gameExits = runCatching { com.peerlink.app.bot.BotMatchDiagnostics.gameExitReport(this@MainActivity) }.getOrNull()
-                                if (gameExits != null) entries.add(ZipEntryData("game_exit_report.txt", text = gameExits))
                                 val ramReport = listOf(GodModeManager.lastRamReport(), GodModeManager.lastSystemReclaim())
                                     .filter { it.isNotBlank() }.joinToString("\n\n")
                                 if (ramReport.isNotBlank())
                                     entries.add(ZipEntryData(name = "prime_ram.txt", text = ramReport))
-                                val heap = com.peerlink.app.bot.BotHeapRecording.export(this@MainActivity)
-                                for (file in heap.files) entries.add(ZipEntryData(name = "bot_memory/${file.name}", file = file))
-                                if (heap.pending) entries.add(ZipEntryData(name = "bot_memory/pending.txt", text =
-                                    if (heap.starting) "The bot is still preparing. Export again after the bot reaches team setup or stops.\n"
-                                    else "A bot recording is still on this phone. Turn on Prime and export again to retrieve it.\n"))
-                                val matchDiagnostics = com.peerlink.app.bot.BotMatchDiagnostics.export(this@MainActivity)
-                                for (file in matchDiagnostics.files)
-                                    entries.add(ZipEntryData(name = "scheduler_trace/${file.name}", file = file))
-                                if (matchDiagnostics.pending)
-                                    entries.add(ZipEntryData(name = "scheduler_trace/pending.txt", text =
-                                        "A scheduler recording is still on this phone. Turn on Prime and export again to retrieve it.\n"))
-                                java.io.File(filesDir, "engine-events").listFiles()
-                                    ?.filter { it.isFile && it.name.matches(Regex("[0-9]+-[0-9]+\\.log")) }
-                                    ?.sortedBy { it.name }?.takeLast(8)?.forEach { eventLog ->
-                                        entries.add(ZipEntryData(name = "engine_events/${eventLog.name}", file = eventLog))
-                                    }
-                                val keeperLogs = java.io.File(filesDir, "keeper-events").listFiles()
-                                    ?.filter { it.isFile && it.name.matches(Regex("[0-9]+-[0-9]+\\.log")) }
-                                    ?.sortedBy { it.name }?.takeLast(8).orEmpty()
-                                for (log in keeperLogs) {
-                                    entries.add(ZipEntryData(name = "keeper_events/${log.name}", file = log))
-                                }
-                                val restartLogs = java.io.File(filesDir, "restart-events").listFiles()
-                                    ?.filter { it.isFile && it.name.matches(Regex("[0-9]+-[0-9]+\\.log")) }
-                                    ?.sortedBy { it.name }?.takeLast(8).orEmpty()
-                                for (log in restartLogs) {
-                                    entries.add(ZipEntryData(name = "restart_events/${log.name}", file = log))
-                                }
-                                val fileAudit = com.peerlink.app.bot.GameAssets.auditReportFile(this@MainActivity)
-                                entries.add(ZipEntryData(name = "game_file_audit.txt", text =
-                                    runCatching { fileAudit.readText() }.getOrDefault("No completed startup file audit is available.\n")))
                                 val javaCrash = com.peerlink.app.core.CrashLogger.getLastReport(this@MainActivity)
                                 if (!javaCrash.isNullOrBlank()) {
                                     entries.add(ZipEntryData(name = "java_crash_report.txt", text = javaCrash))
@@ -438,9 +397,6 @@ class MainActivity : AppCompatActivity(), NsdDiscovery.NsdCallback {
                                 }
                                 if (rawCap?.file != null) {
                                     entries.add(ZipEntryData(name = "tunnel_capture.pcapng", file = rawCap.file))
-                                }
-                                for (botWire in botWires) {
-                                    entries.add(ZipEntryData(name = botWire.name, file = botWire))
                                 }
                                 for (shot in shots) {
                                     entries.add(ZipEntryData(name = "score_shots/${shot.name}", file = shot))
@@ -464,7 +420,6 @@ class MainActivity : AppCompatActivity(), NsdDiscovery.NsdCallback {
                                             appendLine("App: ${com.peerlink.app.BuildConfig.VERSION_NAME} " +
                                                 "(${com.peerlink.app.BuildConfig.VERSION_CODE})")
                                             appendLine("Source: ${com.peerlink.app.BuildConfig.SOURCE_COMMIT}")
-                                            appendLine("Export power ${com.peerlink.app.bot.MatchPower.read(this@MainActivity)}")
                                             appendLine(
                                                 "Created: " + java.text.SimpleDateFormat(
                                                     "yyyy-MM-dd HH:mm:ss", java.util.Locale.US
@@ -472,25 +427,13 @@ class MainActivity : AppCompatActivity(), NsdDiscovery.NsdCallback {
                                             )
                                             appendLine("Contents:")
                                             appendLine("- match_log.txt : full session log")
-                                            appendLine("- engine_exit_report.txt : Android bot-process exit history queried at export, including retained earlier attempts")
-                                            if (gameExits != null) appendLine("- game_exit_report.txt  Android exit history and available details for the most recent eFootball native crash")
                                             if (ramReport.isNotBlank()) appendLine("- prime_ram.txt  Latest manual RAM readings and system reclaim measurement, with capture times")
-                                            appendLine("- engine_events/ : native frame checks, ball transitions, match states, and process stop events")
-                                            if (keeperLogs.isNotEmpty()) appendLine("- keeper_events/ : goalkeeper and scene state around goals and replays, plus local player positions at the first frame check disagreement")
-                                            if (restartLogs.isNotEmpty()) appendLine("- restart_events/ : decoded command kinds and local state for each recent synchronized frame leading up to the first mismatch")
-                                            if (heap.files.isNotEmpty() || heap.pending) appendLine("- bot_memory/ : requested bot allocation profiles and recording status")
-                                            if (matchDiagnostics.files.isNotEmpty() || matchDiagnostics.pending)
-                                                appendLine("- scheduler_trace/ : RAM cleanup, CPU activity during stalls, and scheduler recordings")
-                                            appendLine("- game_file_audit.txt : last startup file audit, retained across session-log resets")
                                             if (!javaCrash.isNullOrBlank()) appendLine("- java_crash_report.txt : latest Java exception report")
                                             if (udpTrace.isNotBlank()) {
                                                 appendLine("- udp_trace.csv : UDP timing trace")
                                             }
                                             if (passCap != null) {
                                                 appendLine("- passthrough_capture.csv : full-byte internet-side (non-game) traffic with event markers")
-                                            }
-                                            for (botWire in botWires) {
-                                                appendLine("- ${botWire.name} : UDP at the forwarding boundaries with wall and monotonic timestamps and capture status")
                                             }
                                             if (rawCap?.file != null) {
                                                 appendLine("- tunnel_capture.pcapng : full-byte tunneled game traffic (PCAPNG, out+in; packets=${rawCap.stats.packets} bytes=${rawCap.stats.bytes} queueDrops=${rawCap.stats.queueDrops} oversized=${rawCap.stats.oversizedDrops} writeErrors=${rawCap.stats.writeErrors})")
@@ -1711,39 +1654,11 @@ class MainActivity : AppCompatActivity(), NsdDiscovery.NsdCallback {
         }
     }
 
-    /**
-     * Bot mode: raise the one-time VPN permission dialog. The activity-result
-     * launcher (registered in onCreate) starts the VPN service itself on OK
-     * -- its success branch calls startVpnService() -- so no callback is
-     * needed here.
-     */
-    private fun requestBotVpnConsent() {
-        try {
-            val consent = VpnService.prepare(this)
-            if (consent == null) {
-                startVpnService()
-                return
-            }
-            pendingVpnStartedCallback = null
-            val launcher = vpnConsentLauncher
-            if (launcher == null) {
-                AppState.appendLog("[BOT-SVC   ] consent dialog unavailable")
-                return
-            }
-            launcher.launch(consent)
-        } catch (t: Throwable) {
-            AppState.appendLog("[BOT-SVC   ] consent request failed: ${t.message}")
-        }
-    }
-
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.action == ACTION_OPEN_PRIME_SETUP) {
             showPrimeSetup = true
-        }
-        if (intent.action == PeerBotService.ACTION_VPN_CONSENT) {
-            requestBotVpnConsent()
         }
     }
 

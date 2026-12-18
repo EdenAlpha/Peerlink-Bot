@@ -43,7 +43,7 @@ worker_alive() {
 }
 
 remove_files() {
-  rm -f "$work/plan" "$work/until" "$work/until.new" "$work/stop" "$work/done" \
+  rm -f "$work/wifi" "$work/network-only" "$work/plan" "$work/until" "$work/until.new" "$work/stop" "$work/done" \
     "$work/ledger" "$work/report" "$work/candidates" "$work/confirmed" "$work/lru" \
     "$work/worker" "$work/engine-start" "$work/hold.sh"
   rm -f "$work/selection.sh" "$work/package-freeze.sh" "$work/prepared" \
@@ -281,7 +281,8 @@ managed_processes() {
             uid = parts[1] * 100000 + 10000 + parts[2]
           } else uid = user
           rows[++n] = uid " " pid " " name " " $(i-2)
-          if (pid == engine && (name == "com.peerlink.app:botengine" ||
+          if (pid == engine && (name == "com.peerlink.app" ||
+              name == "com.peerlink.app.preview.enginetest" || name == "com.peerlink.app:botengine" ||
               name == "com.peerlink.app.enginetest:botengine" ||
               name == "com.peerlink.app.preview.enginetest:botengine")) seen = 1
           break
@@ -468,6 +469,7 @@ freeze_processes() {
   : > "$work/pending" || return 1
   while read -r uid pid name state kind pkg; do
     active || break
+    if [ -e "$work/wifi" ] && [ "$kind" != app ]; then continue; fi
     if [ -f "$work/kickoff-controls" ] && [ ! -f "$work/playing" ]; then
       case "$kind" in google|google-shared) continue ;; esac
     fi
@@ -649,7 +651,7 @@ release() {
 }
 
 case "$mode" in
-  start|start-aggressive)
+  start|start-aggressive|start-wifi|start-wifi-network)
     [ "$0" = "$work/hold.sh" ] || exit 2
     if ! start_ticks "$engine_pid" || ! printf '%s\n' "$process_start" > "$work/engine-start" ||
        ! renew || ! : > "$work/ledger" || ! : > "$work/confirmed"; then
@@ -660,6 +662,18 @@ case "$mode" in
       remove_files
       exit 1
     fi
+    case "$mode" in
+      start-wifi|start-wifi-network)
+        if ! : > "$work/wifi" || ! : > "$work/kickoff-controls" || ! : > "$work/light-checks"; then
+          remove_files
+          exit 1
+        fi
+        if [ "$mode" = start-wifi-network ] && ! : > "$work/network-only"; then
+          remove_files
+          exit 1
+        fi
+        ;;
+    esac
     # A fresh interpreter closes mksh's saved pipe descriptors on exec.
     # The match worker then outlives the short request that starts it.
     nohup nice -n 10 sh "$0" worker "$lease_id" "$engine_pid" </dev/null >> "$work/report" 2>&1 &
@@ -671,6 +685,11 @@ case "$mode" in
     IFS= read -r engine_start < "$work/engine-start" && active || exit 1
     start_ticks "$$" && printf '%s %s\n' "$$" "$process_start" > "$work/worker" || exit 1
     owns_store=0; sticky=0; boot_id=''; seen=''; previous_google=''; scan=0; assistant_pkg=''; assistant_checked=0
+    if [ -f "$work/network-only" ]; then
+      : > "$work/prepared"
+      while active; do sleep 2; done
+      exit 0
+    fi
     if command -v lock_freeze_store >/dev/null; then
       if command -v flock >/dev/null; then
         for retry in 1 2 3 4 5 6 7 8 9 10; do
@@ -682,7 +701,7 @@ case "$mode" in
       if [ "$owns_store" = 1 ] && active; then
         if restore_freeze_store; then
           boot_id=$(freeze_boot_id) || boot_id=''
-          hold_background_compilation || echo 'Background compilation control unavailable'
+          [ -e "$work/wifi" ] || hold_background_compilation || echo 'Background compilation control unavailable'
           if [ -n "$boot_id" ] && am help 2>/dev/null | grep -F -- 'freeze [--sticky]' >/dev/null; then sticky=1; fi
         else
           echo 'Previous app restore is pending'
@@ -699,7 +718,7 @@ case "$mode" in
           report_package_hold
         fi
         freeze_processes initial
-        if [ -n "$boot_id" ]; then hold_native_jobs || echo 'Native job controls unavailable'; fi
+        if [ ! -e "$work/wifi" ] && [ -n "$boot_id" ]; then hold_native_jobs || echo 'Native job controls unavailable'; fi
       else
         : > "$work/plan"
         echo 'Match app hold could not read the Android package plan'
@@ -737,7 +756,7 @@ case "$mode" in
         last_inventory="$seen"
         scan_ok=1
         freeze_processes updated || scan_ok=0
-        if [ -n "$boot_id" ]; then hold_native_jobs || echo 'Native job controls unavailable'; fi
+        if [ ! -e "$work/wifi" ] && [ -n "$boot_id" ]; then hold_native_jobs || echo 'Native job controls unavailable'; fi
         if [ -f "$work/light-checks" ] && [ "$scan_ok" = 1 ] &&
            [ "$last_inventory" = "$seen" ] && [ ! -s "$work/pending" ]; then
           stable_scans=$((stable_scans + 1))

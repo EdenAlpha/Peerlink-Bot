@@ -9,11 +9,8 @@ import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.provider.Settings
-import com.peerlink.app.bot.BotMode
 import com.peerlink.app.core.AppState
 import com.peerlink.app.core.PrimeGameplayTracker
-import com.peerlink.app.play.PlayRoomController
-import com.peerlink.app.play.RoomState
 import com.peerlink.app.service.LanLinkForegroundService
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -530,7 +527,7 @@ object GodModeManager {
                         if (restoreSessionSettings()) {
                             recoveryBackoff.reset()
                             setState(State.PAIRED_IDLE, "Recovered interrupted Prime session settings")
-                            scope.launch { com.peerlink.app.bot.BotMatchDiagnostics.recoverFrozenApps(appContext) }
+                            scope.launch { WifiMatchSupport.recoverFrozenApps(appContext) }
                             LanLinkForegroundService.stop(appContext)
                         } else {
                             setState(State.ERROR, "Some interrupted Prime settings still need restore")
@@ -557,7 +554,7 @@ object GodModeManager {
         prefs().getBoolean(KEY_RESTORE_PENDING, false) || prefs().getInt("prime_restore_cpu_mode", 0) in 1..4
 
     private fun canRestoreWhileIdle() = hasPendingRestore() && !AppState.isGodModeActive.get() &&
-        !AppState.isRunning.get() && !BotMode.active && !PrimeGameplayTracker.isMatchProtected() &&
+        !AppState.isRunning.get() && !PrimeGameplayTracker.isMatchProtected() &&
         !activationRequested.get() && !deactivationRequested.get()
 
     internal fun onAdbPairingRejected(port: Int) {
@@ -637,7 +634,7 @@ object GodModeManager {
             }
             updateSetupSnapshot(primeServerAlive = alive)
             syncIdleStateFromSetup()
-            if (alive) com.peerlink.app.bot.BotMatchDiagnostics.recoverFrozenApps(appContext)
+            if (alive) WifiMatchSupport.recoverFrozenApps(appContext)
         }
     }
 
@@ -1182,8 +1179,22 @@ object GodModeManager {
     fun runUserShell(command: String, timeoutMs: Int = 30_000): PrimeExecResult =
         runLoggedShell(command, timeoutMs, command.trim())
 
-    internal fun runRoomMemoryGuard(command: String): PrimeExecResult =
-        runLoggedShell(command, 15_000, "Reclaim eligible cached apps for the bot room")
+    private val wifiSweep = AtomicBoolean()
+    internal fun clearWifiRam(): PrimeExecResult {
+        if (!wifiSweep.compareAndSet(false, true)) return PrimeExecResult("Already clearing RAM.", -1, false)
+        return try {
+            if (AppState.isRunning.get() || PrimeGameplayTracker.isMatchProtected() ||
+                AppState.sessionPhase.get() !in setOf(com.peerlink.app.core.PeerSessionPhase.IDLE,
+                    com.peerlink.app.core.PeerSessionPhase.ERROR)) {
+                return PrimeExecResult("Use Clear RAM before connecting.", -1, false)
+            }
+            val select = appContext.assets.open("prime-room-packages.sh").bufferedReader().use { it.readText() }
+            val clear = appContext.assets.open("prime-wifi-clear.sh").bufferedReader().use { it.readText() }
+            runLoggedShell("$select\n$clear", 15_000, "Clear cached apps before Wi-Fi play")
+        } finally {
+            wifiSweep.set(false)
+        }
+    }
 
     internal fun runRoomAppHold(command: String): PrimeExecResult =
         executePrimeShellChecked(command, 12_000, quiet = true)
@@ -1210,9 +1221,7 @@ object GodModeManager {
     }
 
     internal fun trySystemReclaim(): PrimeExecResult {
-        val room = PlayRoomController.state.value
-        if (AppState.isRunning.get() || BotMode.active || PrimeGameplayTracker.isMatchProtected() ||
-            (room != RoomState.Idle && room !is RoomState.Failed && room !is RoomState.FilesNeeded)) {
+        if (AppState.isRunning.get() || PrimeGameplayTracker.isMatchProtected()) {
             return PrimeExecResult("End the current session before trying system reclaim.", -1, false)
         }
         if (!systemReclaimRunning.compareAndSet(false, true))

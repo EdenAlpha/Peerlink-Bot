@@ -10,7 +10,6 @@ import android.os.HandlerThread;
 import android.os.Process;
 import android.os.SystemClock;
 
-import com.peerlink.app.bot.BotRenderSurface;
 
 import java.io.File;
 import java.io.FileWriter;
@@ -42,7 +41,7 @@ public final class PeerLinkOffscreenDisplay {
         HandlerThread frames = new HandlerThread("PeerLink-display-frames");
         frames.start();
         boolean published = false;
-        try (BotRenderSurface surface = new BotRenderSurface(WIDTH, HEIGHT, new Handler(frames.getLooper()))) {
+        try (DisplaySurface surface = new DisplaySurface(WIDTH, HEIGHT, new Handler(frames.getLooper()))) {
             // The display has no physical output and only renders its own content.
             // Android checks that the shell has ADD_TRUSTED_DISPLAY.
             boolean separateFocus = room && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM;

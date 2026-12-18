@@ -133,7 +133,7 @@ int main() {
         const bool timestamps = setsockopt(local.fd, SOL_SOCKET, SO_TIMESTAMPING, &flags, sizeof(flags)) == 0;
         check("kernel supports payload-free TX diagnostic timestamps", timestamps);
         s->udp_trace_capacity = 4;
-        s->udp_trace_buffer = std::make_unique<UdpTraceEvent[]>(4);
+        s->udp_trace_buffer = reserve_udp_trace_storage(4);
         const uint64_t now = realtime_ns();
         const uint64_t ordinal = record_udp_trace(s.get(), kUdpTraceStagePeerSend, monotonic_ns(), 4,
                 kUdpTraceFlagTunnel, 1000, 2000, 8, 1, 123, 0xFFFFFFFFu, 123);

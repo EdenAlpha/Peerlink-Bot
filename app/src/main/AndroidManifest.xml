@@ -77,18 +77,6 @@
 
         <!-- Main Activity -->
         <activity
-            android:name="com.peerlink.engine.PhoneGameHost"
-            android:process=":botengine"
-            android:exported="false"
-            android:excludeFromRecents="true"
-            android:taskAffinity="${applicationId}.botengine"
-            android:screenOrientation="landscape"
-            android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|density">
-            <meta-data android:name="android.app.lib_name" android:value="UE4" />
-            <meta-data android:name="com.epicgames.ue4.GameActivity.ProjectName" android:value="PesMobile" />
-        </activity>
-        <activity
             android:name=".ui.MainActivity"
             android:exported="true"
             android:screenOrientation="portrait"
@@ -108,12 +96,6 @@
             android:taskAffinity="${applicationId}.roomdisplay"
             android:resizeableActivity="true"
             android:theme="@android:style/Theme.Material.NoActionBar" />
-
-        <provider
-            android:name=".bot.GameResourceImportProvider"
-            android:authorities="${applicationId}.bot-resource-import"
-            android:exported="false"
-            android:grantUriPermissions="true" />
 
         <!-- VPN Service -->
         <!--
@@ -158,26 +140,6 @@
             android:exported="false"
             android:stopWithTask="false"
             android:foregroundServiceType="dataSync" />
-
-        <!-- Bot mode lifeline: keeps the bot session alive while eFootball is
-             foreground (without it the app freezes when the user switches to
-             the game and the bot never answers To Match). -->
-        <service
-            android:name=".service.PeerBotService"
-            android:exported="false"
-            android:stopWithTask="false"
-            android:foregroundServiceType="dataSync" />
-
-        <service
-            android:name=".bot.BotEngineService"
-            android:process=":botengine"
-            android:exported="false"
-            android:stopWithTask="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Runs the user-started local opponent simulation while eFootball is on screen" />
-        </service>
 
         <!-- Call Blocker Service — silently declines calls during gameplay.
              phoneCall foregroundServiceType is required on Android 14+ (the app

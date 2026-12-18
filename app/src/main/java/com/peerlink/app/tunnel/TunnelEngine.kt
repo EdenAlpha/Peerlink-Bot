@@ -7,8 +7,6 @@ import android.os.ParcelFileDescriptor
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
-import com.peerlink.app.bot.BotMode
-import com.peerlink.app.bot.PeerSlot
 import com.peerlink.app.core.AppState
 import com.peerlink.app.core.PrimeGameplayTracker
 import com.peerlink.app.network.LowLatencyLock
@@ -537,24 +535,6 @@ class TunnelEngine(
         val pkt = packetPool.acquire()
         pkt.set(data, offset, length, receivedAtNs, source)
         networkToDeviceQueue.offer(pkt)
-    }
-
-    /**
-     * Bot mode: inject one peer-slot packet toward the game as the fabricated
-     * peer identity (the same dressing peer mode's tunnel-in path uses).
-     * Called through the lambda installed into PeerSlot.
-     */
-    private fun injectAsPeer(payload: ByteArray, toIp: String, toPort: Int, fromPort: Int) {
-        updateCachedIpBytes()
-        val ip = buildUdpIpPacket(
-            srcIpBytes = getPeerFabricatedIpBytes(),
-            dstIpBytes = ipv4StringToBytesOptimized(toIp),
-            srcPort = fromPort,
-            dstPort = toPort,
-            payload = payload,
-            payloadLength = payload.size,
-        )
-        offerToDevice(ip, ip.size, "BOT-SLOT")
     }
 
     // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
@@ -1494,18 +1474,7 @@ class TunnelEngine(
                     throw IllegalStateException("Failed to protect peer channel")
                 }
                 if (!bindSocketToWifi(sock)) {
-                    if (BotMode.active) {
-                        // BOT MODE: there is no "exact gameplay WiFi network"
-                        // -- that is a peer-mode LAN notion, and demanding it
-                        // killed the engine at birth with "No exact gameplay
-                        // network available for mode=none" (2026-10-15, the
-                        // game-keeps-black-holing incident). The socket is
-                        // protected, so it simply rides the system default
-                        // underlay (Wi-Fi or mobile).
-                        debugLog("ENGINE", "Bot mode: exact gameplay network not required - peer channel on the system default underlay")
-                    } else {
-                        throw IllegalStateException("Exact gameplay network bind failed")
-                    }
+                    throw IllegalStateException("Exact gameplay network bind failed")
                 }
                 ch.configureBlocking(false)
 
@@ -2375,14 +2344,6 @@ fun exactWifiUdpNetwork(): android.net.Network? {
                 handlePassthrough(buffer, length, parsed)
             }
             PacketParser.PacketAction.TUNNEL -> {
-                // Bot mode (2026-10-15): packets the game addresses to the
-                // peer's fabricated identity belong to the local bot -- the
-                // peer slot replaces the far phone. Peer mode never arms the
-                // slot, so this guard is a no-op there.
-                PeerSlot.installInjector { p, ip, port, from ->
-                    injectAsPeer(p, ip, port, from)
-                }
-                if (!PeerSlot.handleGamePacketToPeer(parsed.destIp, buffer, length)) {
                 JitterDiag.intervalTunReadTunnel.incrementAndGet()
                 if (forcedTunnel) {
                     JitterDiag.intervalForcedUdpTunnel.incrementAndGet()
@@ -2433,7 +2394,6 @@ fun exactWifiUdpNetwork(): android.net.Network? {
                     originalDestIsFabricated = originalAction == PacketParser.PacketAction.TUNNEL,
                     forcedTunnel = forcedTunnel
                 )
-                }   // end bot-mode peer-slot guard
             }
             PacketParser.PacketAction.INTERCEPT -> {
                 JitterDiag.intervalTunReadIntercept.incrementAndGet()
@@ -2870,7 +2830,7 @@ fun exactWifiUdpNetwork(): android.net.Network? {
             
             if (roomDiscovery != null && handleRoomDiscovery(buffer, length, payloadStart, payloadLen, destAddr, destPort)) return
             val inet6Addr = Inet6Address.getByAddress(destAddr)
-            if (bridgeMode && BotMode.active && inet6Addr is Inet6Address &&
+            if (bridgeMode && inet6Addr is Inet6Address &&
                 StunBindingForwarder.isRequest(buffer, payloadStart, payloadLen)) {
                 val selector = ipv6UdpSelector ?: return
                 forwardBinding(InetSocketAddress(Inet6Address.getByAddress(null, srcAddr, -1), srcPort),
@@ -3220,7 +3180,7 @@ fun exactWifiUdpNetwork(): android.net.Network? {
                 if (payloadLength <= 0 || payloadOffset + payloadLength > qp.length) continue
                 if (roomDiscovery != null && handleRoomDiscovery(qp.data, qp.length, payloadOffset,
                         payloadLength, qp.destIpBytes, destPort)) continue
-                if (bridgeMode && BotMode.active && StunBindingForwarder.isRequest(qp.data, payloadOffset, payloadLength)) {
+                if (bridgeMode && StunBindingForwarder.isRequest(qp.data, payloadOffset, payloadLength)) {
                     forwardBinding(InetSocketAddress(InetAddress.getByAddress(qp.sourceIpBytes), srcPort),
                         InetSocketAddress(InetAddress.getByAddress(qp.destIpBytes), destPort),
                         qp.data, payloadOffset, payloadLength, selector)

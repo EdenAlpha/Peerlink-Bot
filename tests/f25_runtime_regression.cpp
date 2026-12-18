@@ -88,7 +88,7 @@ int main() {
         auto s = std::make_unique<BackendState>();
         s->sender_id = 123;
         s->udp_trace_capacity = 64; // Force many wraps while exporting.
-        s->udp_trace_buffer = std::make_unique<UdpTraceEvent[]>(64);
+        s->udp_trace_buffer = reserve_udp_trace_storage(64);
         std::atomic<int> finished{0};
         std::vector<std::thread> producers;
         for (int n = 0; n < 4; ++n) producers.emplace_back([&, n] {
@@ -108,7 +108,7 @@ int main() {
             bool ok = true;
             for (size_t i = 0; i < 64; ++i) {
                 auto &slot = s->udp_trace_buffer[i];
-                ok &= !slot.busy.test_and_set(); slot.busy.clear();
+                TryTraceSlotGuard guard(slot); ok &= guard.acquired;
                 ok &= slot.length == 32 && slot.dest_port == 2000;
                 ok &= slot.source_port >= 1000 && slot.source_port <= 1003;
             }

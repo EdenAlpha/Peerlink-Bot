@@ -31,6 +31,7 @@ object PrimeGameplayTracker {
     private const val MATCH_GRACE_MS = 65_000L
 
     private val lock = Any()
+    private var native: WifiTrafficWindow? = null
     private val outbound = ArrayDeque<Long>()
     private val inbound = ArrayDeque<Long>()
     @Volatile private var lastStrongGameplayMs = 0L
@@ -49,8 +50,25 @@ object PrimeGameplayTracker {
         }
     }
 
+    internal fun beginNative(ms: Long, out: Long, input: Long) = synchronized(lock) {
+        reset()
+        native = WifiTrafficWindow().also { it.read(ms, out, input) }
+    }
+
+    internal fun noteNative(ms: Long, out: Long, input: Long) = synchronized(lock) {
+        val rate = native?.read(ms, out, input) ?: return@synchronized
+        val now = System.currentTimeMillis()
+        if (rate.strong) {
+            if (!latched) AppState.appendLog("[PRIME-MATCH] Native Wi-Fi traffic confirmed, match shield active")
+            latched = true
+            lastStrongGameplayMs = now
+        }
+        publishLocked(now, rate.outgoing, rate.incoming)
+    }
+
     fun noteOutboundPeerUdp(nowMs: Long = System.currentTimeMillis()) {
         synchronized(lock) {
+            if (native != null) return
             outbound.addLast(nowMs)
             evaluateLocked(nowMs)
         }
@@ -58,6 +76,7 @@ object PrimeGameplayTracker {
 
     fun noteInboundPeerUdp(nowMs: Long = System.currentTimeMillis()) {
         synchronized(lock) {
+            if (native != null) return
             inbound.addLast(nowMs)
             evaluateLocked(nowMs)
         }
@@ -70,6 +89,7 @@ object PrimeGameplayTracker {
 
     fun reset() {
         synchronized(lock) {
+            native = null
             outbound.clear()
             inbound.clear()
             lastStrongGameplayMs = 0L
@@ -99,6 +119,11 @@ object PrimeGameplayTracker {
             if (latched && lastStrongGameplayMs > 0L && nowMs - lastStrongGameplayMs > MATCH_GRACE_MS) {
                 latched = false
                 AppState.appendLog("[PRIME-MATCH] Gameplay quiet for ${MATCH_GRACE_MS / 1000}s — match protection released")
+            }
+            if (native != null) {
+                val last = _snapshot.value
+                publishLocked(nowMs, last.outboundPps, last.inboundPps)
+                return
             }
             val seconds = RATE_WINDOW_MS / 1_000.0
             publishLocked(nowMs, (outbound.size / seconds).toInt(), (inbound.size / seconds).toInt())

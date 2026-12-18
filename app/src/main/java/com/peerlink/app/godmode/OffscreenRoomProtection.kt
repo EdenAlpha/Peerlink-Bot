@@ -3,10 +3,10 @@ package com.peerlink.app.godmode
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
-import com.peerlink.app.bot.EngineHost
+import android.app.Activity
 import com.peerlink.app.core.AppState
-import com.peerlink.app.play.PlayRoomController
-import com.peerlink.app.play.RoomState
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
@@ -27,6 +27,49 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** Keeps the room visible to Android on a shell-owned display during play. */
 internal object OffscreenRoomProtection {
+    const val ENABLED = "prime_wifi_display"
+    private val message = MutableStateFlow("")
+    val status = message.asStateFlow()
+    @Volatile private var session: String? = null
+
+    @Synchronized fun attach(ctx: Context, id: String, enabled: Boolean) {
+        if (!enabled) return
+        session = id
+        message.value = if (canStartInBackground) "Starting off-screen display…"
+            else "Tap Open eFootball to start background protection."
+        startForRoom(ctx, id)
+    }
+
+    @Synchronized fun detach(id: String) {
+        if (session != id) return
+        session = null
+        message.value = ""
+        current?.takeIf { it.room == id }?.let(::stop)
+    }
+
+    @Synchronized private fun note(id: String, messageText: String) {
+        if (session == id) message.value = messageText
+    }
+
+    // Android 14 and earlier need the calling task so Prime can restore focus
+    // before we launch the game. Display failure must never block ordinary play.
+    suspend fun beforeLaunch(activity: Activity): Boolean {
+        val id = session ?: return true
+        if (canStartInBackground) {
+            startForRoom(activity, id)
+            return true
+        }
+        try {
+            prepare(activity, id, activity.taskId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            unavailable(id, error.javaClass.simpleName)
+        }
+        return !activity.isFinishing && !activity.isDestroyed && AppState.isRunning.get() &&
+            (session == id || session == null)
+    }
+
     private class Lease(val room: String, val packageName: String, val script: String) {
         val token = UUID.randomUUID().toString().replace("-", "")
         val shown = CompletableDeferred<Int>()
@@ -42,7 +85,7 @@ internal object OffscreenRoomProtection {
     // Android 15 can give the room its own focus without taking the phone's input.
     val canStartInBackground: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM
 
-    fun startForRoom(ctx: Context, room: String) {
+    private fun startForRoom(ctx: Context, room: String) {
         if (!canStartInBackground) return
         val app = ctx.applicationContext
         scope.launch {
@@ -56,13 +99,13 @@ internal object OffscreenRoomProtection {
         }
     }
 
-    suspend fun prepare(ctx: Context, room: String, mainTask: Int): Boolean = withContext(Dispatchers.IO) {
+    private suspend fun prepare(ctx: Context, room: String, mainTask: Int): Boolean = withContext(Dispatchers.IO) {
         operations.withLock {
             if (!roomReady(room) || mainTask < 0 || (mainTask == 0 && !canStartInBackground)) return@withLock false
             current?.let {
                 if (it.room == room && !it.stopping && it.sampler?.isActive == true) {
                     if (it.boundActivity.get() != null) return@withLock true
-                    log("Reopening room display after its activity released the bot binding")
+                    log("Reopening Wi-Fi display after its activity stopped")
                 }
                 close(it)
             }
@@ -73,7 +116,7 @@ internal object OffscreenRoomProtection {
             val script = ctx.assets.open("prime-room-display.sh").bufferedReader().use { it.readText() }
             val lease = Lease(room, ctx.packageName, script)
             current = lease
-            PlayRoomController.offscreenNote(room, "Starting off-screen display…")
+            note(room, "Starting off-screen display…")
             var keep = false
             try {
                 val apk = "'" + ctx.applicationInfo.sourceDir.replace("'", "'\"'\"'") + "'"
@@ -86,12 +129,12 @@ internal object OffscreenRoomProtection {
                     if (!lease.stopping && roomReady(room)) {
                         val error = reply?.lineSequence()?.firstOrNull { it.startsWith("DISPLAY_ERROR ") }
                             ?.removePrefix("DISPLAY_ERROR ") ?: if (reply == null) "Prime did not respond"
-                                else "display=${id ?: "unavailable"} activityStarted=$shown bindingConnected=${lease.boundActivity.get() != null}"
+                                else "display=${id ?: "unavailable"} activityStarted=$shown activityVisible=${lease.boundActivity.get() != null}"
                         unavailable(room, error)
                     }
                     return@withLock false
                 }
-                log("Off-screen display $id opened for room $room")
+                log("Off-screen display $id opened for Wi-Fi")
                 lease.sampler = scope.launch { sample(lease) }
                 publishBindingState(lease)
                 true
@@ -123,17 +166,13 @@ internal object OffscreenRoomProtection {
         publishBindingState(lease)
     }
 
-    // Binder callbacks on the main thread may arrive during setup on the IO
+    // Activity callbacks on the main thread may arrive during setup on the IO
     // worker. Always publish the latest owner after both sides are ready.
     private fun publishBindingState(lease: Lease) = synchronized(lease) {
         if (current === lease && !lease.stopping && lease.sampler?.isActive == true) {
-            PlayRoomController.offscreenNote(lease.room, if (lease.boundActivity.get() != null)
+            note(lease.room, if (lease.boundActivity.get() != null)
                 "Off-screen display active" else "Off-screen display disconnected")
         }
-    }
-
-    fun stop() {
-        current?.let(::stop)
     }
 
     private fun stop(lease: Lease) {
@@ -149,7 +188,7 @@ internal object OffscreenRoomProtection {
         delay(3_000)
         var missed = 0
         while (currentCoroutineContext().isActive && !lease.stopping && roomReady(lease.room)) {
-            val line = command(lease, "sample", 5_500, EngineHost.enginePid.coerceAtLeast(0).toString())
+            val line = command(lease, "sample", 5_500, android.os.Process.myPid().toString())
                 ?.lineSequence()?.firstOrNull { it.startsWith("DISPLAY_SAMPLE ") }
             if (lease.stopping || !roomReady(lease.room)) break
             if (line == null) {
@@ -159,7 +198,7 @@ internal object OffscreenRoomProtection {
                 }
             } else {
                 missed = 0
-                AppState.appendFileOnly("[BOT-PRIORITY] ${line.removePrefix("DISPLAY_SAMPLE ")}")
+                AppState.appendFileOnly("[WIFI-PRIME] ${line.removePrefix("DISPLAY_SAMPLE ")}")
             }
             delay(20_000)
         }
@@ -177,13 +216,13 @@ internal object OffscreenRoomProtection {
     private fun command(lease: Lease, mode: String, timeout: Int, args: String = ""): String? =
         PrimeClient.executeQuiet("set -- $mode ${lease.token} ${lease.packageName} $args\n${lease.script}", timeout)
 
-    internal fun roomReady(number: String): Boolean = (PlayRoomController.state.value as? RoomState.Ready)
-        ?.let { it.number == number && it.recoveryReason == null } == true
+    private fun roomReady(id: String): Boolean =
+        session == id && AppState.isRunning.get() && AppState.isGodModeActive.get()
 
     private fun unavailable(room: String, reason: String) {
-        PlayRoomController.offscreenNote(room, "Off-screen display unavailable")
+        note(room, "Off-screen display unavailable")
         log(reason)
     }
 
-    private fun log(message: String) = AppState.appendLog("[BOT-PRIORITY] $message")
+    private fun log(message: String) = AppState.appendLog("[WIFI-PRIME] $message")
 }

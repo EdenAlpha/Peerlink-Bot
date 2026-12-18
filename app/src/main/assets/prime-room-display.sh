@@ -84,16 +84,16 @@ case "$mode" in
     trap - EXIT
     ;;
   sample)
-    bot_pid=$1
-    case "$bot_pid" in ''|*[!0-9]*) exit 2 ;; esac
+    peer_pid=$1
+    case "$peer_pid" in ''|*[!0-9]*) exit 2 ;; esac
     helper_alive || exit 1
     display=$(display_id) || exit 1
     [ -f "$work/lease" ] && [ ! -f "$work/display-stop" ] && touch -c "$work/lease" || exit 1
     memory=$(awk '/^MemAvailable:|^SwapFree:/ { printf "%s%.0fMiB ", $1, $2/1024 }' /proc/meminfo)
     game_pid=$(pidof "$game" 2>/dev/null)
     case "$game_pid" in ''|*[!0-9]*) game_pid=0 ;; esac
-    printf 'DISPLAY_SAMPLE display=%s botPid=%s botAdj=%s gamePid=%s gameAdj=%s %s\n' \
-      "$display" "$bot_pid" "$(score "$bot_pid" "$peer:botengine")" \
+    printf 'DISPLAY_SAMPLE display=%s vpnPid=%s vpnAdj=%s gamePid=%s gameAdj=%s %s\n' \
+      "$display" "$peer_pid" "$(score "$peer_pid" "$peer")" \
       "$game_pid" "$(score "$game_pid" "$game")" "$memory"
     ;;
   stop)
