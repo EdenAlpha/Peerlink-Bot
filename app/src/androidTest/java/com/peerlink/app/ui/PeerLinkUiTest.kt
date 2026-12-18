@@ -129,6 +129,11 @@ class PeerLinkUiTest {
             compose.onNodeWithTag("settings-list").performScrollToNode(hasText("Detailed packet recording"))
             compose.onNodeWithText("Detailed packet recording").assertIsDisplayed()
             screenshot("wifi-settings")
+            compose.onNodeWithText("Detailed packet recording").assertIsOff().performClick()
+            compose.onNodeWithText("Detailed packet recording").assertIsOn()
+            assertTrue(com.peerlink.app.godmode.WifiMatchSupport.recordPackets(context))
+            compose.onNodeWithText("Detailed packet recording").performClick()
+            assertEquals(false, com.peerlink.app.godmode.WifiMatchSupport.recordPackets(context))
         } finally {
             prefs.edit().apply { if (previous == null) remove(key) else putBoolean(key, previous) }.commit()
         }

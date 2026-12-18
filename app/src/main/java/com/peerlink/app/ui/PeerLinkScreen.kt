@@ -1216,21 +1216,22 @@ private fun SettingsPage(
         item(key = "match-label") { SettingsSectionLabel("MATCH EXPERIENCE") }
         item(key = "match") {
             SettingsGroup {
-                PrimeSwitchRow("Wi-Fi background protection",
-                    "Let Prime keep the connection active on a private display while you play. Applies on the next connection.", wifiDisplay) {
+                MatchSetting(Icons.Rounded.Wifi, "Wi-Fi background protection",
+                    "Use Prime’s off-screen display the next time you connect.", wifiDisplay) {
                     wifiDisplay = it
                     roomPrefs.edit().putBoolean(OffscreenRoomProtection.ENABLED, it).apply()
                 }
                 if (sustainedMatchSupported && wifiDisplay) {
-                    PrimeSwitchRow("Sustained match performance",
-                        "Ask Android to balance speed and heat during live Wi-Fi play. Applies on the next connection.", sustainedMatch) {
+                    HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 66.dp))
+                    MatchSetting(Icons.Rounded.Speed, "Sustained match performance",
+                        "Ask Android to balance speed and heat during your next match.", sustainedMatch) {
                         sustainedMatch = it
                         roomPrefs.edit().putBoolean(sustainedKey, it).apply()
                     }
                 }
                 HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
-                PrimeSwitchRow("Detailed packet recording",
-                    "Include network packet contents in diagnostics for the next Wi-Fi connection. May capture sensitive data and use extra storage.", recordPackets) {
+                MatchSetting(Icons.Rounded.Description, "Detailed packet recording",
+                    "Save packet contents for diagnostics on future connections. May include sensitive data and use extra storage.", recordPackets) {
                     recordPackets = it
                     roomPrefs.edit().putBoolean(WifiMatchSupport.CAPTURE, it).apply()
                 }
@@ -1274,6 +1275,21 @@ private fun SettingsPage(
 @Composable private fun SettingsRowIcon(icon: ImageVector) {
     Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(PL.surface), contentAlignment = Alignment.Center) {
         Icon(icon, null, tint = PL.indigoGlow, modifier = Modifier.size(19.dp))
+    }
+}
+
+@Composable private fun MatchSetting(
+    icon: ImageVector, title: String, detail: String, selected: Boolean, onToggle: (Boolean) -> Unit,
+) {
+    Row(Modifier.fillMaxWidth().toggleable(selected, role = Role.Switch, onValueChange = onToggle)
+        .padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        SettingsRowIcon(icon)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(title, color = PL.ink, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold)
+            Text(detail, color = PL.muted, fontSize = 12.sp, lineHeight = 17.sp)
+        }
+        Switch(checked = selected, onCheckedChange = null,
+            colors = SwitchDefaults.colors(checkedThumbColor = PL.paperInk, checkedTrackColor = PL.gold))
     }
 }
 

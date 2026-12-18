@@ -200,7 +200,7 @@ esac
     def run_hold(self, mode):
         path = self.work / "hold.sh"
         run = f"exec sh '{path}' {mode} {self.id} 110"
-        if mode in ("start", "start-aggressive"):
+        if mode in ("start", "start-aggressive", "start-wifi", "start-wifi-network"):
             stage = (f"umask 077\nmkdir '{self.work}' || exit 1\n"
                      f"cat > '{path}' <<'PEERLINK_ROOM_HOLD'\n" + self.script.read_text() +
                      "\nPEERLINK_ROOM_HOLD\n")
@@ -232,6 +232,46 @@ esac
     def start_hold(self):
         self.assertIn("worker launched", self.run_hold("start").stdout)
         self.wait_for(lambda: "freeze 202" in self.calls.read_text().splitlines())
+
+    def test_wifi_network_only_does_not_pause_apps(self):
+        self.env["WAIT_FOR_PLAN"] = "1"
+        self.run_hold("start-wifi-network")
+        self.wait_for(lambda: (self.work / "prepared").exists())
+        self.run_hold("pre-kickoff")
+        self.run_hold("renew-light")
+        self.assertFalse((self.root / "scan_started").exists())
+        self.run_hold("stop")
+        self.assertEqual("", self.calls.read_text())
+        self.assertFalse(self.work.exists())
+
+    def test_wifi_protects_system_apps_and_restores_after_expiry(self):
+        self.env["GOOGLE_CLIENT"] = ""
+        (self.root / "extra-plan").write_text("10404 com.vendor.service system\n")
+        (self.root / "new-processes").write_text("10404 206 1 com.vendor.service\n")
+        self.stat(206, 206)
+        (self.root / "proc/206/oom_score_adj").write_text("900\n")
+        self.run_hold("start-wifi")
+        self.wait_for(lambda: (self.work / "prepared").exists())
+        self.run_hold("renew-light")
+        (self.root / "proc/uptime").write_text("131.00 0\n")
+        self.wait_for(lambda: not self.work.exists())
+        calls = self.calls.read_text().splitlines()
+        self.assertEqual([r for r in calls if r.startswith("freeze ")], ["freeze 201", "freeze 202"])
+        self.assertEqual([r for r in calls if r.startswith("unfreeze ")], ["unfreeze 201", "unfreeze 202"])
+
+    def test_wifi_clear_is_scoped_to_running_eligible_apps(self):
+        self.command("am", """if [ "$*" = get-current-user ]; then echo 0
+else echo "$*" >> calls; fi""")
+        self.command("ps", "printf 'UID\\n10400\\n10401\\n10111\\n' \n")
+        plan = """room_packages() {
+          printf '%s\\n' '10400 com.example.other app' '10401 com.example.system system' \
+            '10111 com.google.android.gms google' '10402 com.example.stopped app'
+        }
+        """
+        run = subprocess.run([SHELL, "-c", plan + ASSET.with_name("prime-wifi-clear.sh").read_text()],
+                             cwd=self.root, env=self.env, check=True, capture_output=True, text=True)
+        self.assertIn("Available RAM", run.stdout)
+        self.assertEqual(["kill --user 0 com.example.other"], self.calls.read_text().splitlines())
 
     def test_thaws_only_held_processes_with_the_same_identity(self):
         self.start_hold()
