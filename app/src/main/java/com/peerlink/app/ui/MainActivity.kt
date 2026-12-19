@@ -21,46 +21,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableLongStateOf
@@ -70,27 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.material3.Typography
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.peerlink.app.network.HotspotPairing
 import com.peerlink.app.network.LanPath
@@ -105,7 +50,6 @@ import com.peerlink.app.godmode.GodModeManager
 import com.peerlink.app.service.PeerLinkVpnService
 import com.peerlink.app.tunnel.PassthroughRecorder
 import com.peerlink.app.service.CallMonitorService
-import androidx.compose.ui.unit.Dp
 import android.content.ContentValues
 import android.provider.MediaStore
 import kotlinx.coroutines.launch
@@ -890,15 +834,13 @@ class MainActivity : AppCompatActivity(), NsdDiscovery.NsdCallback {
                 prefs.edit().putBoolean("isDestroyed", true).apply()
                 onDestroyed()
             }
-            Box(modifier = Modifier.fillMaxSize().background(Color(0xFF111318)))
+            Box(modifier = Modifier.fillMaxSize().background(PL.bg))
             return
         }
 
         var timeLeftMs by remember { mutableLongStateOf(initialRemaining) }
         var keyInput by remember { mutableStateOf("") }
         var showError by remember { mutableStateOf(false) }
-        val focusManager = LocalFocusManager.current
-
         val userKey = remember { generateKey(deviceShortId) }
 
         LaunchedEffect(Unit) {
@@ -914,272 +856,39 @@ class MainActivity : AppCompatActivity(), NsdDiscovery.NsdCallback {
         val minutes = timeLeftMs / 1000L / 60L
         val seconds = timeLeftMs / 1000L % 60L
 
-        val infiniteTransition = rememberInfiniteTransition(label = "LockPulse")
-        val timerAlpha by infiniteTransition.animateFloat(
-            initialValue = 1f, targetValue = 0.4f,
-            animationSpec = infiniteRepeatable(tween(1000), RepeatMode.Reverse),
-            label = "TimerAlpha"
-        )
-
-        val glowAlpha by infiniteTransition.animateFloat(
-            initialValue = 0.05f, targetValue = 0.15f,
-            animationSpec = infiniteRepeatable(tween(2000), RepeatMode.Reverse),
-            label = "GlowAlpha"
-        )
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color(0xFF111318))
+        AccessScreen(
+            deviceId = deviceShortId, time = "%d:%02d".format(minutes, seconds),
+            input = keyInput, error = showError,
+            onChange = { keyInput = it; showError = false },
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFFB5A2FF).copy(alpha = glowAlpha), Color.Transparent),
-                        center = Offset(size.width / 2f, size.height * 0.3f),
-                        radius = size.width * 0.8f
-                    )
-                )
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .systemBarsPadding()
-                    .padding(32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Spacer(modifier = Modifier.height(24.dp))
-
-                androidx.compose.foundation.Image(
-                    painter = androidx.compose.ui.res.painterResource(com.peerlink.app.R.drawable.peerlink_emblem),
-                    contentDescription = null,
-                    modifier = Modifier.size(64.dp).scale(1.35f)
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-
-                Text(
-                    "PeerLink",
-                    style = TextStyle(
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 4.sp,
-                        color = Color(0xFFA0A2AF)
-                    )
-                )
-
-                Spacer(modifier = Modifier.weight(0.3f))
-
-                Text(
-                    "%d:%02d".format(minutes, seconds),
-                    color = Color(0xFFFFA29A).copy(alpha = timerAlpha),
-                    fontSize = 72.sp,
-                    fontWeight = FontWeight.Thin,
-                    fontFamily = FontFamily.Monospace
-                )
-
-                Spacer(modifier = Modifier.height(40.dp))
-
-                Text(
-                    "DEVICE ID",
-                    color = Color(0xFFA0A2AF),
-                    fontSize = 10.sp,
-                    letterSpacing = 2.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    deviceShortId,
-                    color = Color(0xFFD2F47A),
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace,
-                    letterSpacing = 4.sp
-                )
-
-                Spacer(modifier = Modifier.height(40.dp))
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp)
-                        .border(
-                            1.dp,
-                            if (showError) Color(0xFFFFA29A) else Color(0xFF323641),
-                            RoundedCornerShape(12.dp)
-                        )
-                        .padding(horizontal = 16.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    BasicTextField(
-                        value = keyInput,
-                        onValueChange = { keyInput = it; showError = false },
-                        textStyle = TextStyle(
-                            color = Color(0xFFF6F5F0),
-                            fontSize = 18.sp,
-                            textAlign = TextAlign.Center,
-                            fontFamily = FontFamily.Monospace
-                        ),
-                        cursorBrush = SolidColor(Color(0xFFD2F47A)),
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
-                        decorationBox = { innerTextField ->
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                if (keyInput.isEmpty()) {
-                                    Text(
-                                        "ENTER ACCESS KEY",
-                                        color = Color(0xFFA0A2AF).copy(alpha = 0.4f),
-                                        fontSize = 14.sp,
-                                        letterSpacing = 2.sp
-                                    )
-                                }
-                                innerTextField()
-                            }
-                        }
-                    )
+            val entered = keyInput.trim()
+            when {
+                entered == MASTER_KEY -> {
+                    prefs.edit()
+                        .putBoolean("isUnlocked", true)
+                        .putBoolean("isAdmin", true)
+                        .remove("lockStartTime")
+                        .apply()
+                    onUnlocked(true)
                 }
-
-                AnimatedVisibility(visible = showError) {
-                    Text(
-                        "INVALID KEY",
-                        color = Color(0xFFFFA29A),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp,
-                        modifier = Modifier.padding(top = 8.dp)
-                    )
+                entered == userKey -> {
+                    prefs.edit()
+                        .putBoolean("isUnlocked", true)
+                        .putBoolean("isAdmin", false)
+                        .remove("lockStartTime")
+                        .apply()
+                    onUnlocked(false)
                 }
-
-                Spacer(modifier = Modifier.height(24.dp))
-
-                Button(
-                    onClick = {
-                        focusManager.clearFocus()
-                        val entered = keyInput.trim()
-                        when {
-                            entered == MASTER_KEY -> {
-                                prefs.edit()
-                                    .putBoolean("isUnlocked", true)
-                                    .putBoolean("isAdmin", true)
-                                    .remove("lockStartTime")
-                                    .apply()
-                                onUnlocked(true)
-                            }
-                            entered == userKey -> {
-                                prefs.edit()
-                                    .putBoolean("isUnlocked", true)
-                                    .putBoolean("isAdmin", false)
-                                    .remove("lockStartTime")
-                                    .apply()
-                                onUnlocked(false)
-                            }
-                            else -> showError = true
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD2F47A), contentColor = Color(0xFF111318)),
-                    shape = RoundedCornerShape(14.dp),
-                    elevation = ButtonDefaults.buttonElevation(0.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Lock,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        "UNLOCK",
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.sp
-                    )
-                }
-
-                Spacer(modifier = Modifier.weight(1f))
+                else -> showError = true
             }
         }
     }
 
     @Composable
     fun DestructionScreen() {
-        val activity = this@MainActivity
-        BackHandler { activity.finish() }
-
-        val infiniteTransition = rememberInfiniteTransition(label = "DestructPulse")
-        val pulseAlpha by infiniteTransition.animateFloat(
-            initialValue = 1f, targetValue = 0.3f,
-            animationSpec = infiniteRepeatable(tween(1500), RepeatMode.Reverse),
-            label = "DestructAlpha"
-        )
-        val pulseScale by infiniteTransition.animateFloat(
-            initialValue = 1f, targetValue = 1.1f,
-            animationSpec = infiniteRepeatable(tween(1500), RepeatMode.Reverse),
-            label = "DestructScale"
-        )
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color(0xFF111318))
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFFB5A2FF).copy(alpha = 0.10f), Color.Transparent),
-                        center = Offset(size.width / 2f, size.height / 2f),
-                        radius = size.width * 0.6f
-                    )
-                )
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .systemBarsPadding(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Icon(
-                    Icons.Default.Warning,
-                    contentDescription = null,
-                    tint = Color(0xFFFFA29A).copy(alpha = pulseAlpha),
-                    modifier = Modifier
-                        .size(80.dp)
-                        .scale(pulseScale)
-                )
-                Spacer(modifier = Modifier.height(32.dp))
-                Text(
-                    "SYSTEM FAILURE",
-                    color = Color(0xFFFFA29A).copy(alpha = pulseAlpha),
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 4.sp
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                Text(
-                    "This app has been permanently disabled\ndue to unauthorized access.",
-                    color = Color(0xFFA0A2AF),
-                    fontSize = 14.sp,
-                    textAlign = TextAlign.Center,
-                    lineHeight = 22.sp
-                )
-            }
-        }
+        BackHandler { finish() }
+        AccessExpired()
     }
-
-
-
-
-
-
-
-
-
-
-
 
     /**
      * Compact God Mode status card shown in SetupView.

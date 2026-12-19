@@ -6,13 +6,18 @@ import android.view.Display
 import android.widget.Toast
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import com.peerlink.app.R
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.SportsSoccer
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -28,31 +33,31 @@ import kotlinx.coroutines.launch
 /** This tab never touches a game package, starts a service or requests permission. */
 @Composable
 internal fun PlayPeerLinkPage(onPlayWifi: () -> Unit) {
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(28.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Box(Modifier.size(86.dp).background(PL.gold.copy(alpha = 0.1f), CircleShape),
-            contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.SportsSoccer, null, Modifier.size(46.dp), tint = PL.gold)
-        }
-        Spacer(Modifier.height(24.dp))
-        Text("PLAY PEERLINK", color = PL.gold, fontSize = 12.sp, letterSpacing = 1.6.sp,
-            fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(8.dp))
-        Text("Coming soon", color = PL.ink, fontSize = 32.sp, lineHeight = 38.sp,
-            fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(12.dp))
-        Text("Solo matches are coming to PeerLink. You can play a friend now on the same Wi-Fi or hotspot.",
-            color = PL.muted, fontSize = 16.sp, lineHeight = 24.sp, textAlign = TextAlign.Center,
-            modifier = Modifier.widthIn(max = 340.dp))
-        Spacer(Modifier.height(28.dp))
-        Button(onClick = onPlayWifi, modifier = Modifier.heightIn(min = 52.dp).testTag("back-to-wifi"),
-            colors = ButtonDefaults.buttonColors(containerColor = PL.gold, contentColor = PL.paperInk)) {
-            Text("Play over Wi-Fi", fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.width(12.dp))
-            Icon(Icons.Rounded.ArrowForward, null, Modifier.size(20.dp))
+    Box(Modifier.fillMaxSize().background(PL.bg)) {
+        Image(painterResource(R.drawable.match_tunnel), null, Modifier.fillMaxWidth().fillMaxHeight(.65f),
+            contentScale = ContentScale.Crop)
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+            0f to PL.bg, .29f to Color.Transparent, .56f to PL.bg, 1f to PL.bg)))
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Spacer(Modifier.weight(1f).heightIn(min = 120.dp))
+            Text("SOLO MATCHES", color = PL.gold, fontSize = 12.sp, letterSpacing = 1.6.sp,
+                fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(6.dp))
+            Text("Coming soon", color = PL.ink, fontSize = 46.sp, lineHeight = 50.sp,
+                fontFamily = scoreboard, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(12.dp))
+            Text("While we prepare solo play, you can challenge a friend on the same Wi-Fi or hotspot.",
+                color = PL.inkSoft, fontSize = 15.sp, lineHeight = 22.sp, textAlign = TextAlign.Center,
+                modifier = Modifier.widthIn(max = 310.dp))
+            Spacer(Modifier.height(24.dp))
+            Button(onClick = onPlayWifi, shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.heightIn(min = 52.dp).testTag("back-to-wifi")) {
+                Text("Play over Wi-Fi", fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(12.dp))
+                Icon(Icons.Rounded.ArrowForward, null, Modifier.size(20.dp))
+            }
+            Spacer(Modifier.height(22.dp))
         }
     }
 }

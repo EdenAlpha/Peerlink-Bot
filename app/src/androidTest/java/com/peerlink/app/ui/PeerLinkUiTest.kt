@@ -29,7 +29,7 @@ class PeerLinkUiTest {
     @get:Rule val compose = createComposeRule()
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
-    private fun show(active: Boolean = false, largeText: Boolean = false, connect: () -> Unit = {}, disconnect: () -> Unit = {}, prime: () -> Unit = {}) {
+    private fun show(active: Boolean = false, largeText: Boolean = false, searching: Boolean = false, connect: () -> Unit = {}, disconnect: () -> Unit = {}, prime: () -> Unit = {}) {
         GodModeManager.init(context)
         context.getSharedPreferences("peerlink_prefs", Context.MODE_PRIVATE).edit().putString("username", "Emmanuel").commit()
         AppState.isRunning.set(active)
@@ -41,7 +41,8 @@ class PeerLinkUiTest {
             val current = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(current.density, if (largeText) 1.5f else 1f)) {
                 PeerLinkTheme {
-                    PeerLinkScreen(context, listOf(PeerInfo("Alex", "192.0.2.2")),
+                    PeerLinkScreen(context, if (searching) emptyList() else listOf(PeerInfo("Alex", "192.0.2.2")),
+                        if (searching) DiscoveryUiState(phase = DiscoveryPhase.SCANNING) else
                         DiscoveryUiState(phase = DiscoveryPhase.PEERS_FOUND, message = "One player nearby", peerCount = 1),
                         PeerLinkActions(saveName = {}, connectToPeer = { connect() }, disconnect = disconnect,
                             onSetupPrimeMode = prime))
@@ -65,10 +66,48 @@ class PeerLinkUiTest {
         AppState.sessionStartedElapsedMs.set(0)
     }
 
+    @Test fun searchProvidesNetworkInstructionsAndPrimeShortcut() {
+        var opened = 0
+        show(searching = true, prime = { opened++ })
+        compose.onNodeWithText("Looking for players…").assertIsDisplayed()
+        compose.onNodeWithText("same Wi-Fi or hotspot", substring = true).assertIsDisplayed()
+        screenshot("search")
+        compose.onNodeWithText("Prime Mode").performClick()
+        compose.runOnIdle { assertEquals(1, opened) }
+    }
+
+    @Test fun accessControlsShowRemainingTimeAndAcceptInput() {
+        var submitted = ""
+        val input = mutableStateOf("")
+        compose.setContent {
+            PeerLinkTheme {
+                AccessScreen("6B48EA", "4:30", input.value, false, { input.value = it }, { submitted = input.value })
+            }
+        }
+        compose.onNodeWithText("4:30").assertIsDisplayed()
+        screenshot("access")
+        compose.onNode(hasSetTextAction()).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetText) {
+            it(androidx.compose.ui.text.AnnotatedString("example"))
+        }
+        compose.onNodeWithText("Unlock").performClick()
+        compose.runOnIdle { assertEquals("example", submitted) }
+    }
+
+    @Test fun profileCanStillBeEdited() {
+        show()
+        compose.onNodeWithContentDescription("Edit player name").performClick()
+        compose.onNode(hasSetTextAction()).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetText) {
+            it(androidx.compose.ui.text.AnnotatedString("Keeper"))
+        }
+        screenshot("edit-name")
+        compose.onNodeWithText("Save").performClick()
+        compose.onNodeWithText("Keeper").assertIsDisplayed()
+    }
+
     @Test fun nearbyPlayerCanBeSelected() {
         var selected = 0
         show(connect = { selected++ })
-        compose.onNodeWithText("Good games.", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("LOCAL", substring = true).assertIsDisplayed()
         screenshot("home")
         compose.onNodeWithTag("home-list").performScrollToNode(hasText("Alex"))
         compose.onNodeWithText("Alex").performClick()
@@ -97,7 +136,7 @@ class PeerLinkUiTest {
         compose.onNodeWithText("Alex").assertIsDisplayed()
         compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithTag("settings-screen").assertIsDisplayed()
-        compose.onNodeWithText("Make it yours.").assertIsDisplayed()
+        compose.onNodeWithTag("settings-prime").assertIsDisplayed()
         screenshot("settings-large-text")
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithTag("home-list").assertIsDisplayed()
@@ -112,7 +151,7 @@ class PeerLinkUiTest {
         compose.onNodeWithText("Create room").assertDoesNotExist()
         screenshot("coming-soon")
         compose.onNodeWithTag("back-to-wifi").performScrollTo().performClick()
-        compose.onNodeWithText("Good games.", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("LOCAL", substring = true).assertIsDisplayed()
     }
 
     @Test fun wifiSettingsKeepDetailedCaptureOptional() {
@@ -197,7 +236,7 @@ class PeerLinkUiTest {
     }
 
     @Test fun launcherIconRendersAsAnAndroidDrawable() {
-        val icon = context.packageManager.getApplicationIcon(context.packageName)
+        val icon = requireNotNull(context.getDrawable(com.peerlink.app.R.mipmap.ic_launcher))
         val bitmap = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
         icon.setBounds(0, 0, bitmap.width, bitmap.height)
         icon.draw(android.graphics.Canvas(bitmap))

@@ -8,8 +8,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -23,6 +21,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -38,18 +37,12 @@ import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -60,7 +53,6 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.peerlink.app.core.AppState
@@ -86,25 +78,23 @@ import com.peerlink.app.godmode.PrimeGraphicsMode
 import com.peerlink.app.godmode.PrimeLinkState
 import com.peerlink.app.godmode.PrimeClient
 import com.peerlink.app.godmode.PrimeMemoryAggression
-import com.peerlink.app.service.CallMonitorService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 /* PeerLink: charcoal, warm paper, lime and violet. */
 internal object PL {
-    val bg        = Color(0xFF111318)
-    val elevated  = Color(0xFF181B22)
-    val surface   = Color(0xFF21242D)
-    val ink       = Color(0xFFF6F5F0)
-    val inkSoft   = Color(0xFFCCCBD2)
-    val muted     = Color(0xFFA0A2AF)
-    val line      = Color(0xFF323641)
+    val bg        = Color(0xFF0C0F13)
+    val elevated  = Color(0xFF171B21)
+    val surface   = Color(0xFF1E242B)
+    val ink       = Color(0xFFF6F8F6)
+    val inkSoft   = Color(0xFFD0D6DE)
+    val muted     = Color(0xFFA4ADBA)
+    val line      = Color(0xFF292F37)
     val lineSoft  = Color(0xFF484C59)
-    val gold      = Color(0xFFD2F47A)
+    val gold      = Color(0xFFC1F764)
     val goldSoft  = Color(0xFFE4F8B4)
     val goldDeep  = Color(0xFF91B750)
-    val green     = Color(0xFF7BE3C2)
+    val green     = Color(0xFF85E9B0)
     val greenGlow = Color(0xFFA5EFDA)
     val indigo    = Color(0xFFB5A2FF)
     val indigoGlow= Color(0xFFD5C8FF)
@@ -144,6 +134,7 @@ class PeerLinkActions(
 @Composable
 fun PeerLinkTheme(content: @Composable () -> Unit) {
     MaterialTheme(
+        typography = matchTypography,
         colorScheme = darkColorScheme(
             primary = PL.gold, onPrimary = PL.bg,
             secondary = PL.indigo, onSecondary = PL.bg,
@@ -172,8 +163,6 @@ fun PeerLinkScreen(
     var sessionError by remember { mutableStateOf(AppState.sessionError.get()) }
     var tunneled by remember { mutableStateOf(AppState.tunneled.get()) }
     var passed by remember { mutableStateOf(AppState.passedThrough.get()) }
-    var myIp by remember { mutableStateOf(AppState.myFabricatedIp) }
-    var peerIp by remember { mutableStateOf(AppState.peerFabricatedIp) }
     var since by remember { mutableStateOf(0L) }
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentActions by rememberUpdatedState(actions)
@@ -186,8 +175,6 @@ fun PeerLinkScreen(
                 passed = AppState.passedThrough.get()
                 sessionPhase = AppState.sessionPhase.get()
                 sessionError = AppState.sessionError.get()
-                myIp = AppState.myFabricatedIp
-                peerIp = AppState.peerFabricatedIp
                 delay(500L)
             }
         }
@@ -257,7 +244,7 @@ fun PeerLinkScreen(
     // making all Prime tools clickable long before PrimeServer was actually
     // running. The user reported "all the prime mode buttons turn on fully
     // clickable and am wondering did it connect or not?" — this fixes that.
-    // Tools are visually disabled (alpha 0.35) until Prime Mode is truly active.
+    // Unpaired shortcuts open setup. Paired tools retain their individual rules.
     val primeActive = primeState == GodModeManager.State.PRIME_MODE_ACTIVE
     val primeReady = primeSetup.bootstrapped || primeSetup.pairedTrusted
 
@@ -273,25 +260,27 @@ fun PeerLinkScreen(
 
     Box(Modifier.fillMaxSize().background(PL.bg)) {
         Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Image(painterResource(R.drawable.peerlink_emblem), null, Modifier.size(42.dp).scale(1.4f))
-                Column(Modifier.weight(1f).pointerInput(actions.isAdmin) {
-                    detectTapGestures(onLongPress = { if (!actions.isAdmin) adminUnlockOpen = true })
-                }) {
-                    Text("PeerLink", fontSize = 22.sp, fontWeight = FontWeight.Bold,
-                        color = PL.ink, letterSpacing = (-0.6).sp)
-                    Text("Better together", fontSize = 12.sp, color = PL.muted)
+            Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 10.dp, top = 8.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Image(painterResource(R.drawable.ic_peerlink_mark), null, Modifier.size(34.dp))
+                Spacer(Modifier.width(9.dp))
+                Text("PeerLink", fontSize = 23.sp, fontWeight = FontWeight.Bold, color = PL.ink,
+                    letterSpacing = (-1).sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).pointerInput(actions.isAdmin) {
+                        detectTapGestures(onLongPress = { if (!actions.isAdmin) adminUnlockOpen = true })
+                    })
+                if (pager.currentPage != 0 && connected) {
+                    Icon(Icons.Outlined.Link, "Connected", tint = PL.gold)
                 }
-                DarkHeaderBtn(Icons.Rounded.Settings) { showGeneralSettings = true }
-                StatusChip(sessionPhase)
+                IconButton(onClick = { showGeneralSettings = true }) {
+                    Icon(Icons.Outlined.Settings, "Settings", tint = PL.ink, modifier = Modifier.size(24.dp))
+                }
             }
 
             HorizontalPager(state = pager, modifier = Modifier.weight(1f)) { page ->
                 if (page == 0) MainPage(
                     name, { name = it; actions.saveName(it) },
-                    connected, sessionPhase, sessionError, peers, discovery, tunneled, passed, myIp, peerIp, since, primeActive, primeReady,
+                    connected, sessionPhase, sessionError, peers, discovery, tunneled, passed, since, primeActive, primeReady,
                     onTapPeer = { p ->
                         if (!connected && (sessionPhase == PeerSessionPhase.IDLE || sessionPhase == PeerSessionPhase.ERROR)) {
                             actions.connectToPeer(p)
@@ -312,32 +301,14 @@ fun PeerLinkScreen(
                             }; true
                         }
                     },
+                    onPrime = actions.onSetupPrimeMode,
                     callBlockOn = actions.callBlockEnabled(),
                     ctx = ctx
                 ) else if (page == 1) CoinPage() else PlayPeerLinkPage {
                     uiScope.launch { pager.animateScrollToPage(0) }
                 }
             }
-            NavigationBar(containerColor = PL.elevated, tonalElevation = 0.dp) {
-                NavigationBarItem(
-                    selected = pager.currentPage == 0,
-                    onClick = { uiScope.launch { pager.animateScrollToPage(0) } },
-                    icon = { Icon(Icons.Rounded.SportsEsports, null) }, label = { Text("Play") },
-                    colors = peerNavigationColors(),
-                )
-                NavigationBarItem(
-                    selected = pager.currentPage == 1,
-                    onClick = { uiScope.launch { pager.animateScrollToPage(1) } },
-                    icon = { Icon(Icons.Rounded.BarChart, null) }, label = { Text("Activity") },
-                    colors = peerNavigationColors(),
-                )
-                NavigationBarItem(
-                    selected = pager.currentPage == 2,
-                    onClick = { uiScope.launch { pager.animateScrollToPage(2) } },
-                    icon = { Icon(Icons.Rounded.SportsSoccer, null) }, label = { Text("Play PeerLink") },
-                    colors = peerNavigationColors(),
-                )
-            }
+            MatchNavigation(pager.currentPage) { page -> uiScope.launch { pager.animateScrollToPage(page) } }
         }
 
         if (adminOpen) Box(Modifier.fillMaxSize().background(Color(0xCC000000)).clickable(
@@ -369,21 +340,14 @@ fun PeerLinkScreen(
 }
 
 @Composable
-private fun peerNavigationColors() = NavigationBarItemDefaults.colors(
-    selectedIconColor = PL.bg, selectedTextColor = PL.gold,
-    indicatorColor = PL.gold,
-    unselectedIconColor = PL.muted, unselectedTextColor = PL.muted,
-)
-
-@Composable
 private fun MainPage(
     name: String, onName: (String) -> Unit,
     connected: Boolean, sessionPhase: PeerSessionPhase, sessionError: String?,
     peers: List<PeerInfo>, discovery: DiscoveryUiState,
-    tunneled: Long, passed: Long, myIp: String, peerIp: String,
+    tunneled: Long, passed: Long,
     since: Long, primeActive: Boolean, primeReady: Boolean,
     onTapPeer: (PeerInfo) -> Unit, onDisconnect: () -> Unit,
-    onRetryDiscovery: () -> Unit,
+    onRetryDiscovery: () -> Unit, onPrime: () -> Unit,
     onToolToggle: (String, Boolean) -> Boolean, callBlockOn: Boolean,
     ctx: Context,
 ) {
@@ -396,12 +360,12 @@ private fun MainPage(
         sessionPhase == PeerSessionPhase.STOPPING
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("home-list"),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 26.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        item(key = "identity") { NameRow(name, onName) }
         item(key = "connection") {
-            ConnectionCore(connected, sessionPhase, sessionError, myIp, peerIp, since, openGame)
+            ConnectionCore(connected, sessionPhase, sessionError, since, openGame)
+            if (!connected && !connectionPending) NameRow(name, onName)
             if (connected && primeActive && displayStatus.isNotBlank()) {
                 Text(displayStatus, color = PL.muted, fontSize = 13.sp,
                     modifier = Modifier.padding(start = 8.dp, top = 10.dp).testTag("wifi-display-status"))
@@ -409,9 +373,10 @@ private fun MainPage(
         }
         if (connected) {
             item(key = "traffic") {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    StatCard(Modifier.weight(1f), "Game packets", tunneled, PL.green, true)
-                    StatCard(Modifier.weight(1f), "Other packets", passed, PL.gold, false)
+                Row(Modifier.fillMaxWidth().background(PL.elevated, RoundedCornerShape(14.dp)).padding(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    StatCard(Modifier.weight(1f), "Game packets", tunneled, PL.green)
+                    StatCard(Modifier.weight(1f), "Other packets", passed, PL.gold)
                 }
             }
             item(key = "disconnect") {
@@ -422,9 +387,9 @@ private fun MainPage(
         } else {
             item(key = "players-title") {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Nearby players", color = PL.ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
+                    Text("Nearby players", color = PL.ink, fontSize = 20.sp, letterSpacing = (-0.55).sp, fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f))
-                    TextButton(onClick = onRetryDiscovery) {
+                    TextButton(onClick = onRetryDiscovery, contentPadding = PaddingValues(3.dp)) {
                         Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(5.dp))
                         Text("Refresh")
@@ -433,27 +398,31 @@ private fun MainPage(
             }
             if (peers.isEmpty()) item(key = "no-players") { EmptyPeers(discovery) }
             items(peers.distinctBy { it.ip }, key = { "peer:${it.ip}" }) { peer ->
-                PeerRow(peer, false, onTap = { onTapPeer(peer) })
+                PeerRow(peer, onTap = { onTapPeer(peer) })
             }
         }
         if (liveMatch.phase == MatchPhase.LIVE) {
             item(key = "match") { LiveScoreStrip(liveMatch) }
         }
         item(key = "prime") {
-            Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.Bolt, null, tint = PL.indigo, modifier = Modifier.size(22.dp))
-                    Text("Make it your game", color = PL.ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f))
-                    Text(if (primeActive) "Active" else if (primeReady) "Ready" else "Optional",
-                        color = if (primeActive) PL.green else PL.muted, fontSize = 12.sp)
+            Column(Modifier.fillMaxWidth().padding(top = 14.dp)) {
+                HorizontalDivider(color = PL.line)
+                Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onPrime)
+                    .padding(vertical = 17.dp).testTag("home-prime"),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Bolt, null, tint = PL.gold, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("Prime Mode", color = PL.ink, fontSize = 18.sp, letterSpacing = (-0.45).sp,
+                        fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text(if (primeActive) "Active" else if (primeReady) "Manage" else "Set up",
+                        color = if (primeActive) PL.green else PL.inkSoft, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    Icon(Icons.Rounded.ChevronRight, null, tint = PL.muted, modifier = Modifier.size(19.dp))
                 }
-                Spacer(Modifier.height(6.dp))
-                Text(if (primeReady) "Your match preferences, in one place." else "Set up Prime Mode in Settings for more control.",
-                    color = PL.muted, fontSize = 13.sp, lineHeight = 19.sp)
-                Spacer(Modifier.height(14.dp))
-                PrimeDeck(primeReady, primeActive, callBlockOn, onToolToggle, ctx)
-                if (primeReady && !connected && !connectionPending) WifiClearRamButton()
+                PrimeDeck(primeReady, primeActive, callBlockOn, onToolToggle, onPrime)
+                if (primeReady && !connected && !connectionPending) {
+                    Spacer(Modifier.height(12.dp))
+                    WifiClearRamButton()
+                }
             }
         }
     }
@@ -481,29 +450,6 @@ private fun DisconnectCard(peerName: String, onDisconnect: () -> Unit) {
 }
 
 /* ─── Components ─── */
-@Composable private fun DarkHeaderBtn(icon: ImageVector, onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
-        Icon(icon, contentDescription = if (icon == Icons.Rounded.Settings) "Settings" else "Open menu", tint = PL.inkSoft)
-    }
-}
-
-@Composable private fun StatusChip(phase: PeerSessionPhase) {
-    val (label, color) = when (phase) {
-        PeerSessionPhase.ACTIVE -> "Connected" to PL.green
-        PeerSessionPhase.PAIRING -> "Pairing" to PL.gold
-        PeerSessionPhase.STARTING_TUNNEL -> "Starting" to PL.gold
-        PeerSessionPhase.VERIFYING_PATH -> "Checking" to PL.indigoGlow
-        PeerSessionPhase.STOPPING -> "Stopping" to PL.muted
-        PeerSessionPhase.ERROR -> "Retry" to PL.red
-        PeerSessionPhase.IDLE -> "Ready" to PL.muted
-    }
-    Row(Modifier.clip(RoundedCornerShape(50)).background(color.copy(alpha = 0.10f)).padding(10.dp, 7.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Box(Modifier.size(6.dp).background(color, CircleShape))
-        Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = color)
-    }
-}
-
 @Composable private fun DarkCard(modifier: Modifier = Modifier, padding: Dp = 16.dp, content: @Composable ColumnScope.() -> Unit) {
     Column(modifier = modifier.glass(20.dp).padding(padding), content = content)
 }
@@ -518,34 +464,50 @@ private fun DisconnectCard(peerName: String, onDisconnect: () -> Unit) {
 @Composable private fun NameRow(name: String, onSave: (String) -> Unit) {
     var editing by rememberSaveable { mutableStateOf(false) }
     var draft by rememberSaveable(name) { mutableStateOf(name) }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("PLAY AS", fontSize = 11.sp, letterSpacing = 1.4.sp, color = PL.indigo)
-            Text(name.ifBlank { "Choose your name" }, fontSize = 21.sp, color = PL.ink,
-                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    BackHandler(enabled = editing) { editing = false }
+    if (editing) {
+        Column(Modifier.fillMaxWidth().padding(top = 14.dp)) {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { if (it.length <= 18) draft = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Player name") },
+                supportingText = { Text("Visible to nearby players  ·  ${draft.length}/18") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+            )
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                TextButton(onClick = { editing = false }) { Text("Cancel") }
+                Button(enabled = draft.isNotBlank(), onClick = { onSave(draft.trim()); editing = false },
+                    shape = RoundedCornerShape(10.dp)) { Text("Save") }
+            }
         }
-        IconButton(onClick = { draft = name; editing = true }) {
-            Icon(Icons.Rounded.Edit, "Edit player name", tint = PL.inkSoft, modifier = Modifier.size(20.dp))
-        }
+        HorizontalDivider(color = PL.line)
+        return
     }
-    if (editing) AlertDialog(
-        onDismissRequest = { editing = false },
-        title = { Text("Player name") },
-        text = {
-            OutlinedTextField(value = draft, onValueChange = { if (it.length <= 18) draft = it },
-                label = { Text("Name shown to nearby players") }, singleLine = true,
-                supportingText = { Text("${draft.length}/18 characters") })
-        },
-        confirmButton = {
-            TextButton(enabled = draft.isNotBlank(), onClick = { onSave(draft.trim()); editing = false }) { Text("Save") }
-        },
-        dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancel") } },
-    )
+    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Edit player name") {
+        draft = name
+        editing = true
+    }.heightIn(min = 56.dp).padding(horizontal = 2.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Outlined.PersonOutline, null, tint = PL.muted, modifier = Modifier.size(19.dp))
+        Spacer(Modifier.width(8.dp))
+        Text("Playing as", fontSize = 14.sp, color = PL.muted, lineHeight = 19.sp)
+        Spacer(Modifier.width(6.dp))
+        Text(name.ifBlank { "Choose name" }, fontSize = 14.sp, color = PL.ink,
+            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false))
+        Spacer(Modifier.width(9.dp))
+        Icon(Icons.Outlined.Edit, "Edit player name", tint = PL.muted, modifier = Modifier.size(16.dp))
+    }
+    HorizontalDivider(color = PL.line)
+
 }
 
 @Composable private fun ConnectionCore(
     connected: Boolean, phase: PeerSessionPhase, error: String?,
-    myIp: String, peerIp: String, since: Long,
+    since: Long,
     onOpenGame: () -> Unit,
 ) {
     val owner = LocalLifecycleOwner.current
@@ -561,67 +523,34 @@ private fun DisconnectCard(peerName: String, onDisconnect: () -> Unit) {
         }
     }
     val title = when (phase) {
-        PeerSessionPhase.IDLE -> "Good games.\nGreat company."
-        PeerSessionPhase.PAIRING -> "Meeting your player."
-        PeerSessionPhase.STARTING_TUNNEL -> "Preparing your link."
-        PeerSessionPhase.VERIFYING_PATH -> "Checking the connection."
-        PeerSessionPhase.ACTIVE -> "Your friend.\nYour next match."
-        PeerSessionPhase.STOPPING -> "Ending the connection."
-        PeerSessionPhase.ERROR -> "Let's reconnect."
+        PeerSessionPhase.IDLE -> "LOCAL\nMATCH"
+        PeerSessionPhase.PAIRING -> "PAIRING"
+        PeerSessionPhase.STARTING_TUNNEL -> "SETTING UP"
+        PeerSessionPhase.VERIFYING_PATH -> "CHECKING\nLINK"
+        PeerSessionPhase.ACTIVE -> "MATCH\nREADY"
+        PeerSessionPhase.STOPPING -> "CLOSING"
+        PeerSessionPhase.ERROR -> "LINK FAILED"
     }
-    val description = when (phase) {
-        PeerSessionPhase.IDLE -> "Join the same Wi-Fi or hotspot. Find your friend below and connect."
-        PeerSessionPhase.PAIRING -> "Keep PeerLink open on both phones while they pair."
-        PeerSessionPhase.STARTING_TUNNEL -> "Allow the VPN request on each phone to continue."
-        PeerSessionPhase.VERIFYING_PATH -> "Making sure both phones can exchange game traffic."
-        PeerSessionPhase.ACTIVE -> "Open your game on both phones and start your match."
-        PeerSessionPhase.STOPPING -> "Closing this session before you connect again."
-        PeerSessionPhase.ERROR -> error ?: "Check that both phones are on the same network, then try again."
+    MatchBanner(title, connected, elapsed)
+    val message = when (phase) {
+        PeerSessionPhase.ERROR -> error?.takeIf { it.isNotBlank() } ?: "Check both phones are on the same Wi-Fi or hotspot and try again."
+        PeerSessionPhase.STARTING_TUNNEL -> "Allow the VPN request on both phones."
+        PeerSessionPhase.ACTIVE -> "Start a friend match in eFootball on both phones."
+        else -> null
     }
-    val paper = if (phase == PeerSessionPhase.ERROR) Color(0xFFFFE4DE) else PL.paper
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp))
-        .background(Brush.linearGradient(listOf(paper, if (connected) Color(0xFFDDF1D3) else Color(0xFFE3E5F4))))
-        .padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                Box(Modifier.size(7.dp).background(if (connected) Color(0xFF297353) else PL.paperSoft, CircleShape))
-                Text(if (connected) "LINK ACTIVE · $elapsed" else "PLAY SIDE BY SIDE", color = PL.paperSoft,
-                    fontSize = 11.sp, letterSpacing = 1.sp, fontWeight = FontWeight.SemiBold)
-            }
-            Box(Modifier.size(54.dp).background(PL.paperInk, CircleShape), contentAlignment = Alignment.Center) {
-                Image(painterResource(R.drawable.peerlink_emblem), null, Modifier.size(54.dp).scale(1.35f))
-            }
-        }
-        Text(title, color = PL.paperInk, fontSize = 32.sp, lineHeight = 36.sp,
-            fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
-        Text(description, color = PL.paperSoft, fontSize = 14.sp, lineHeight = 21.sp)
-        if (connected) {
-            Button(onClick = onOpenGame, shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.buttonColors(containerColor = PL.paperInk, contentColor = PL.paper),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
-                Text("Open eFootball", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Icon(Icons.Rounded.NorthEast, null, Modifier.size(19.dp))
-            }
-        } else if (phase == PeerSessionPhase.IDLE) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Rounded.Wifi, null, tint = PL.paperSoft, modifier = Modifier.size(18.dp))
-                Text("Same Wi-Fi. Ready when you are.", color = PL.paperSoft, fontSize = 12.sp)
-            }
+    if (message != null) Text(message, color = if (phase == PeerSessionPhase.ERROR) PL.red else PL.inkSoft,
+        fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(vertical = 14.dp))
+    if (connected && phase == PeerSessionPhase.ACTIVE) {
+        Button(onClick = onOpenGame, shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)) {
+            Text("Open eFootball", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.width(10.dp))
+            Icon(Icons.Rounded.NorthEast, null, Modifier.size(19.dp))
         }
     }
 }
 
-@Composable private fun IpPill(label: String, ip: String) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
-        modifier = Modifier.clip(RoundedCornerShape(100.dp)).background(Color.White.copy(alpha = 0.05f)).padding(horizontal = 9.dp, vertical = 4.dp)) {
-        Text(label, fontSize = 8.sp, fontWeight = FontWeight.ExtraBold, color = PL.muted, letterSpacing = 0.8.sp)
-        Text(ip, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = PL.inkSoft, fontFamily = FontFamily.Monospace)
-    }
-}
-
-
-@Composable private fun StatCard(modifier: Modifier, label: String, value: Long, color: Color, up: Boolean) {
+@Composable private fun StatCard(modifier: Modifier, label: String, value: Long, color: Color) {
     Column(modifier.padding(vertical = 4.dp, horizontal = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, fontSize = 12.sp, color = PL.inkSoft)
         Text("%,d".format(value), fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = color,
@@ -640,55 +569,59 @@ private fun DisconnectCard(peerName: String, onDisconnect: () -> Unit) {
 }
 
 @Composable private fun EmptyPeers(discovery: DiscoveryUiState) {
-    val waiting = discovery.phase == DiscoveryPhase.WAITING_FOR_WIFI
-    val denied = discovery.phase == DiscoveryPhase.WAITING_FOR_PERMISSION
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.size(50.dp).background(PL.indigo.copy(alpha = 0.14f), CircleShape), contentAlignment = Alignment.Center) {
-            Icon(if (waiting) Icons.Rounded.WifiOff else if (denied) Icons.Rounded.Lock else Icons.Rounded.PeopleOutline,
-                null, tint = PL.indigo, modifier = Modifier.size(24.dp))
+    val (icon, title) = when (discovery.phase) {
+        DiscoveryPhase.WAITING_FOR_WIFI -> Icons.Outlined.WifiOff to "Join a Wi-Fi network"
+        DiscoveryPhase.WAITING_FOR_PERMISSION -> Icons.Outlined.Lock to "Allow nearby discovery"
+        DiscoveryPhase.ERROR -> Icons.Outlined.ErrorOutline to "Discovery interrupted"
+        DiscoveryPhase.PAUSED -> Icons.Outlined.Pause to "Discovery paused"
+        else -> Icons.Outlined.Radar to "Looking for players…"
+    }
+    val detail = if (discovery.canRetry && discovery.message.isNotBlank()) discovery.message
+        else "Open PeerLink on both phones using the same Wi-Fi or hotspot."
+    Row(Modifier.fillMaxWidth().background(PL.elevated, RoundedCornerShape(14.dp)).padding(18.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Icon(icon, null, tint = PL.gold, modifier = Modifier.size(32.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = PL.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(detail, color = PL.muted, fontSize = 13.sp, lineHeight = 19.sp,
+                modifier = Modifier.padding(top = 4.dp))
         }
-        Text(if (waiting) "Bring both phones onto Wi-Fi" else if (denied) "Allow nearby discovery" else "Looking for your player",
-            color = PL.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-        // The scanning blurb was removed from the main UI; only a real result
-        // (or a real problem) earns a line here.
-        if (discovery.message.isNotBlank()) {
-            Text(discovery.message, color = PL.inkSoft, fontSize = 13.sp, lineHeight = 20.sp)
-        }
-        Text("Open PeerLink on your friend's phone too. You can use a phone hotspot or the same Wi-Fi network.",
-            color = PL.muted, fontSize = 12.sp, lineHeight = 18.sp)
     }
 }
 
-@Composable private fun PeerRow(peer: PeerInfo, isConnected: Boolean, isNew: Boolean = false, onTap: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable(enabled = !isConnected, onClick = onTap).padding(vertical = 12.dp, horizontal = 4.dp),
+@Composable private fun PeerRow(peer: PeerInfo, onTap: () -> Unit) {
+    val name = peer.name.ifBlank { "Nearby player" }
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(PL.elevated)
+        .clickable(role = Role.Button, onClickLabel = "Connect to $name", onClick = onTap)
+        .padding(horizontal = 15.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.size(50.dp).clip(CircleShape).background(PL.indigo.copy(alpha = 0.16f)),
+        Box(Modifier.size(44.dp).background(PL.indigo.copy(alpha = .14f), CircleShape),
             contentAlignment = Alignment.Center) {
-            Text(peer.name.firstOrNull()?.uppercase() ?: "P", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = PL.indigo)
+            Text(name.take(1).uppercase(), fontSize = 19.sp, color = PL.indigoGlow, fontWeight = FontWeight.Bold)
         }
         Column(Modifier.weight(1f)) {
-            Text(peer.name.ifBlank { "Nearby player" }, color = PL.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(if (isConnected) "Connected" else "Available on your network", color = PL.muted, fontSize = 12.sp)
+            Text(name, color = PL.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Box(Modifier.size(6.dp).background(PL.green, CircleShape))
+                Text("Available", color = PL.muted, fontSize = 12.sp, lineHeight = 17.sp)
+            }
         }
-        Box(Modifier.size(44.dp).background(PL.gold, CircleShape), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.ArrowForward, contentDescription = "Connect to ${peer.name.ifBlank { "player" }}", tint = PL.bg, modifier = Modifier.size(20.dp))
-        }
+        if (LocalDensity.current.fontScale <= 1.35f) {
+            Text("Connect", fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold,
+                color = PL.bg, modifier = Modifier.background(PL.gold, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 17.dp, vertical = 11.dp))
+        } else Icon(Icons.Rounded.ArrowForward, "Connect", tint = PL.gold)
     }
 }
 
-
-
-
-
-/* ─── Prime Deck ─── */
 @Composable private fun WifiClearRamButton() {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("Close eligible cached apps once before connecting.") }
+    var status by remember { mutableStateOf("Close unused background apps before connecting.") }
     OutlinedButton(
         modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("wifi-clear-ram"),
-        enabled = !busy,
+        enabled = !busy, shape = RoundedCornerShape(12.dp),
         onClick = {
             busy = true
             scope.launch {
@@ -709,7 +642,7 @@ private fun DisconnectCard(peerName: String, onDisconnect: () -> Unit) {
         Spacer(Modifier.width(8.dp))
         Text(if (busy) "Clearing RAM…" else "Clear RAM", color = PL.gold)
     }
-    Text(status, fontSize = 12.sp, color = PL.muted, lineHeight = 17.sp)
+    Text(status, fontSize = 12.sp, color = PL.muted, lineHeight = 17.sp, modifier = Modifier.padding(top = 7.dp))
 }
 
 @Composable private fun PrimeDeck(
@@ -717,12 +650,12 @@ private fun DisconnectCard(peerName: String, onDisconnect: () -> Unit) {
     primeActive: Boolean,
     callBlockOn: Boolean,
     onToggle: (String, Boolean) -> Boolean,
-    ctx: Context,
+    onPrime: () -> Unit,
 ) {
     val gm = GodModeManager
     val tools = listOf(
-        Tool("shield", "Shield", Icons.Rounded.Shield),
-        Tool("calls", "No Calls", Icons.Rounded.PhoneDisabled)
+        Tool("shield", "Shield", Icons.Outlined.Shield),
+        Tool("calls", "No calls", Icons.Outlined.PhoneDisabled)
     )
     val states = remember(primeReady, primeActive, callBlockOn) {
         mutableStateMapOf(
@@ -732,7 +665,7 @@ private fun DisconnectCard(peerName: String, onDisconnect: () -> Unit) {
     }
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val columns = if (maxWidth >= 340.dp && fontScale <= 1.3f) 2 else 1
+        val columns = if (maxWidth >= 302.dp && fontScale <= 1.24f) 2 else 1
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             tools.chunked(columns).forEach { group ->
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -740,27 +673,24 @@ private fun DisconnectCard(peerName: String, onDisconnect: () -> Unit) {
                         val selected = states[t.key] == true
                         val on = if (t.key == "calls") callBlockOn else primeActive && selected
                         val enabled = primeReady && (t.key == "calls" || !primeActive)
-                        val tint = when (t.key) {
-                            "shield" -> PL.indigo
-                            else -> PL.red
+                        val color = if (on) PL.gold else PL.inkSoft
+                        val action = when {
+                            !primeReady -> Modifier.clickable(role = Role.Button, onClick = onPrime)
+                            else -> Modifier.toggleable(value = selected, enabled = enabled, role = Role.Switch) { want ->
+                                if (onToggle(t.key, want)) states[t.key] = want
+                            }
                         }
-                        Row(Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
-                            .toggleable(value = selected, enabled = enabled, role = Role.Switch) { want ->
-                                if (onToggle(t.key, want)) {
-                                    states[t.key] = want
-                                }
-                            }.heightIn(min = 68.dp).padding(vertical = 8.dp),
+                        Row(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(PL.elevated)
+                            .then(action).heightIn(min = 65.dp).padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Box(Modifier.size(40.dp).background(tint.copy(alpha = if (on) 0.22f else 0.10f), CircleShape),
-                                contentAlignment = Alignment.Center) {
-                                Icon(t.icon, null, tint = tint, modifier = Modifier.size(19.dp))
-                            }
+                            Icon(t.icon, null, tint = color, modifier = Modifier.size(21.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(t.label, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = PL.ink)
-                                Text(if (!primeReady) "Set up Prime" else if (on) "On" else if (selected) "Ready" else "Off",
-                                    fontSize = 11.sp, color = if (on) tint else PL.muted)
+                                Text(t.label, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold, color = PL.ink)
+                                if (primeReady) Text(if (on) "On" else if (selected) "Ready" else "Off",
+                                    fontSize = 12.sp, lineHeight = 16.sp, color = if (on) color else PL.muted)
                             }
+                            if (!primeReady) Icon(Icons.Outlined.Lock, null, tint = PL.muted, modifier = Modifier.size(14.dp))
                         }
                     }
                 }
@@ -786,39 +716,48 @@ private data class Tool(val key: String, val label: String, val icon: ImageVecto
             .getString("username", "")?.trim().orEmpty().ifBlank { "You" }
     }
     val history = remember(stats.records) { stats.records.sortedByDescending { it.endedAtMs } }
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        Spacer(Modifier.height(4.dp))
-        Text("Your activity", color = PL.ink, fontSize = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
-        Text("Your matches and PeerCoins, together.", color = PL.inkSoft, fontSize = 14.sp)
-        Spacer(Modifier.height(2.dp))
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 18.dp, end = 18.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text("Your activity", color = PL.ink, fontSize = 25.sp, lineHeight = 32.sp,
+            fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp)
         MatchHeroCard(live, me, history.firstOrNull())
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
-            .background(Brush.linearGradient(listOf(Color(0xFF302C44), Color(0xFF242331))))
-            .padding(24.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("YOUR PEERCOINS", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = PL.indigoGlow, letterSpacing = 1.4.sp)
-                Text(formatCents(stats.balanceCents), fontSize = 42.sp, fontWeight = FontWeight.Bold, color = PL.ink, letterSpacing = (-1.5).sp)
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(PL.elevated)) {
+            Box(Modifier.fillMaxWidth().background(Color(0xFF192820))) {
+                PitchLines(Modifier.matchParentSize().padding(start = 90.dp))
+                Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
+                    listOf(Color(0xFF192820), Color(0xEB192820), Color.Transparent))))
+                Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
+                    Text("PEERCOINS", fontSize = 11.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold,
+                        color = PL.gold, letterSpacing = 1.3.sp)
+                    Text(formatCents(stats.balanceCents), fontFamily = scoreboard, fontSize = 46.sp,
+                        lineHeight = 50.sp, color = PL.ink)
+                }
             }
-            Box(Modifier.size(50.dp).background(PL.indigo, CircleShape), contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.Star, null, tint = PL.bg, modifier = Modifier.size(26.dp))
+            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
+                CoinTile(Modifier.weight(1f), "Played", stats.matchCount.toString(), PL.ink)
+                CoinTile(Modifier.weight(1f), "Won", stats.wins.toString(), PL.gold)
+                CoinTile(Modifier.weight(1f), "Drawn", stats.draws.toString(), PL.ink)
+                CoinTile(Modifier.weight(1f), "Lost", stats.losses.toString(), PL.ink)
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            CoinTile(Modifier.weight(1f), "Settled", "${stats.matchCount}", PL.ink)
-            CoinTile(Modifier.weight(1f), "Wins", "${stats.wins}", PL.green)
-        }
-        if (history.isEmpty()) Column(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
-            Text("No matches yet", color = PL.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
-            Text("Connect with a nearby player to get started. Completed sessions appear here.", color = PL.inkSoft, fontSize = 13.sp, lineHeight = 20.sp)
-        }
-        if (history.isNotEmpty()) {
-            Text("Match history", color = PL.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Text("Only verified eFootball results count toward your record and PeerCoin balance.",
+            fontSize = 13.sp, color = PL.muted, lineHeight = 19.sp)
+        HorizontalDivider(color = PL.line)
+        Text("Match history", color = PL.ink, fontSize = 19.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp)
+        if (history.isEmpty()) {
+            Column(Modifier.fillMaxWidth().padding(vertical = 24.dp, horizontal = 15.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Outlined.ReceiptLong, null, tint = PL.muted, modifier = Modifier.size(32.dp))
+                Spacer(Modifier.height(12.dp))
+                Text("No matches yet", color = PL.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Text("Your results will appear here after your first match.", color = PL.muted,
+                    textAlign = TextAlign.Center, fontSize = 14.sp, lineHeight = 21.sp)
+            }
         }
         history.take(8).forEach { match ->
             MatchHistoryCard(match)
         }
-        Text("Only matches verified from the eFootball final result screen can change this balance.", fontSize = 12.sp, color = PL.inkSoft, lineHeight = 18.sp, modifier = Modifier.padding(4.dp))
     }
 }
 
@@ -835,9 +774,7 @@ private data class Tool(val key: String, val label: String, val icon: ImageVecto
     val finished = !liveActive && lastMatch != null
 
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
-            .background(Brush.linearGradient(listOf(Color(0xFF232733), Color(0xFF1A1D26))))
-            .border(1.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(28.dp))
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(PL.elevated)
             .padding(20.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -870,7 +807,7 @@ private data class Tool(val key: String, val label: String, val icon: ImageVecto
         Spacer(Modifier.height(16.dp))
         // Score gets the full width to itself — nothing competes for the space.
         Crossfade(targetState = "$home – $away", label = "heroScore") { score ->
-            Text(score, fontSize = 52.sp, fontWeight = FontWeight.ExtraBold, color = PL.ink,
+            Text(score, fontSize = 52.sp, lineHeight = 56.sp, fontFamily = scoreboard, color = PL.ink,
                 letterSpacing = (-2).sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
         }
         if (finished && lastMatch != null) {
@@ -1054,7 +991,7 @@ private fun statLabel(name: String): String = when (name) {
     Column(m.padding(vertical = 12.dp)) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
             Text(value, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = c)
-            Text(label.uppercase(), fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = PL.muted, letterSpacing = 1.sp)
+            Text(label, fontSize = 12.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, color = PL.muted)
         }
     }
 }
@@ -1101,7 +1038,7 @@ private fun GeneralSettingsOverlay(
     ctx: Context,
 ) {
     Box(Modifier.fillMaxSize().background(PL.bg)) {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Column(Modifier.fillMaxSize().systemBarsPadding()) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).testTag("settings-screen"),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1158,40 +1095,23 @@ private fun SettingsPage(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        item(key = "heading") {
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text("YOUR EXPERIENCE", color = PL.indigoGlow, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
-                Text("Make it yours.", color = PL.ink, fontSize = 29.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp)
-                Text("A few thoughtful controls for the way you play.", color = PL.inkSoft, fontSize = 14.sp, lineHeight = 20.sp)
-            }
-        }
         item(key = "prime") {
-            val shape = RoundedCornerShape(26.dp)
-            Column(
-                Modifier.fillMaxWidth().clip(shape)
-                    .background(Brush.linearGradient(listOf(Color(0xFF302C48), Color(0xFF242633), Color(0xFF222D29))))
-                    .border(1.dp, PL.indigo.copy(alpha = 0.25f), shape).padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(Modifier.size(46.dp).clip(RoundedCornerShape(15.dp)).background(PL.indigo.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.AutoAwesome, null, tint = PL.indigoGlow, modifier = Modifier.size(23.dp))
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text("PRIME MODE", color = PL.indigoGlow, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-                        Text(if (primeActive) "Active" else if (primeReady) "Ready to activate" else "Optional setup",
-                            color = PL.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    }
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(PL.elevated).padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Icon(Icons.Rounded.Bolt, null, tint = PL.gold, modifier = Modifier.size(24.dp))
+                    Text("Prime Mode", fontSize = 20.sp, color = PL.ink, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f), letterSpacing = (-0.5).sp)
+                    Text(if (primeActive) "Active" else if (primeReady) "Paired" else "Optional",
+                        color = if (primeActive) PL.green else PL.muted, fontSize = 12.sp)
                 }
-                Text("More control over your phone while you play.", color = PL.ink, fontSize = 18.sp,
-                    lineHeight = 23.sp, fontWeight = FontWeight.Bold)
-                Text("Pair once to access the controls supported by your phone.", color = PL.inkSoft, fontSize = 12.5.sp, lineHeight = 18.sp)
+                Text("Manage RAM, limit interruptions and keep your Wi-Fi session active during play.",
+                    color = PL.inkSoft, fontSize = 14.sp, lineHeight = 20.sp)
                 Button(onClick = onSetupPrime, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("settings-prime"),
-                    shape = RoundedCornerShape(15.dp), colors = ButtonDefaults.buttonColors(containerColor = PL.gold, contentColor = PL.bg)) {
+                    shape = RoundedCornerShape(11.dp)) {
                     Text(if (primeReady || primeActive) "Open Prime Mode" else "Set up Prime Mode",
-                        Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    Icon(Icons.Rounded.ArrowForward, null, Modifier.size(18.dp))
+                        Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Rounded.ChevronRight, null, Modifier.size(20.dp))
                 }
             }
         }
@@ -1199,7 +1119,7 @@ private fun SettingsPage(
         item(key = "phone") {
             SettingsGroup {
                 SettingsActionRow(Icons.Rounded.BatterySaver, "Battery settings", "Help PeerLink stay available in the background", onBatterySettings)
-                HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
+                HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 50.dp))
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                     SettingsRowIcon(Icons.Rounded.SportsSoccer)
                     Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp)) {
@@ -1229,19 +1149,19 @@ private fun SettingsPage(
                         roomPrefs.edit().putBoolean(sustainedKey, it).apply()
                     }
                 }
-                HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
+                HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 50.dp))
                 MatchSetting(Icons.Rounded.Description, "Detailed packet recording",
                     "Save packet contents for diagnostics on future connections. May include sensitive data and use extra storage.", recordPackets) {
                     recordPackets = it
                     roomPrefs.edit().putBoolean(WifiMatchSupport.CAPTURE, it).apply()
                 }
-                HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
+                HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 50.dp))
                 SettingsActionRow(Icons.Rounded.GraphicEq, "Whistle sounds", "Record and listen to a test", { whistleOpen = !whistleOpen },
                     if (whistleOpen) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore)
                 AnimatedVisibility(whistleOpen) {
                     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) { WhistleSoundsBody(ctx) }
                 }
-                HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
+                HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 50.dp))
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.Top) {
                     SettingsRowIcon(Icons.Rounded.Star)
                     Column(Modifier.padding(start = 12.dp)) {
@@ -1255,7 +1175,7 @@ private fun SettingsPage(
         item(key = "help") {
             SettingsGroup {
                 SettingsActionRow(Icons.Rounded.Download, "Export match logs", "Save a copy to share when you need help", onExportLogs)
-                HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
+                HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 50.dp))
                 SettingsActionRow(Icons.Rounded.Description, "Crash logs & advanced", "View crash reports and additional tools", onOpenDiagnostics)
             }
         }
@@ -1268,14 +1188,11 @@ private fun SettingsPage(
 }
 
 @Composable private fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(PL.elevated)
-        .border(1.dp, PL.line.copy(alpha = 0.8f), RoundedCornerShape(22.dp)), content = content)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(PL.elevated), content = content)
 }
 
 @Composable private fun SettingsRowIcon(icon: ImageVector) {
-    Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(PL.surface), contentAlignment = Alignment.Center) {
-        Icon(icon, null, tint = PL.indigoGlow, modifier = Modifier.size(19.dp))
-    }
+    Icon(icon, null, tint = PL.inkSoft, modifier = Modifier.size(22.dp))
 }
 
 @Composable private fun MatchSetting(
@@ -1701,39 +1618,30 @@ fun PrimeSetupScreen(
         else -> "Not set up" to PL.muted
     }
 
-    Column(Modifier.fillMaxSize().background(PL.bg).statusBarsPadding().verticalScroll(rememberScrollState()).testTag("prime-setup-screen")) {
+    Column(Modifier.fillMaxSize().background(PL.bg).systemBarsPadding().verticalScroll(rememberScrollState()).testTag("prime-setup-screen")) {
         Row(Modifier.fillMaxWidth().padding(12.dp, 8.dp, 16.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Rounded.ArrowBack, "Back", tint = PL.ink) }
             Text("Prime Mode", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = PL.ink)
         }
         Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
 
-            // status hero
-            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))
-                .background(Brush.linearGradient(listOf(Color(0xFF302B49), Color(0xFF222C2C))))
-                .border(1.dp, PL.indigo.copy(alpha = 0.25f), RoundedCornerShape(26.dp)).padding(20.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(13.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(46.dp).clip(RoundedCornerShape(15.dp)).background(PL.indigo.copy(alpha = 0.17f)), contentAlignment = Alignment.Center) {
-                            Icon(if (isActive) Icons.Rounded.FlashOn else Icons.Rounded.AutoAwesome, null, tint = PL.indigoGlow, modifier = Modifier.size(23.dp))
-                        }
-                        Spacer(Modifier.width(13.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("PRIME MODE", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = PL.indigoGlow, letterSpacing = 1.2.sp)
-                            Text(heroLabel, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = PL.ink)
-                        }
-                        Box(Modifier.size(8.dp).clip(CircleShape).background(heroColor))
-                    }
-                    Text(if (isActive && snap.primeServerAlive) "Ready for your match." else if (snap.restorePending) "Restore phone settings"
-                        else if (isPaired) "Prime controls" else "Set up Prime Mode",
-                        color = PL.ink, fontSize = 23.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
-                    Text(status.ifBlank { "Pair this phone once to use supported Prime controls." },
-                        fontSize = 12.sp, color = PL.inkSoft, lineHeight = 18.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PrimeStatusPill(Modifier.weight(1f), "PAIRED", snap.pairedTrusted && !snap.pairingNeedsAttention)
-                        PrimeStatusPill(Modifier.weight(1f), "GRANT", snap.bootstrapped)
-                        PrimeStatusPill(Modifier.weight(1f), "ENGINE", snap.primeServerAlive)
-                    }
+            Column(Modifier.fillMaxWidth().background(PL.elevated, RoundedCornerShape(16.dp)).padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Box(Modifier.size(7.dp).background(heroColor, CircleShape))
+                    Text(heroLabel, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, color = heroColor)
+                }
+                Text(if (isActive && snap.primeServerAlive) "Ready for play" else if (snap.restorePending) "Restore phone settings"
+                    else if (isPaired) "Prime controls" else "Pair your phone",
+                    color = PL.ink, fontSize = 23.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
+                Text(if (!isPaired && !isBusy && state != GodModeManager.State.ERROR)
+                    "Pair once to manage memory and limit interruptions during matches."
+                    else status.ifBlank { "Check your connection to the Prime service." },
+                    fontSize = 14.sp, color = PL.inkSoft, lineHeight = 20.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PrimeStatusPill(Modifier.weight(1f), "PAIRED", snap.pairedTrusted && !snap.pairingNeedsAttention)
+                    PrimeStatusPill(Modifier.weight(1f), "GRANT", snap.bootstrapped)
+                    PrimeStatusPill(Modifier.weight(1f), "ENGINE", snap.primeServerAlive)
                 }
             }
 
