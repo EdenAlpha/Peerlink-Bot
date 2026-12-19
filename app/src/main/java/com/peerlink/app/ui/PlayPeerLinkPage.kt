@@ -51,7 +51,7 @@ internal fun PlayPeerLinkPage(onPlayWifi: () -> Unit) {
                 color = PL.inkSoft, fontSize = 15.sp, lineHeight = 22.sp, textAlign = TextAlign.Center,
                 modifier = Modifier.widthIn(max = 310.dp))
             Spacer(Modifier.height(24.dp))
-            Button(onClick = onPlayWifi, shape = RoundedCornerShape(12.dp),
+            Button(onClick = onPlayWifi, shape = RoundedCornerShape(50),
                 modifier = Modifier.heightIn(min = 52.dp).testTag("back-to-wifi")) {
                 Text("Play over Wi-Fi", fontWeight = FontWeight.Bold)
                 Spacer(Modifier.width(12.dp))

@@ -259,7 +259,7 @@ fun PeerLinkScreen(
     BackHandler(showGeneralSettings) { showGeneralSettings = false }
 
     Box(Modifier.fillMaxSize().background(PL.bg)) {
-        Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
+        val header: @Composable () -> Unit = {
             Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 10.dp, top = 8.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Image(painterResource(R.drawable.ic_peerlink_mark), null, Modifier.size(34.dp))
@@ -277,6 +277,8 @@ fun PeerLinkScreen(
                 }
             }
 
+        }
+        Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
             HorizontalPager(state = pager, modifier = Modifier.weight(1f)) { page ->
                 if (page == 0) MainPage(
                     name, { name = it; actions.saveName(it) },
@@ -301,11 +303,14 @@ fun PeerLinkScreen(
                             }; true
                         }
                     },
-                    onPrime = actions.onSetupPrimeMode,
+                    header = header, onPrime = actions.onSetupPrimeMode,
                     callBlockOn = actions.callBlockEnabled(),
                     ctx = ctx
-                ) else if (page == 1) CoinPage() else PlayPeerLinkPage {
-                    uiScope.launch { pager.animateScrollToPage(0) }
+                ) else Column(Modifier.fillMaxSize()) {
+                    header()
+                    if (page == 1) CoinPage() else PlayPeerLinkPage {
+                        uiScope.launch { pager.animateScrollToPage(0) }
+                    }
                 }
             }
             MatchNavigation(pager.currentPage) { page -> uiScope.launch { pager.animateScrollToPage(page) } }
@@ -347,7 +352,7 @@ private fun MainPage(
     tunneled: Long, passed: Long,
     since: Long, primeActive: Boolean, primeReady: Boolean,
     onTapPeer: (PeerInfo) -> Unit, onDisconnect: () -> Unit,
-    onRetryDiscovery: () -> Unit, onPrime: () -> Unit,
+    onRetryDiscovery: () -> Unit, onPrime: () -> Unit, header: @Composable () -> Unit,
     onToolToggle: (String, Boolean) -> Boolean, callBlockOn: Boolean,
     ctx: Context,
 ) {
@@ -360,33 +365,33 @@ private fun MainPage(
         sessionPhase == PeerSessionPhase.STOPPING
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("home-list"),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 26.dp),
+        contentPadding = PaddingValues(bottom = 26.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item(key = "connection") {
-            ConnectionCore(connected, sessionPhase, sessionError, since, openGame)
-            if (!connected && !connectionPending) NameRow(name, onName)
+            ConnectionCore(connected, sessionPhase, sessionError, since, openGame, header)
+            if (!connected && !connectionPending) Column(Modifier.padding(horizontal = 22.dp)) { NameRow(name, onName) }
             if (connected && primeActive && displayStatus.isNotBlank()) {
                 Text(displayStatus, color = PL.muted, fontSize = 13.sp,
-                    modifier = Modifier.padding(start = 8.dp, top = 10.dp).testTag("wifi-display-status"))
+                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 10.dp).testTag("wifi-display-status"))
             }
         }
         if (connected) {
             item(key = "traffic") {
-                Row(Modifier.fillMaxWidth().background(PL.elevated, RoundedCornerShape(14.dp)).padding(14.dp),
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     StatCard(Modifier.weight(1f), "Game packets", tunneled, PL.green)
                     StatCard(Modifier.weight(1f), "Other packets", passed, PL.gold)
                 }
             }
             item(key = "disconnect") {
-                DisconnectCard(AppState.connectedPeerName.ifBlank { "Player" }, onDisconnect)
+                Box(Modifier.padding(horizontal = 22.dp)) { DisconnectCard(AppState.connectedPeerName.ifBlank { "Player" }, onDisconnect) }
             }
         } else if (connectionPending) {
-            item(key = "progress") { ConnectionProgressCard(sessionPhase, onDisconnect) }
+            item(key = "progress") { Box(Modifier.padding(horizontal = 22.dp)) { ConnectionProgressCard(sessionPhase, onDisconnect) } }
         } else {
             item(key = "players-title") {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 18.dp, top = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Nearby players", color = PL.ink, fontSize = 20.sp, letterSpacing = (-0.55).sp, fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f))
                     TextButton(onClick = onRetryDiscovery, contentPadding = PaddingValues(3.dp)) {
@@ -402,10 +407,10 @@ private fun MainPage(
             }
         }
         if (liveMatch.phase == MatchPhase.LIVE) {
-            item(key = "match") { LiveScoreStrip(liveMatch) }
+            item(key = "match") { Box(Modifier.padding(horizontal = 22.dp)) { LiveScoreStrip(liveMatch) } }
         }
         item(key = "prime") {
-            Column(Modifier.fillMaxWidth().padding(top = 14.dp)) {
+            Column(Modifier.fillMaxWidth().padding(top = 10.dp, start = 22.dp, end = 22.dp)) {
                 HorizontalDivider(color = PL.line)
                 Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onPrime)
                     .padding(vertical = 17.dp).testTag("home-prime"),
@@ -418,11 +423,8 @@ private fun MainPage(
                         color = if (primeActive) PL.green else PL.inkSoft, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                     Icon(Icons.Rounded.ChevronRight, null, tint = PL.muted, modifier = Modifier.size(19.dp))
                 }
-                PrimeDeck(primeReady, primeActive, callBlockOn, onToolToggle, onPrime)
-                if (primeReady && !connected && !connectionPending) {
-                    Spacer(Modifier.height(12.dp))
-                    WifiClearRamButton()
-                }
+                PrimeDeck(primeReady, primeActive, callBlockOn, onToolToggle, onPrime,
+                    canClear = !connected && !connectionPending)
             }
         }
     }
@@ -508,7 +510,7 @@ private fun DisconnectCard(peerName: String, onDisconnect: () -> Unit) {
 @Composable private fun ConnectionCore(
     connected: Boolean, phase: PeerSessionPhase, error: String?,
     since: Long,
-    onOpenGame: () -> Unit,
+    onOpenGame: () -> Unit, header: @Composable () -> Unit,
 ) {
     val owner = LocalLifecycleOwner.current
     var elapsed by remember { mutableStateOf("00:00") }
@@ -531,7 +533,7 @@ private fun DisconnectCard(peerName: String, onDisconnect: () -> Unit) {
         PeerSessionPhase.STOPPING -> "CLOSING"
         PeerSessionPhase.ERROR -> "LINK FAILED"
     }
-    MatchBanner(title, connected, elapsed)
+    MatchBanner(title, connected, elapsed, header)
     val message = when (phase) {
         PeerSessionPhase.ERROR -> error?.takeIf { it.isNotBlank() } ?: "Check both phones are on the same Wi-Fi or hotspot and try again."
         PeerSessionPhase.STARTING_TUNNEL -> "Allow the VPN request on both phones."
@@ -539,10 +541,10 @@ private fun DisconnectCard(peerName: String, onDisconnect: () -> Unit) {
         else -> null
     }
     if (message != null) Text(message, color = if (phase == PeerSessionPhase.ERROR) PL.red else PL.inkSoft,
-        fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(vertical = 14.dp))
+        fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(horizontal = 22.dp, vertical = 14.dp))
     if (connected && phase == PeerSessionPhase.ACTIVE) {
-        Button(onClick = onOpenGame, shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)) {
+        Button(onClick = onOpenGame, shape = CircleShape,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp).heightIn(min = 54.dp)) {
             Text("Open eFootball", fontSize = 16.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.width(10.dp))
             Icon(Icons.Rounded.NorthEast, null, Modifier.size(19.dp))
@@ -578,7 +580,7 @@ private fun DisconnectCard(peerName: String, onDisconnect: () -> Unit) {
     }
     val detail = if (discovery.canRetry && discovery.message.isNotBlank()) discovery.message
         else "Open PeerLink on both phones using the same Wi-Fi or hotspot."
-    Row(Modifier.fillMaxWidth().background(PL.elevated, RoundedCornerShape(14.dp)).padding(18.dp),
+    Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Icon(icon, null, tint = PL.gold, modifier = Modifier.size(32.dp))
         Column(Modifier.weight(1f)) {
@@ -591,11 +593,12 @@ private fun DisconnectCard(peerName: String, onDisconnect: () -> Unit) {
 
 @Composable private fun PeerRow(peer: PeerInfo, onTap: () -> Unit) {
     val name = peer.name.ifBlank { "Nearby player" }
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(PL.elevated)
+    Row(Modifier.fillMaxWidth()
         .clickable(role = Role.Button, onClickLabel = "Connect to $name", onClick = onTap)
-        .padding(horizontal = 15.dp, vertical = 16.dp),
+        .padding(horizontal = 22.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.size(44.dp).background(PL.indigo.copy(alpha = .14f), CircleShape),
+        Box(Modifier.size(50.dp).background(Brush.linearGradient(listOf(Color(0xFF40405E), Color(0xFF272636))), CircleShape)
+            .border(1.dp, PL.indigo.copy(alpha = .42f), CircleShape),
             contentAlignment = Alignment.Center) {
             Text(name.take(1).uppercase(), fontSize = 19.sp, color = PL.indigoGlow, fontWeight = FontWeight.Bold)
         }
@@ -609,40 +612,10 @@ private fun DisconnectCard(peerName: String, onDisconnect: () -> Unit) {
         }
         if (LocalDensity.current.fontScale <= 1.35f) {
             Text("Connect", fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold,
-                color = PL.bg, modifier = Modifier.background(PL.gold, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 17.dp, vertical = 11.dp))
+                color = PL.bg, modifier = Modifier.background(PL.gold, CircleShape)
+                    .padding(horizontal = 21.dp, vertical = 11.dp))
         } else Icon(Icons.Rounded.ArrowForward, "Connect", tint = PL.gold)
     }
-}
-
-@Composable private fun WifiClearRamButton() {
-    val scope = rememberCoroutineScope()
-    var busy by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("Close unused background apps before connecting.") }
-    OutlinedButton(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("wifi-clear-ram"),
-        enabled = !busy, shape = RoundedCornerShape(12.dp),
-        onClick = {
-            busy = true
-            scope.launch {
-                try {
-                    val result = withContext(Dispatchers.IO) { GodModeManager.clearWifiRam() }
-                    status = result.output.trim().takeLast(130).ifBlank { "Prime could not confirm the RAM check." }
-                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    status = "Prime could not clear cached apps."
-                } finally {
-                    busy = false
-                }
-            }
-        }
-    ) {
-        Icon(Icons.Rounded.Memory, null, modifier = Modifier.size(20.dp), tint = PL.gold)
-        Spacer(Modifier.width(8.dp))
-        Text(if (busy) "Clearing RAM…" else "Clear RAM", color = PL.gold)
-    }
-    Text(status, fontSize = 12.sp, color = PL.muted, lineHeight = 17.sp, modifier = Modifier.padding(top = 7.dp))
 }
 
 @Composable private fun PrimeDeck(
@@ -651,52 +624,67 @@ private fun DisconnectCard(peerName: String, onDisconnect: () -> Unit) {
     callBlockOn: Boolean,
     onToggle: (String, Boolean) -> Boolean,
     onPrime: () -> Unit,
+    canClear: Boolean,
 ) {
-    val gm = GodModeManager
-    val tools = listOf(
-        Tool("shield", "Shield", Icons.Outlined.Shield),
-        Tool("calls", "No calls", Icons.Outlined.PhoneDisabled)
-    )
-    val states = remember(primeReady, primeActive, callBlockOn) {
-        mutableStateMapOf(
-            "shield" to gm.isAirplaneShieldEnabled(),
-            "calls" to callBlockOn
-        )
-    }
-    val fontScale = LocalDensity.current.fontScale
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val columns = if (maxWidth >= 302.dp && fontScale <= 1.24f) 2 else 1
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            tools.chunked(columns).forEach { group ->
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    group.forEach { t ->
-                        val selected = states[t.key] == true
-                        val on = if (t.key == "calls") callBlockOn else primeActive && selected
-                        val enabled = primeReady && (t.key == "calls" || !primeActive)
-                        val color = if (on) PL.gold else PL.inkSoft
-                        val action = when {
-                            !primeReady -> Modifier.clickable(role = Role.Button, onClick = onPrime)
-                            else -> Modifier.toggleable(value = selected, enabled = enabled, role = Role.Switch) { want ->
-                                if (onToggle(t.key, want)) states[t.key] = want
-                            }
-                        }
-                        Row(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(PL.elevated)
-                            .then(action).heightIn(min = 65.dp).padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Icon(t.icon, null, tint = color, modifier = Modifier.size(21.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(t.label, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold, color = PL.ink)
-                                if (primeReady) Text(if (on) "On" else if (selected) "Ready" else "Off",
-                                    fontSize = 12.sp, lineHeight = 16.sp, color = if (on) color else PL.muted)
-                            }
-                            if (!primeReady) Icon(Icons.Outlined.Lock, null, tint = PL.muted, modifier = Modifier.size(14.dp))
-                        }
-                    }
-                }
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var feedback by remember { mutableStateOf("") }
+    var shield by remember(primeReady, primeActive) { mutableStateOf(GodModeManager.isAirplaneShieldEnabled()) }
+    var calls by remember(callBlockOn) { mutableStateOf(callBlockOn) }
+    fun clearRam() {
+        if (busy || !canClear) return
+        busy = true
+        feedback = ""
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) { GodModeManager.clearWifiRam() }
+                feedback = result.output.trim().takeLast(130).ifBlank { "Prime could not confirm the RAM check." }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                feedback = "Prime could not clear cached apps."
+            } finally {
+                busy = false
             }
         }
     }
+    val tools = buildList {
+        if (canClear) add(Tool("memory", if (busy) "Clearing…" else "Clear RAM", Icons.Outlined.Memory))
+        add(Tool("shield", "Shield", Icons.Outlined.Shield))
+        add(Tool("calls", "No calls", Icons.Outlined.PhoneDisabled))
+    }
+    Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (tool in tools) {
+            val memory = tool.key == "memory"
+            val selected = if (tool.key == "calls") calls else !memory && shield
+            val on = primeReady && selected && (primeActive || tool.key == "calls")
+            val lit = on || (primeReady && memory)
+            val action = when {
+                !primeReady -> Modifier.clickable(role = Role.Button, onClickLabel = "Set up Prime Mode", onClick = onPrime)
+                memory -> Modifier.clickable(role = Role.Button, enabled = !busy, onClick = ::clearRam)
+                else -> Modifier.toggleable(value = selected, enabled = tool.key == "calls" || !primeActive, role = Role.Switch) { want ->
+                    if (onToggle(tool.key, want)) {
+                        if (tool.key == "calls") calls = want else shield = want
+                    }
+                }
+            }
+            Column(Modifier.weight(1f).clip(RoundedCornerShape(20.dp)).then(action)
+                .then(if (memory && primeReady) Modifier.testTag("wifi-clear-ram") else Modifier)
+                .padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.size(56.dp).background(if (lit) PL.gold.copy(alpha = .1f) else PL.elevated, CircleShape)
+                    .border(1.dp, if (lit) PL.gold.copy(alpha = .4f) else PL.line, CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(tool.icon, null, tint = if (lit) PL.gold else PL.inkSoft, modifier = Modifier.size(25.dp))
+                }
+                Spacer(Modifier.height(9.dp))
+                Text(tool.label, color = PL.ink, fontSize = 13.sp, lineHeight = 18.sp,
+                    textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
+                if (primeReady && !memory) Text(if (on) "On" else if (selected) "Ready" else "Off",
+                    fontSize = 12.sp, lineHeight = 17.sp, color = if (on) PL.gold else PL.muted)
+            }
+        }
+    }
+    if (primeReady && canClear && feedback.isNotEmpty()) Text(feedback, color = PL.muted,
+        fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 8.dp))
 }
 
 private data class Tool(val key: String, val label: String, val icon: ImageVector)
@@ -721,19 +709,20 @@ private data class Tool(val key: String, val label: String, val icon: ImageVecto
         Text("Your activity", color = PL.ink, fontSize = 25.sp, lineHeight = 32.sp,
             fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp)
         MatchHeroCard(live, me, history.firstOrNull())
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(PL.elevated)) {
-            Box(Modifier.fillMaxWidth().background(Color(0xFF192820))) {
+        Column(Modifier.fillMaxWidth()) {
+            Box(Modifier.fillMaxWidth()) {
                 PitchLines(Modifier.matchParentSize().padding(start = 90.dp))
                 Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
-                    listOf(Color(0xFF192820), Color(0xEB192820), Color.Transparent))))
-                Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
+                    listOf(PL.bg, PL.bg.copy(alpha = .8f), Color.Transparent))))
+                Column(Modifier.padding(vertical = 18.dp)) {
                     Text("PEERCOINS", fontSize = 11.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold,
                         color = PL.gold, letterSpacing = 1.3.sp)
                     Text(formatCents(stats.balanceCents), fontFamily = scoreboard, fontSize = 46.sp,
                         lineHeight = 50.sp, color = PL.ink)
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
+            HorizontalDivider(color = PL.line)
+            Row(Modifier.fillMaxWidth()) {
                 CoinTile(Modifier.weight(1f), "Played", stats.matchCount.toString(), PL.ink)
                 CoinTile(Modifier.weight(1f), "Won", stats.wins.toString(), PL.gold)
                 CoinTile(Modifier.weight(1f), "Drawn", stats.draws.toString(), PL.ink)
@@ -1096,7 +1085,7 @@ private fun SettingsPage(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item(key = "prime") {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(PL.elevated).padding(18.dp),
+            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     Icon(Icons.Rounded.Bolt, null, tint = PL.gold, modifier = Modifier.size(24.dp))
@@ -1108,7 +1097,7 @@ private fun SettingsPage(
                 Text("Manage RAM, limit interruptions and keep your Wi-Fi session active during play.",
                     color = PL.inkSoft, fontSize = 14.sp, lineHeight = 20.sp)
                 Button(onClick = onSetupPrime, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("settings-prime"),
-                    shape = RoundedCornerShape(11.dp)) {
+                    shape = CircleShape) {
                     Text(if (primeReady || primeActive) "Open Prime Mode" else "Set up Prime Mode",
                         Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     Icon(Icons.Rounded.ChevronRight, null, Modifier.size(20.dp))
@@ -1119,8 +1108,8 @@ private fun SettingsPage(
         item(key = "phone") {
             SettingsGroup {
                 SettingsActionRow(Icons.Rounded.BatterySaver, "Battery settings", "Help PeerLink stay available in the background", onBatterySettings)
-                HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 50.dp))
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 34.dp))
+                Row(Modifier.fillMaxWidth().padding(vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                     SettingsRowIcon(Icons.Rounded.SportsSoccer)
                     Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp)) {
                         Text("Match markers", color = PL.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
@@ -1149,19 +1138,19 @@ private fun SettingsPage(
                         roomPrefs.edit().putBoolean(sustainedKey, it).apply()
                     }
                 }
-                HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 50.dp))
+                HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 34.dp))
                 MatchSetting(Icons.Rounded.Description, "Detailed packet recording",
                     "Save packet contents for diagnostics on future connections. May include sensitive data and use extra storage.", recordPackets) {
                     recordPackets = it
                     roomPrefs.edit().putBoolean(WifiMatchSupport.CAPTURE, it).apply()
                 }
-                HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 50.dp))
+                HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 34.dp))
                 SettingsActionRow(Icons.Rounded.GraphicEq, "Whistle sounds", "Record and listen to a test", { whistleOpen = !whistleOpen },
                     if (whistleOpen) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore)
                 AnimatedVisibility(whistleOpen) {
                     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) { WhistleSoundsBody(ctx) }
                 }
-                HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 50.dp))
+                HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 34.dp))
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.Top) {
                     SettingsRowIcon(Icons.Rounded.Star)
                     Column(Modifier.padding(start = 12.dp)) {
@@ -1175,7 +1164,7 @@ private fun SettingsPage(
         item(key = "help") {
             SettingsGroup {
                 SettingsActionRow(Icons.Rounded.Download, "Export match logs", "Save a copy to share when you need help", onExportLogs)
-                HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 50.dp))
+                HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 34.dp))
                 SettingsActionRow(Icons.Rounded.Description, "Crash logs & advanced", "View crash reports and additional tools", onOpenDiagnostics)
             }
         }
@@ -1183,12 +1172,12 @@ private fun SettingsPage(
 }
 
 @Composable private fun SettingsSectionLabel(label: String) {
-    Text(label, color = PL.muted, fontSize = 10.sp, fontWeight = FontWeight.Bold,
-        letterSpacing = 1.3.sp, modifier = Modifier.padding(start = 3.dp, top = 2.dp))
+    Text(label, color = PL.gold, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+        letterSpacing = 1.3.sp, modifier = Modifier.padding(top = 6.dp))
 }
 
 @Composable private fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(PL.elevated), content = content)
+    Column(Modifier.fillMaxWidth(), content = content)
 }
 
 @Composable private fun SettingsRowIcon(icon: ImageVector) {
@@ -1199,7 +1188,7 @@ private fun SettingsPage(
     icon: ImageVector, title: String, detail: String, selected: Boolean, onToggle: (Boolean) -> Unit,
 ) {
     Row(Modifier.fillMaxWidth().toggleable(selected, role = Role.Switch, onValueChange = onToggle)
-        .padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        .padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         SettingsRowIcon(icon)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(title, color = PL.ink, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold)
@@ -1214,7 +1203,7 @@ private fun SettingsPage(
     icon: ImageVector, title: String, detail: String, onClick: () -> Unit,
     trailing: ImageVector = Icons.Rounded.ArrowForward,
 ) {
-    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(16.dp),
+    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically) {
         SettingsRowIcon(icon)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
@@ -1506,10 +1495,10 @@ private fun runWhistleProbeChain(ctx: Context): String {
 }
 
 @Composable private fun GhostBtn(label: String, icon: ImageVector, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
-    Box(modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+    Box(modifier.fillMaxWidth().clip(CircleShape)
         .background(Brush.linearGradient(listOf(PL.gold.copy(alpha = 0.16f), PL.gold.copy(alpha = 0.07f))))
-        .border(1.dp, PL.gold.copy(alpha = 0.3f), RoundedCornerShape(12.dp))
-        .alpha(if (enabled) 1f else 0.5f).clickable(enabled = enabled, onClick = onClick).padding(12.dp), contentAlignment = Alignment.Center) {
+        .border(1.dp, PL.gold.copy(alpha = 0.3f), CircleShape)
+        .heightIn(min = 48.dp).alpha(if (enabled) 1f else 0.5f).clickable(enabled = enabled, onClick = onClick).padding(12.dp), contentAlignment = Alignment.Center) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             Icon(icon, null, tint = PL.gold, modifier = Modifier.size(16.dp))
             Text(label, color = PL.gold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
@@ -1625,7 +1614,7 @@ fun PrimeSetupScreen(
         }
         Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
 
-            Column(Modifier.fillMaxWidth().background(PL.elevated, RoundedCornerShape(16.dp)).padding(18.dp),
+            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(11.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     Box(Modifier.size(7.dp).background(heroColor, CircleShape))
@@ -1639,9 +1628,9 @@ fun PrimeSetupScreen(
                     else status.ifBlank { "Check your connection to the Prime service." },
                     fontSize = 14.sp, color = PL.inkSoft, lineHeight = 20.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PrimeStatusPill(Modifier.weight(1f), "PAIRED", snap.pairedTrusted && !snap.pairingNeedsAttention)
-                    PrimeStatusPill(Modifier.weight(1f), "GRANT", snap.bootstrapped)
-                    PrimeStatusPill(Modifier.weight(1f), "ENGINE", snap.primeServerAlive)
+                    PrimeStatusIndicator(Modifier.weight(1f), "PAIRED", snap.pairedTrusted && !snap.pairingNeedsAttention)
+                    PrimeStatusIndicator(Modifier.weight(1f), "GRANT", snap.bootstrapped)
+                    PrimeStatusIndicator(Modifier.weight(1f), "ENGINE", snap.primeServerAlive)
                 }
             }
 
@@ -1651,7 +1640,7 @@ fun PrimeSetupScreen(
                 }
             }
             if (!isPaired || pairingBusy || showPairingHelp || snap.pairingNeedsAttention) {
-                SettingsSectionLabel("PAIR THIS PHONE")
+                HorizontalDivider(color = PL.line)
                 PrimeSetupStep(
                     "1", "Start pairing",
                     "Start PeerLink's pairing notification first. Allow notifications if Android asks.",
@@ -1688,7 +1677,7 @@ fun PrimeSetupScreen(
             }
 
             if (isPaired) {
-                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(PL.surface).border(1.dp, PL.line, RoundedCornerShape(16.dp)).padding(16.dp)) {
+                Box(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                     Column {
                         Text("Master switch", fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = PL.muted, letterSpacing = 1.5.sp)
                         Spacer(Modifier.height(8.dp))
@@ -2056,9 +2045,10 @@ fun PrimeSetupScreen(
             }
 
             // what it unlocks
-            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(PL.surface).border(1.dp, PL.line, RoundedCornerShape(16.dp)).padding(16.dp)) {
+            Box(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                 Column {
-                    Text("What Prime Mode unlocks", fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = PL.muted, letterSpacing = 1.5.sp)
+                    HorizontalDivider(color = PL.line)
+                    SettingsSectionLabel("PRIME MODE FEATURES")
                     Spacer(Modifier.height(8.dp))
                     Feat("Connection controls", "Optional protections for your connection while you play.")
                     Feat("Memory", "Supported controls help keep your game and PeerLink available.")
@@ -2308,8 +2298,8 @@ private fun PrimeActionButton(
     }
 }
 
-@Composable private fun PrimeStatusPill(modifier: Modifier, label: String, on: Boolean) =
-    Box(modifier.clip(RoundedCornerShape(10.dp)).background(if (on) PL.green.copy(alpha = 0.14f) else PL.elevated).border(1.dp, if (on) PL.green.copy(alpha = 0.4f) else PL.line, RoundedCornerShape(10.dp)).padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+@Composable private fun PrimeStatusIndicator(modifier: Modifier, label: String, on: Boolean) =
+    Box(modifier.padding(vertical = 6.dp), contentAlignment = Alignment.CenterStart) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             Box(Modifier.size(6.dp).clip(CircleShape).background(if (on) PL.green else PL.muted))
             Text(label, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = if (on) PL.green else PL.muted, letterSpacing = 1.sp)
@@ -2317,35 +2307,29 @@ private fun PrimeActionButton(
     }
 
 @Composable private fun PrimeSetupStep(num: String, title: String, desc: String, action: @Composable ColumnScope.() -> Unit) {
-    Box(
-        Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(PL.elevated)
-            .border(1.dp, PL.line, RoundedCornerShape(22.dp))
-            .padding(18.dp)
-    ) {
+    Box(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(30.dp).clip(RoundedCornerShape(10.dp)).background(PL.gold.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(30.dp).clip(CircleShape).background(PL.gold.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
                     Text(num, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PL.gold)
                 }
                 Spacer(Modifier.width(10.dp))
-                Text(title, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = PL.ink)
+                Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = PL.ink)
             }
             Spacer(Modifier.height(8.dp))
             Text(
                 desc,
-                fontSize = 11.5.sp,
-                color = PL.muted,
-                lineHeight = 16.sp,
-                modifier = Modifier.padding(start = 36.dp, bottom = 10.dp),
+                fontSize = 13.sp,
+                color = PL.inkSoft,
+                lineHeight = 19.sp,
+                modifier = Modifier.padding(start = 40.dp, bottom = 10.dp),
             )
             // IMPORTANT: setup actions contain multiple children (button, status,
             // input, etc.). A Box stacks children at the same origin, which caused
             // the overlap visible on real phones. A Column gives each child its own
             // measured vertical space and remains safe with larger font/display scales.
             Column(
-                modifier = Modifier.fillMaxWidth().padding(start = 36.dp),
+                modifier = Modifier.fillMaxWidth().padding(start = 40.dp),
                 content = action,
             )
         }

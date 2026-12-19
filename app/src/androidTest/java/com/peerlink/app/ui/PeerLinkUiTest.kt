@@ -109,6 +109,8 @@ class PeerLinkUiTest {
         show(connect = { selected++ })
         compose.onNodeWithText("LOCAL", substring = true).assertIsDisplayed()
         screenshot("home")
+        compose.onNodeWithTag("home-list").performScrollToNode(hasText("Clear RAM"))
+        compose.onNodeWithText("Clear RAM").assertIsDisplayed()
         compose.onNodeWithTag("home-list").performScrollToNode(hasText("Alex"))
         compose.onNodeWithText("Alex").performClick()
         compose.runOnIdle { assertEquals(1, selected) }
@@ -122,6 +124,7 @@ class PeerLinkUiTest {
         show(active = true, disconnect = { disconnected++ })
         compose.onNodeWithText("Open eFootball").performScrollTo().assertIsDisplayed()
         screenshot("connected")
+        compose.onNodeWithText("Clear RAM").assertDoesNotExist()
         compose.onNodeWithTag("home-list").performScrollToNode(hasText("Disconnect"))
         compose.onNodeWithText("Disconnect").performClick()
         compose.onNodeWithText("End this connection?").assertIsDisplayed()

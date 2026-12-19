@@ -20,6 +20,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.*
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -90,28 +93,46 @@ internal fun PitchLines(modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun MatchBanner(title: String, connected: Boolean, elapsed: String, modifier: Modifier = Modifier) {
+internal fun MatchBanner(title: String, connected: Boolean, elapsed: String, header: @Composable () -> Unit) {
     val compact = LocalDensity.current.fontScale > 1.25f
-    Box(modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFF10191C))) {
+    Box(Modifier.fillMaxWidth().background(PL.bg)) {
         Image(painterResource(R.drawable.match_stadium), null, Modifier.matchParentSize(),
             contentScale = ContentScale.Crop)
         Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
-            0f to Color(0xF2081013), .52f to Color(0x83091419), 1f to Color(0x09091419)
+            0f to Color(0xED080D11), .52f to Color(0x60091419), 1f to Color(0x00091419)
         )))
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-            0.5f to Color.Transparent, 1f to Color(0x54080F13)
+            0f to PL.bg, .40f to Color.Transparent, .64f to Color.Transparent, 1f to PL.bg
         )))
-        Column(Modifier.padding(horizontal = 21.dp, vertical = 19.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                Icon(if (connected) Icons.Outlined.Link else Icons.Outlined.Wifi, null,
-                    Modifier.size(17.dp), tint = PL.gold)
-                Text(if (connected) "CONNECTED  ·  $elapsed" else "WI-FI / HOTSPOT", color = PL.gold,
-                    fontSize = 11.sp, lineHeight = 16.sp, letterSpacing = 1.3.sp, fontWeight = FontWeight.Bold)
+        Canvas(Modifier.matchParentSize()) {
+            // A sweep follows the stadium roof and leads into the pitch.
+            val w = size.width
+            val h = size.height
+            val arc = androidx.compose.ui.graphics.Path().apply {
+                moveTo(w * .55f, h * .91f)
+                cubicTo(w * .83f, h * .83f, w * 1.09f, h * .53f, w * 1.05f, h * .25f)
+                cubicTo(w * 1.16f, h * .52f, w * .87f, h * .85f, w * .55f, h * .91f)
+                close()
             }
-            Spacer(Modifier.height(12.dp))
-            Text(title, fontFamily = scoreboard, fontSize = if (compact) 36.sp else 52.sp,
-                lineHeight = if (compact) 34.sp else 46.sp, color = PL.ink,
-                letterSpacing = (-0.5).sp)
+            drawPath(arc, Brush.horizontalGradient(.5f to Color.Transparent, .95f to PL.gold))
+        }
+        Column {
+            header()
+            Column(Modifier.padding(start = 22.dp, end = 18.dp, top = 26.dp, bottom = 20.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Icon(if (connected) Icons.Outlined.Link else Icons.Outlined.Wifi, null,
+                        Modifier.size(18.dp), tint = PL.ink)
+                    Text(if (connected) "CONNECTED  ·  $elapsed" else "WI-FI / HOTSPOT", color = PL.ink,
+                        fontSize = 11.sp, lineHeight = 16.sp, letterSpacing = 1.3.sp, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(buildAnnotatedString {
+                    append(title.substringBefore('\n'))
+                    if ('\n' in title) withStyle(SpanStyle(color = PL.gold)) { append("\n" + title.substringAfter('\n')) }
+                }, fontFamily = scoreboard, fontSize = if (compact) 40.sp else 61.sp,
+                    lineHeight = if (compact) 36.sp else 54.sp, color = PL.ink,
+                    letterSpacing = (-0.6).sp)
+            }
         }
     }
 }

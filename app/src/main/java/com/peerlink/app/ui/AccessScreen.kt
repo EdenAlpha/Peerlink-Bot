@@ -45,7 +45,7 @@ internal fun AccessScreen(
             Text("Enter the access key for this device before the timer runs out. After that, the app will be disabled.",
                 color = PL.inkSoft, fontSize = 15.sp, lineHeight = 22.sp)
         }
-        Column(Modifier.fillMaxWidth().background(PL.elevated, RoundedCornerShape(14.dp)).padding(18.dp),
+        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Device ID", Modifier.weight(1f), color = PL.muted, fontSize = 14.sp)
@@ -66,7 +66,7 @@ internal fun AccessScreen(
             shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }))
         Button(onClick = { focus.clearFocus(); onSubmit() }, modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
-            shape = RoundedCornerShape(12.dp)) {
+            shape = RoundedCornerShape(50)) {
             Icon(Icons.Outlined.Lock, null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text("Unlock", fontWeight = FontWeight.Bold, fontSize = 16.sp)
