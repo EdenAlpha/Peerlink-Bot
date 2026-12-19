@@ -1471,19 +1471,19 @@ object GodModeManager {
     }
     /**
      * SCHED_FIFO requires root/CAP_SYS_NICE on Android. Prime normally runs as
-     * shell uid 2000, so stock non-root phones keep the native loops at the
-     * safe URGENT_DISPLAY priority already set by the backend. We only invoke
+     * shell uid 2000, so stock phones use the nice values verified by the
+     * native packet workers. We only invoke
      * chrt when the executing identity is actually uid 0.
      */
     fun promoteHotThreads(tidsProvider: () -> IntArray) {
         if (!isApexMasterEnabled() || !PrimeClient.isAlive()) {
-            AppState.appendLog("[PRIME-RT  ] Skipped — Prime inactive; hot threads stay at default priority")
+            AppState.appendLog("[PRIME-RT  ] Prime inactive. See [WIFI-PRIORITY] for packet thread priorities.")
             return
         }
         scope.launch {
             val uid = executePrimeShellChecked("id -u")
             if (!uid.ok || uid.output.lineSequence().firstOrNull()?.trim() != "0") {
-                AppState.appendLog("[PRIME-RT  ] Stock non-root device — using safe URGENT_DISPLAY packet threads")
+                AppState.appendLog("[PRIME-RT  ] No real-time scheduling. See [WIFI-PRIORITY] for packet thread priorities.")
                 return@launch
             }
             var tids = IntArray(0)

@@ -1,4 +1,5 @@
 #include "peerlink_backend.h"
+#include "packet_priority.h"
 #include "udp_trace_storage.h"
 
 #include <android/log.h>
@@ -429,7 +430,14 @@ struct BackendState {
     // attempts SCHED_FIFO when its command identity is actually root; Android
     // shell uid 2000 is not assumed to hold CAP_SYS_NICE.
     std::mutex hot_tids_mutex;
-    std::vector<int> hot_tids;
+    struct PacketWorker {
+        int tid;
+        const char *name; // static loop name
+        packet_priority::Reading last;
+    };
+    std::vector<PacketWorker> packet_workers;
+    uint64_t next_priority_check_ns = 0;
+    uint64_t next_priority_summary_ns = 0;
 
     // ─── Per-tap sub-notice gap-log throttle (cuts per-packet JNI logging) ─
     uint64_t last_tun_subsevere_log_ms = 0;
@@ -1328,48 +1336,56 @@ std::array<uint8_t, 4> unpack_ipv4_be(uint32_t packed) {
     };
 }
 
-bool try_promote_thread_priority(JNIEnv *env,
-                                 BackendState *state,
-                                 const char *thread_name,
-                                 bool register_hot_thread = true) {
-    if (env == nullptr) return false;
-    jclass process_class = env->FindClass("android/os/Process");
-    if (process_class == nullptr) {
-        if (env->ExceptionCheck()) env->ExceptionClear();
-        return false;
+// Use the existing logger, but don't let its best-effort try_lock drop the four
+// startup reports. No priority checks, locking or logging on the per-packet path.
+void queue_priority_report(BackendState *state, bool verified, std::string message) {
+    {
+        std::lock_guard<std::mutex> lock(state->file_log_mutex);
+        state->deferred_file_logs.push_back(DeferredNativeLog{
+                verified ? kNativeLogInfo : kNativeLogWarn, false, std::move(message)});
     }
-    jmethodID my_tid_mid = env->GetStaticMethodID(process_class, "myTid", "()I");
-    jmethodID set_priority_mid = env->GetStaticMethodID(process_class, "setThreadPriority", "(II)V");
-    // URGENT_DISPLAY (-8) gives the four small packet loops priority without
-    // pretending they are audio callbacks. URGENT_AUDIO (-19) across six
-    // threads increased priority-inversion/starvation risk under load.
-    jfieldID priority_fid = env->GetStaticFieldID(process_class, "THREAD_PRIORITY_URGENT_DISPLAY", "I");
-    if (my_tid_mid == nullptr || set_priority_mid == nullptr || priority_fid == nullptr) {
-        if (env->ExceptionCheck()) env->ExceptionClear();
-        env->DeleteLocalRef(process_class);
-        return false;
+    state->file_log_cv.notify_one();
+}
+
+void configure_packet_worker(BackendState *state, const char *name) {
+    const int tid = gettid();
+    const auto outcome = packet_priority::apply(packet_priority::set_self,
+                                               [] { return packet_priority::read(0); });
+    std::lock_guard<std::mutex> lock(state->hot_tids_mutex);
+    state->packet_workers.push_back({tid, name, outcome.actual});
+    queue_priority_report(state, outcome.actual.is(packet_priority::kTarget),
+                          outcome.report(name, tid));
+}
+
+// The regular stats poll observes later OS changes. It never writes to another
+// thread or retries an unsuccessful boost. Include a periodic live snapshot.
+void check_packet_priorities(BackendState *state, uint64_t now) {
+    std::lock_guard<std::mutex> lock(state->hot_tids_mutex);
+    if (state->packet_workers.size() != 4 || now < state->next_priority_check_ns) return;
+    state->next_priority_check_ns = now + 5'000'000'000ULL;
+    const bool summary = now >= state->next_priority_summary_ns;
+    if (summary) state->next_priority_summary_ns = now + 60'000'000'000ULL;
+    int target = 0, fallback = 0, unknown = 0;
+    for (auto &worker : state->packet_workers) {
+        const auto current = packet_priority::read(worker.tid);
+        if (current.error != worker.last.error || current.nice != worker.last.nice) {
+            std::string line = std::string("[WIFI-PRIORITY] change thread=") + worker.name +
+                    " tid=" + std::to_string(worker.tid) + " previousNice=" + worker.last.text() +
+                    " actualNice=" + current.text();
+            if (current.error) line += " readErrno=" + std::to_string(current.error);
+            queue_priority_report(state, current.is(packet_priority::kTarget), std::move(line));
+            worker.last = current;
+        }
+        target += current.is(packet_priority::kTarget);
+        fallback += current.is(packet_priority::kFallback);
+        unknown += current.error != 0;
     }
-    const jint tid = env->CallStaticIntMethod(process_class, my_tid_mid);
-    const jint priority = env->GetStaticIntField(process_class, priority_fid);
-    if (env->ExceptionCheck()) {
-        env->ExceptionClear();
-        env->DeleteLocalRef(process_class);
-        return false;
+    if (summary) {
+        queue_priority_report(state, target == 4,
+                "[WIFI-PRIORITY] check nice-16=" + std::to_string(target) +
+                "/4 nice-8=" + std::to_string(fallback) + "/4 other=" +
+                std::to_string(4 - target - fallback - unknown) + " unknown=" + std::to_string(unknown));
     }
-    if (register_hot_thread && state != nullptr) {
-        std::lock_guard<std::mutex> lk(state->hot_tids_mutex);
-        state->hot_tids.push_back(static_cast<int>(tid));
-    }
-    env->CallStaticVoidMethod(process_class, set_priority_mid, tid, priority);
-    const bool ok = !env->ExceptionCheck();
-    if (env->ExceptionCheck()) {
-        env->ExceptionClear();
-    }
-    env->DeleteLocalRef(process_class);
-    if (!ok) {
-        LOGW("Failed to promote thread priority for %s", thread_name != nullptr ? thread_name : "native");
-    }
-    return ok;
 }
 
 // ─── SoftAP-host egress fix (root-free) ──────────────────────────────────
@@ -3130,7 +3146,7 @@ void peer_rx_loop(BackendState *state) {
         request_backend_stop(state);
         return;
     }
-    (void) try_promote_thread_priority(env, state, "peer_rx_loop");
+    configure_packet_worker(state, "peer_rx_loop");
     std::vector<uint8_t> peer_buffer(kMaxPacketSize + kTunnelDiagHeaderSize + 32);
     while (state->running.load(std::memory_order_acquire)) {
         pollfd pfd{};
@@ -3265,7 +3281,7 @@ void tun_reader_loop(BackendState *state) {
         request_backend_stop(state);
         return;
     }
-    (void) try_promote_thread_priority(env, state, "tun_reader_loop");
+    configure_packet_worker(state, "tun_reader_loop");
     std::vector<uint8_t> tun_buffer(kMaxPacketSize);
     while (state->running.load(std::memory_order_acquire)) {
         pollfd pfd{};
@@ -3388,7 +3404,7 @@ void peer_tx_loop(BackendState *state) {
         request_backend_stop(state);
         return;
     }
-    (void) try_promote_thread_priority(env, state, "peer_tx_loop");
+    configure_packet_worker(state, "peer_tx_loop");
     std::vector<uint8_t> frame;
     frame.reserve(kMaxPacketSize + kTunnelDiagHeaderSize + 32);
     while (state->running.load(std::memory_order_acquire)) {
@@ -3548,7 +3564,7 @@ void tun_inject_loop(BackendState *state) {
         request_backend_stop(state);
         return;
     }
-    (void) try_promote_thread_priority(env, state, "tun_inject_loop");
+    configure_packet_worker(state, "tun_inject_loop");
     while (state->running.load(std::memory_order_acquire)) {
         TunInjectJob job{};
         if (!pop_tun_inject_job(state, job, true)) {
@@ -4009,7 +4025,7 @@ Java_com_peerlink_app_tunnel_NativePeerLinkBackend_nativeDumpUdpTrace(
 
 
 // Returns kernel thread IDs for diagnostics and an optional root-only chrt
-// path. Normal stock devices already use Android URGENT_DISPLAY priority.
+// path. Each packet loop independently requests and verifies its nice level.
 extern "C" JNIEXPORT jintArray JNICALL
 Java_com_peerlink_app_tunnel_NativePeerLinkBackend_nativeGetHotThreadTids(
         JNIEnv *env,
@@ -4020,7 +4036,7 @@ Java_com_peerlink_app_tunnel_NativePeerLinkBackend_nativeGetHotThreadTids(
     std::vector<int> tids;
     {
         std::lock_guard<std::mutex> lk(state->hot_tids_mutex);
-        tids = state->hot_tids;
+        for (const auto &worker : state->packet_workers) tids.push_back(worker.tid);
     }
     jintArray arr = env->NewIntArray(static_cast<jsize>(tids.size()));
     if (arr == nullptr) return env->NewIntArray(0);
@@ -4116,6 +4132,9 @@ extern "C" JNIEXPORT jlongArray JNICALL
 Java_com_peerlink_app_tunnel_NativePeerLinkBackend_nativePollStats(
         JNIEnv *env, jobject /*thiz*/, jlong handle) {
     BackendState *state = from_handle(handle);
+    if (state && state->running.load(std::memory_order_acquire)) {
+        check_packet_priorities(state, monotonic_ns());
+    }
     jlongArray result = env->NewLongArray(14);
     if (result == nullptr) return nullptr;
     const jlong values[14] = {

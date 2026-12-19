@@ -597,7 +597,7 @@ class PeerLinkVpnService : VpnService() {
                 }
             }
 
-            // Native code already applies safe URGENT_DISPLAY priority. The
+            // Each packet worker checks its own nice request. The
             // optional SCHED_FIFO path below self-disables unless the command
             // identity is genuinely root; stock phones are fully supported.
             try {
@@ -606,7 +606,7 @@ class PeerLinkVpnService : VpnService() {
             }
 
             AppState.appendLog("[VPN-START ] Native datapath active — passthrough bridge ready")
-            AppState.appendLog("[VPN-TRACE ] UDP trace armed (save-only, stages=6, udp-only)")
+            AppState.appendLog("[VPN-TRACE ] Detailed recording " + if (recording) "enabled" else "off")
             AppState.appendLog("[VPN-START ] Tunnel active — waiting for game traffic")
 
             // Persist session state so START_STICKY restart can re-establish
