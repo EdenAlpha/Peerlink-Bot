@@ -1,19 +1,38 @@
 package com.peerlink.app.service
 
 import com.peerlink.app.service.MatchControlChannel.Side
+import com.peerlink.app.tunnel.RoomFingerprint
 import java.security.MessageDigest
+import kotlin.math.abs
 import java.util.concurrent.ThreadLocalRandom
 
 /** One connection or rematch, one unambiguous room. All times are elapsed time. */
 internal class RoomEvidence {
     enum class Signal(val side: Side?) {
         ROOM(null), JOIN(Side.AWAY), WAIT_TOP(Side.HOME), WAIT_BOTTOM(Side.AWAY),
-        OTHER_TOP(Side.AWAY), OTHER_BOTTOM(Side.HOME);
+        OTHER_TOP(Side.AWAY), OTHER_BOTTOM(Side.HOME),
+        NET_CREATE(Side.HOME), NET_JOIN(Side.AWAY);
+        val network get() = this == NET_CREATE || this == NET_JOIN
         val waiting get() = this == WAIT_TOP || this == WAIT_BOTTOM
         val authoritative get() = this == JOIN || waiting
     }
 
-    class Proof(val signal: Signal, val number: String?)
+    class Proof @JvmOverloads constructor(
+        val signal: Signal,
+        val number: String?,
+        val setupAgeMs: Long? = null,
+        val lobbyMs: Long? = null,
+    ) {
+        companion object {
+            fun fromTraffic(observation: RoomFingerprint.Observation?, now: Long): Proof? {
+                if (observation?.usable(now) != true) return null
+                val signal = if (observation.action == RoomFingerprint.Action.CREATE) Signal.NET_CREATE else Signal.NET_JOIN
+                val setup = observation.setupAt ?: return null
+                val followUp = observation.followUpAt ?: return null
+                return Proof(signal, null, now - setup, followUp - observation.roomAt)
+            }
+        }
+    }
     private var searchScreens = 0
     private var lobbies = 0
     private var readable = 0
@@ -30,7 +49,8 @@ internal class RoomEvidence {
     private var marks = 0
     private var lastMark = -1L
     private var lastRoom = -1L
-    private var conflict = false
+    var conflict = false
+        private set
     private var lastVisible = -1L
     private var misses = 0
 
@@ -134,8 +154,9 @@ internal class RoomEvidence {
     companion object { private const val MAX_AGE = 120_000L }
 }
 
-/** The wire carries a per-attempt comparison tag, never screenshots, names
- * or the room number. This correlates observations, it is not authentication. */
+/** The comparison tag is either a room comparison or two elapsed durations.
+ * No screenshots, player names, or actual room numbers are sent. This
+ * correlates observations between trusted peers and provides no authentication. */
 internal class RoomExchange(
     private val proof: RoomEvidence.Proof,
     val started: Long,
@@ -150,8 +171,12 @@ internal class RoomExchange(
                 if (parts.size != 6 || parts[0] != "PLM1" || parts[1] != "ROOM3") return null
                 val signal = RoomEvidence.Signal.entries.firstOrNull { it.name == parts[2] } ?: return null
                 val tag = parts[3]
-                if (tag != "-" && !tagPattern.matches(tag)) return null
-                if (tag == "-" && (signal == RoomEvidence.Signal.JOIN || signal == RoomEvidence.Signal.ROOM)) return null
+                if (signal.network) {
+                    if (timing(tag) == null) return null
+                } else {
+                    if (tag != "-" && !tagPattern.matches(tag)) return null
+                    if (tag == "-" && (signal == RoomEvidence.Signal.JOIN || signal == RoomEvidence.Signal.ROOM)) return null
+                }
                 val id = parts[4].toLongOrNull() ?: return null
                 val echo = parts[5].toLongOrNull() ?: return null
                 if (id <= 0 || echo < 0 || id == echo) return null
@@ -160,7 +185,22 @@ internal class RoomExchange(
         }
     }
 
+    private data class Timing(val setupAge: Long, val lobby: Long)
+
+    private companion object {
+        private val durations = Regex("""t([0-9]{1,5})r([0-9]{1,6})""")
+        fun timing(tag: String): Timing? {
+            val fields = durations.matchEntire(tag)?.groupValues ?: return null
+            val age = fields[1].toLong()
+            val lobby = fields[2].toLong()
+            if (age > RoomFingerprint.MAX_SETUP_AGE || lobby <= 0L ||
+                age + lobby >= RoomFingerprint.MAX_ROOM_AGE) return null
+            return Timing(age, lobby)
+        }
+    }
+
     private fun tag(id: Long): String {
+        if (proof.signal.network) return "t${proof.setupAgeMs}r${proof.lobbyMs}"
         val code = proof.number ?: return "-"
         val digest = MessageDigest.getInstance("SHA-256").digest("PeerLink/room/$id/$code".toByteArray())
         return digest.take(12).joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
@@ -184,6 +224,29 @@ internal class RoomExchange(
         }
         val mine = proof.signal
         val theirs = peer.signal
+        if (mine.network || theirs.network) {
+            // Two different room actions, two recent setup transitions and
+            // fresh ticket echoes. A screen observation cannot fill a missing
+            // half of a network pair, or vice versa. No wall clock comparison.
+            val here = timing(localTag)
+            val there = timing(peer.tag)
+            if (!mine.network || !theirs.network || mine == theirs || here == null || there == null ||
+                abs(here.setupAge - there.setupAge) > 10_000L) {
+                conflict = true
+                return
+            }
+            // The creator should have been in the room longer by the time
+            // both phones reach the follow-up. Close calls stay manual.
+            val lead = if (mine == RoomEvidence.Signal.NET_CREATE) here.lobby - there.lobby
+                else there.lobby - here.lobby
+            if (lead < 2_000L) {
+                conflict = true
+                return
+            }
+            other = peer
+            if (peer.echo == ticket) confirmed = mine.side
+            return
+        }
         val comparable = localTag != "-" && peer.tag != "-"
         val sameRoom = comparable && peer.tag == tag(peer.id)
         val conflictingSides = mine.side != null && mine.side == theirs.side

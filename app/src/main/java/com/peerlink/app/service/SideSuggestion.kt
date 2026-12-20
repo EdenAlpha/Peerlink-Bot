@@ -5,14 +5,9 @@ import kotlin.math.abs
 /**
  * Semi-automatic Home/Away suggestion — pure decision logic, no state.
  *
- * The rule was proven against every recorded match: whoever CREATES the room
- * is always Home, never Away (checked against all side locks: evening = the
- * host made the rooms and locked Home, morning = the brother made them and
- * locked Home). The room creator reaches the game's own matchmaking first —
- * it was already waiting in the lobby — so its first STUN binding request to
- * Konami's matchmaking servers is observed earlier than the joiner's. Each
- * phone timestamps its own first call, the two timestamps cross over the
- * match-control channel, and both phones compute the same answer.
+ * A timing hint for the manual card only. Both players can run connectivity
+ * checks repeatedly. The first caller has been Home in some matches and Away
+ * in others. The automatic room exchange never depends on this hint.
  *
  * This object only decides, so unit tests pin the behaviour:
  *  - no timestamp → no suggestion (plain manual H/A stays available),
@@ -43,7 +38,7 @@ object SideSuggestion {
         if (localFirstMs <= 0L || peerFirstMs <= 0L) return null
         val gap = abs(localFirstMs - peerFirstMs)
         if (gap < MIN_GAP_MS || gap > MAX_GAP_MS) return null
-        // The earlier caller waited in the lobby first: it created the room.
+        // A large lead can suggest the creator. The player still decides.
         var side = if (localFirstMs < peerFirstMs) {
             MatchControlChannel.Side.HOME
         } else {

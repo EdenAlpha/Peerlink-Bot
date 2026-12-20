@@ -21,8 +21,8 @@ android {
         applicationId = if (wifiPreview) "com.peerlink.app.preview.enginetest" else "com.peerlink.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 153
-        versionName = if (wifiPreview) "5.0.106-preview.50" else "5.0.106"
+        versionCode = 154
+        versionName = if (wifiPreview) "5.0.107-preview.51" else "5.0.107"
         buildConfigField("String", "SOURCE_COMMIT", "\"${providers.environmentVariable("GITHUB_SHA").orElse("local").get()}\"")
         // User-facing name, kept separate from applicationId so existing installs keep their data.
         resValue("string", "app_displayed_name", if (wifiPreview) "PeerLink Preview" else "PeerLink")

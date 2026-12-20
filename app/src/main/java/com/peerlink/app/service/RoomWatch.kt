@@ -63,3 +63,39 @@ internal class SetupReturn {
         confirmed = false
     }
 }
+
+/**
+ * The packet threshold can arrive between capture and text recognition.
+ * Keep one reader alive briefly if it still has no proof. This uses the
+ * first part of the normal exchange window, never a second timeout.
+ * All calls, including completions, are serialized by the engine lock.
+ */
+internal class RoomOpening(val started: Long, initial: RoomEvidence.Proof?) {
+    var exchange = initial?.let { RoomExchange(it, started) }
+        private set
+    val waitingForRead get() = exchange == null
+    private var hello: RoomExchange.Message? = null
+
+    fun expired(now: Long): Boolean {
+        val limit = if (waitingForRead) 3_000L else 8_000L
+        return now - started !in 0L until limit
+    }
+
+    fun finishRead(proof: RoomEvidence.Proof?, now: Long): Boolean {
+        if (proof == null || !waitingForRead || expired(now)) return false
+        val ready = RoomExchange(proof, started)
+        hello?.let(ready::receive)
+        hello = null
+        exchange = ready
+        return true
+    }
+
+    fun receive(peer: RoomExchange.Message, now: Long) {
+        if (expired(now)) return
+        val current = exchange
+        if (current != null) current.receive(peer)
+        // We have no ticket yet. A reply to an old ticket is never a hello.
+        // A hello is only a proposal. Confirmation still needs a fresh echo.
+        else if (peer.echo == 0L) hello = peer
+    }
+}

@@ -1070,6 +1070,8 @@ private fun SettingsPage(
     val roomPrefs = remember(ctx) { ctx.getSharedPreferences("peerlink_prefs", Context.MODE_PRIVATE) }
     val autoSideKey = com.peerlink.app.service.OpeningRoles.ENABLED
     var autoSides by remember { mutableStateOf(roomPrefs.getBoolean(autoSideKey, false)) }
+    val networkSideKey = com.peerlink.app.service.OpeningRoles.NETWORK_ONLY
+    var networkSides by remember { mutableStateOf(roomPrefs.getBoolean(networkSideKey, false)) }
     var wifiDisplay by remember(ctx) { mutableStateOf(roomPrefs.getBoolean(OffscreenRoomProtection.ENABLED, true)) }
     var recordPackets by remember(ctx) { mutableStateOf(roomPrefs.getBoolean(WifiMatchSupport.CAPTURE, false)) }
     val sustainedKey = com.peerlink.app.godmode.RoomDisplayActivity.SUSTAINED_MATCH_PREF
@@ -1113,9 +1115,17 @@ private fun SettingsPage(
                 SettingsActionRow(Icons.Rounded.BatterySaver, "Battery settings", "Help PeerLink stay available in the background", onBatterySettings)
                 HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 34.dp))
                 MatchSetting(Icons.Rounded.SwapHoriz, "Automatic Home and Away",
-                    "Turn on before connecting both phones over Wi-Fi. Prime checks the room on screen, including when you return. Choose sides manually if the phones can’t agree.", autoSides) {
+                    "Use the same settings on both phones before connecting over Wi-Fi. Keep match markers on for manual selection if needed.", autoSides) {
                     autoSides = it
                     roomPrefs.edit().putBoolean(autoSideKey, it).apply()
+                }
+                if (autoSides) {
+                    HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 34.dp))
+                    MatchSetting(Icons.Rounded.SwapHoriz, "Network only for sides",
+                        "Experimental. Both phones check room traffic without screenshots. Predictions can be wrong. Leave off to use Prime’s room reader.", networkSides) {
+                        networkSides = it
+                        roomPrefs.edit().putBoolean(networkSideKey, it).apply()
+                    }
                 }
                 HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 34.dp))
                 Row(Modifier.fillMaxWidth().padding(vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
