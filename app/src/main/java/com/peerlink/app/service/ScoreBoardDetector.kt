@@ -35,10 +35,9 @@ import kotlin.math.sqrt
  *  4. AUTHORED-SCALE BOUNDS ONLY. Size gates bound what the game UI can
  *     render relative to frame height (the UI scales with display height on
  *     every device); gates are 2-6x wider than any measured device.
- *  5. FAIL-SAFE + CROSS-VALIDATION. Ambiguity refuses the read; a refused
- *     read is never a wrong read. Table values are read twice (global mask
- *     + local Otsu window): agreement emits, disagreement refuses, one
- *     reading emits it. Callers fall back to the (slow) ML Kit chain.
+ *  5. CROSS-VALIDATION. Read each value from a global mask and a local
+ *     Otsu window. Compare uncertain values with multiple green-channel
+ *     cuts and leave unresolved disagreements blank.
  *
  * Screen presentations covered (all verified against real captures):
  *  STATS_BOARD - full/halftime statistics board, score in the top banner.
@@ -311,7 +310,7 @@ internal object ScoreBoardDetector {
         // still uses the original color data and the same confidence thresholds.
         if (separate) {
             for (i in pixels.indices) {
-                if (m.chroma[i] < 145f || m.v[i] < 0.65f) m.strict[i] = false
+                if (m.chroma[i] < 175f || m.v[i] < 0.65f) m.strict[i] = false
             }
         }
         val yellowNeed = max(300f, 0.0004f * w * h)
@@ -1026,12 +1025,24 @@ internal object ScoreBoardDetector {
         val tokenRows = rowsList.map { clusterTokens(it, max(2, (0.60f * medH).toInt())) }
         val band = occupancyLabelBand(tokenRows) ?: return null
         val (bandX0, bandX1) = band
+        // Numbers form two straight columns. A detached letter from the
+        // label (for example the F in Free Kicks) must never replace them.
+        val homeEnds = tokenRows.mapNotNull { row ->
+            row.filter { it.first.x1 < bandX0 }.maxOfOrNull { it.first.x1 }
+        }.sorted()
+        val awayStarts = tokenRows.mapNotNull { row ->
+            row.filter { it.first.x0 > bandX1 }.minOfOrNull { it.first.x0 }
+        }.sorted()
+        if (homeEnds.size < 4 || awayStarts.size < 4) return null
+        val homeEnd = homeEnds[homeEnds.size / 2]
+        val awayStart = awayStarts[awayStarts.size / 2]
+        val tolerance = max(4f, medH * 2.25f)
         data class ParsedRow(val cy: Float, val home: Pair<Box, ArrayList<Box>>, val away: Pair<Box, ArrayList<Box>>)
         val parsed = ArrayList<ParsedRow>()
         for ((row, tr) in rowsList.zip(tokenRows)) {
             val cy = row.map { it.cy }.average().toFloat()
-            val home = tr.filter { it.first.x1 < bandX0 }.maxByOrNull { it.first.x1 }
-            val away = tr.filter { it.first.x0 > bandX1 }.minByOrNull { it.first.x0 }
+            val home = tr.filter { it.first.x1 < bandX0 && abs(it.first.x1 - homeEnd) <= tolerance }.minByOrNull { abs(it.first.x1 - homeEnd) }
+            val away = tr.filter { it.first.x0 > bandX1 && abs(it.first.x0 - awayStart) <= tolerance }.minByOrNull { abs(it.first.x0 - awayStart) }
             if (home != null && away != null) parsed.add(ParsedRow(cy, home, away))
         }
         if (parsed.size < 4) return null
@@ -1048,19 +1059,20 @@ internal object ScoreBoardDetector {
         val pitches2 = (0 until cys.size - 1).map { cys[it + 1] - cys[it] }.filter { it > 2f }
         if (pitches2.isEmpty()) return null
         val pitch = pitches2.sorted()[pitches2.size / 2]
-        val cy0 = cys[0]
+        // The Possession row normally starts about half a pitch below the strip.
+        // A cropped or rejected first row must never shift the other fields.
+        val start = (cys[0] - stripBottom) / pitch
+        if (start !in .15f..2.95f) return null
+        val hasStrip = stripBottom > max(A.y1, B.y1)
+        val cy0 = if (hasStrip) cys[0] - kotlin.math.floor(start) * pitch else cys[0]
         val out = ArrayList<IndexedRow>()
         for (p in parsed) {
             val idx = Math.round((p.cy - cy0) / pitch)
             if (idx !in STAT_NAMES.indices) continue
-            // F35 cross-validated values: global mask read + local Otsu
-            // window read; agreement emits, disagreement refuses, one
-            // reading emits it (see crossValue). This removed the wrong
-            // stat rows under night-shift + JPEG q60 while improving recall
-            // on vivid/q75 tables.
+            // Validate the table columns independently on this frame.
             val pct = idx == 0          // only the Possession row carries a '%'
-            val hv = crossValue(tokenValue(m, p.home, pct), tokenValueLocal(m, p.home, bandX0, bandIsLeft = false, percentRow = pct))
-            val av = crossValue(tokenValue(m, p.away, pct), tokenValueLocal(m, p.away, bandX1, bandIsLeft = true, percentRow = pct))
+            val hv = checkedToken(m, p.home, bandX0, false, pct)
+            val av = checkedToken(m, p.away, bandX1, true, pct)
             if (hv == null || av == null || !validStat(STAT_NAMES[idx], hv, av)) continue
             out.add(IndexedRow(idx, hv, av))
         }
@@ -1143,7 +1155,10 @@ internal object ScoreBoardDetector {
                     digits.append('0' + whole.digit)
                     continue
                 }
-                continue
+                // A broad shape in a numeric row cannot be a percent sign.
+                // Never lose the leading digit and accept only the suffix.
+                if (percentRow && digits.length >= 2 && pi == pieces.lastIndex) break
+                return null
             }
             val rd = classifyGlyph(piece, pw, ph)
             // 0.60 confidence: real stat digits read 0.61..1.0, compression
@@ -1180,7 +1195,8 @@ internal object ScoreBoardDetector {
      *  the column's alignment side (home values right-align against the
      *  label band, away values left-align), recovering what the global mask
      *  missed. Returns a value or null; the caller cross-validates. */
-    internal fun tokenValueLocal(m: Masks, tok: Pair<Box, ArrayList<Box>>, bandEdge: Int, bandIsLeft: Boolean, percentRow: Boolean = false): Int? {
+    internal fun tokenValueLocal(m: Masks, tok: Pair<Box, ArrayList<Box>>, bandEdge: Int, bandIsLeft: Boolean,
+                                 percentRow: Boolean = false, greenCut: Float = 0f): Int? {
         val tb = tok.first
         val h = max(1, tb.h)
         val padOut = (0.70f * h).toInt() + 1
@@ -1200,17 +1216,30 @@ internal object ScoreBoardDetector {
         val y1 = min(m.h - 1, tb.y1 + padY)
         if (x1 - x0 < 2 || y1 - y0 < 4) return null
         val ww = x1 - x0 + 1; val wh = y1 - y0 + 1
-        val winV = FloatArray(ww * wh)
-        var vn = 0
-        for (y in y0..y1) for (x in x0..x1) { winV[vn++] = m.v[y * m.w + x] }
-        val (t, ok) = otsuThreshold(winV, vn)
-        if (!ok) return null
+        val t = if (greenCut > 0f) {
+            var low = 255
+            var high = 0
+            for (y in y0..y1) for (x in x0..x1) {
+                val g = m.g[y * m.w + x]
+                low = min(low, g)
+                high = max(high, g)
+            }
+            if (high - low < 80) return null
+            low + (high - low) * greenCut
+        } else {
+            val winV = FloatArray(ww * wh)
+            var vn = 0
+            for (y in y0..y1) for (x in x0..x1) winV[vn++] = m.v[y * m.w + x]
+            val (threshold, ok) = otsuThreshold(winV, vn)
+            if (!ok) return null
+            threshold
+        }
         val mask = BooleanArray(ww * wh)
         var maskN = 0
         for (y in 0 until wh) for (x in 0 until ww) {
             val i = (y0 + y) * m.w + x0 + x
             val dh = abs(((m.hue[i] - m.hueY + 180f) % 360f) - 180f)
-            val keep = m.v[i] >= t && (dh <= 50f || m.chroma[i] >= 80f)
+            val keep = if (greenCut > 0f) m.g[i] >= t else m.v[i] >= t && (dh <= 50f || m.chroma[i] >= 80f)
             mask[y * ww + x] = keep
             if (keep) maskN++
         }
@@ -1227,13 +1256,24 @@ internal object ScoreBoardDetector {
             }
         }
         if (cleanN < 8) return null
-        val pieces = splitWide(clean, ww, wh, (1.30f * wh).toInt())
+        // Padding from the search window is not part of the glyph. Counting
+        // it as ink width can split a single 8 into two invalid fragments.
+        val first = comps.minOf { it.x0 }
+        val innerWidth = comps.maxOf { it.x1 } - first + 1
+        val tight = BooleanArray(innerWidth * wh)
+        for (j in 0 until wh) {
+            val offset = j * ww + first
+            clean.copyInto(tight, j * innerWidth, offset, offset + innerWidth)
+        }
+        val pieces = splitWide(tight, innerWidth, wh, (1.30f * wh).toInt())
         var hmax = 0
         for ((_, _, ph) in pieces) if (ph > hmax) hmax = ph
         if (hmax < STATS_PIECE_FLOOR) return null   // whole table below identity floor
         val digits = StringBuilder()
         for ((pi, tri) in pieces.withIndex()) {
             val (piece, pw, ph) = tri
+            if (greenCut > 0f && ph >= max(4, (0.60f * hmax).toInt()) &&
+                classifyGlyph(piece, pw, ph).digit == 8 && countHoles(piece, pw, ph, minHoleArea = 2) != 2) return null
             if (ph < max(4, (0.60f * hmax).toInt())) {
                 continue                     // speck / streak fragment, not a glyph
             }
@@ -1264,7 +1304,10 @@ internal object ScoreBoardDetector {
                     digits.append('0' + whole.digit)
                     continue
                 }
-                continue
+                // A broad shape in a numeric row cannot be a percent sign.
+                // Never lose the leading digit and accept only the suffix.
+                if (percentRow && digits.length >= 2 && pi == pieces.lastIndex) break
+                return null
             }
             val rd = classifyGlyph(piece, pw, ph)
             if (rd.digit == null || rd.confidence < 0.60f || rd.margin < 0.03f) {
@@ -1279,6 +1322,28 @@ internal object ScoreBoardDetector {
         val s = digits.toString()
         if (s.isEmpty() || s.length > 3) return null
         return s.toIntOrNull()
+    }
+
+    private fun checkedToken(m: Masks, token: Pair<Box, ArrayList<Box>>, edge: Int,
+                             left: Boolean, percent: Boolean): Int? {
+        val global = tokenValue(m, token, percent)
+        val local = tokenValueLocal(m, token, edge, left, percent)
+        if (global != null && global == local) return global
+        // On a disagreement use the contrast of the green channel alone.
+        // This separates yellow digits from navy even after JPEG chroma
+        // bleed. Multiple cuts on one crop are still one frame, never extra
+        // votes in the final board consensus.
+        val reads = mutableListOf<Int>()
+        for (cut in floatArrayOf(.46f, .51f, .56f, .61f, .66f)) {
+            val value = tokenValueLocal(m, token, edge, left, percent, cut) ?: continue
+            if (!percent || value <= 100) reads.add(value)
+        }
+        val stable = reads.firstOrNull()?.takeIf { n -> reads.size >= 3 && reads.all { it == n } }
+        if (stable != null) {
+            if (stable == global || stable == local || (global == null && local == null)) return stable
+            return null
+        }
+        return crossValue(global, local)
     }
 
     /** F35: combine the global-mask and local-window reads of one token.

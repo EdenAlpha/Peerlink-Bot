@@ -32,7 +32,7 @@ import kotlin.math.roundToInt
  * Roles must be locked. Automatic confirmation requires two matching final
  * statistics boards and eFootball in the foreground. Manual FT stays available.
  */
-object MatchAutomationEngine : MatchControlChannel.Listener {
+internal object MatchAutomationEngine : MatchControlChannel.Listener {
     private const val EFOOTBALL_PACKAGE = PeerLinkVpnService.EFOOTBALL_PACKAGE
 
     private const val SIDE_PROMPT_PACKET_THRESHOLD = 200L
@@ -83,7 +83,9 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
     private var resultWindow = ResultWindow()
     private var newRoomSeen = false
     private var autoEnabled = false
-    private var opening: OpeningRoles? = null
+    private var opening: RoomExchange? = null
+    private var roomEvidence = RoomEvidence()
+    private var roomWatch: Job? = null
     private var lastOpeningMs = 0L
 
     private var localSide: MatchControlChannel.Side? = null
@@ -113,8 +115,11 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
             appContext = context.applicationContext
             started = true
             autoEnabled = context.getSharedPreferences("peerlink_prefs", Context.MODE_PRIVATE)
-                .getBoolean(OpeningRoles.ENABLED, false)
+                .getBoolean(OpeningRoles.ENABLED, false) &&
+                (AppState.activeTransportMode.get() == "wifi_udp" ||
+                    (AppState.activeTransportMode.get() == "none" && AppState.connectionMode == "hotspot"))
             resetSessionLocked()
+            startRoomWatchLocked()
         }
         MatchControlChannel.start(this)
         MatchMarkerOverlay.setWaiting()
@@ -126,6 +131,10 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
     fun stop() {
         val job = synchronized(lock) {
             started = false
+            roomWatch?.cancel()
+            roomWatch = null
+            roomEvidence = RoomEvidence()
+            opening = null
             appContext = null
             captureJob.also { captureJob = null }
         }
@@ -140,7 +149,7 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
 
         var startSidePrompt = false
         var detectTopology = false
-        var openingMessage: Triple<MatchControlChannel.Side, Long, Long>? = null
+        var openingMessage: RoomExchange.Message? = null
         var automaticLock = false
         var resolveDisconnect = false
         var resetRematch = false
@@ -185,20 +194,20 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
 
             opening?.let { exchange ->
                 val expired = now - exchange.started >= 8_000L
-                if (expired || exchange.conflict || !stats.backendRunning ||
-                    (!rolesLocked && computeSuggestionLocked() != exchange.side)) {
+                if (expired || exchange.conflict || !stats.backendRunning) {
                     opening = null
                     if (!rolesLocked) {
                         startSidePrompt = true
-                        AppState.appendLog("[MATCH-ROLE] Opening unconfirmed, manual selection")
+                        AppState.appendLog("[MATCH-ROLE] Room check failed conflict=${exchange.conflict} expired=$expired, confirm manually")
                     }
                 } else {
                     // Continue echoing after locking so a lost response doesn't
                     // leave the other player waiting for our confirmation.
-                    openingMessage = Triple(exchange.side, exchange.ticket, exchange.peerTicket)
-                    if (exchange.matched && !rolesLocked && !scoreConfirmed) {
-                        localSide = exchange.side
-                        peerSide = exchange.side.opposite()
+                    openingMessage = exchange.outgoing()
+                    val agreed = exchange.confirmed
+                    if (agreed != null && !rolesLocked && !scoreConfirmed) {
+                        localSide = agreed
+                        peerSide = agreed.opposite()
                         localSideConfirmed = true
                         peerSideConfirmed = true
                         automaticLock = maybeLockRolesLocked()
@@ -300,9 +309,9 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
             if (t > 0L) MatchControlChannel.sendStunTime(t)
             refreshSuggestion()
         }
-        openingMessage?.let { (side, ticket, echo) -> MatchControlChannel.sendOpening(side, ticket, echo) }
+        openingMessage?.let { MatchControlChannel.sendRoom(it) }
         if (automaticLock) {
-            AppState.appendLog("[MATCH-ROLE] Opening agreed by both phones")
+            AppState.appendLog("[MATCH-ROLE] Room evidence agreed by both phones")
             onRolesLocked()
         }
         if (startSidePrompt) {
@@ -345,24 +354,56 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
         captureJob = null
     }
 
+    /** Only the lobby is sampled, off the tunnel and main threads. Replace the
+     * accumulator on each attempt so late results cannot enter a later match. */
+    private fun startRoomWatchLocked() {
+        roomWatch?.cancel()
+        roomWatch = null
+        val target = RoomEvidence()
+        roomEvidence = target
+        if (!autoEnabled) return
+        AppState.appendLog("[MATCH-ROLE] Automatic Wi-Fi room check active")
+        roomWatch = scope.launch {
+            val until = SystemClock.elapsedRealtime() + 300_000L
+            while (isActive && SystemClock.elapsedRealtime() < until) {
+                val reading = try { RoomCapture.read() } catch (_: Exception) { null }
+                if (isActive && reading != null) {
+                    synchronized(lock) {
+                        if (!started || roomEvidence !== target) return@launch
+                        target.record(reading, SystemClock.elapsedRealtime())
+                    }
+                }
+                delay(650L)
+            }
+        }
+    }
+
     private fun beginOpeningLocked(stats: NativeBackendStats, now: Long): Boolean {
+        roomWatch?.cancel()
+        roomWatch = null
+        val evidence = roomEvidence
+        roomEvidence = RoomEvidence()
         if (!autoEnabled || !stats.backendRunning) return false
+        val proof = evidence.proof(now)
+        AppState.appendLog("[MATCH-ROLE] ${evidence.summary()}")
+        // Keep the old estimate for diagnostics. It can never confirm a side.
         val guess = OpeningRoles.infer(stats, lastOpeningMs)
         val timing = computeSuggestionLocked()
-        val side = OpeningRoles.corroborate(guess, timing) ?: run {
-            AppState.appendLog("[MATCH-ROLE] Opening=$guess lobby=$timing, manual confirmation required")
+        val estimate = OpeningRoles.corroborate(guess, timing)
+        lastOpeningMs = stats.sampleMonoMs
+        if (proof == null) {
+            AppState.appendLog("[MATCH-ROLE] No verified room evidence, confirm manually (estimate=$estimate)")
             return false
         }
-        lastOpeningMs = stats.sampleMonoMs
-        opening = OpeningRoles(side, now)
-        AppState.appendLog("[MATCH-ROLE] Opening suggests ${side.name}, checking peer")
+        opening = RoomExchange(proof, now)
+        AppState.appendLog("[MATCH-ROLE] Checking room signal=${proof.signal} hasNumber=${proof.number != null} estimate=$estimate")
         return true
     }
 
-    override fun onPeerOpening(side: MatchControlChannel.Side, ticket: Long, echo: Long) {
+    override fun onPeerRoom(message: RoomExchange.Message) {
         synchronized(lock) {
             if (!started || scoreConfirmed || rolesLocked || !sideSelectionStarted) return
-            opening?.receive(side, ticket, echo)
+            opening?.receive(message)
         }
     }
 
@@ -821,6 +862,7 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
             }
             scoreConfirmed = true
             scoreConfirmedAtMs = SystemClock.elapsedRealtime()
+            startRoomWatchLocked()
             MatchMarkerOverlay.setWaiting()
         }
         AppState.appendLog("[MATCH-OCR ] Confirmed HOME ${score.home}-${score.away} AWAY ($mode)")
@@ -902,7 +944,7 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
 
     private fun resetForRematch() {
         val now = SystemClock.elapsedRealtime()
-        synchronized(lock) {
+        val checkRoom = synchronized(lock) {
             if (!started || !scoreConfirmed) return
             sessionGeneration++
             endModeLocked()
@@ -919,11 +961,13 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
             rematchNormalSamples = 0
             sideSelectionStarted = true
             resetRolesLocked()
-            // A persistent room can reuse the previous opening and lobby
-            // timestamps. Neither is fresh evidence for a new match.
+            // Only observations made after the last result may be used.
+            lastStats?.let { beginOpeningLocked(it, now) } == true
         }
-        MatchControlChannel.sendReset()
-        MatchMarkerOverlay.beginSideSelection()
+        if (!checkRoom) {
+            MatchControlChannel.sendReset()
+            MatchMarkerOverlay.beginSideSelection()
+        }
         // Reopening the tracker epoch is not optional: the previous result
         // sealed it, and confirmScreenScore rejects every commit while
         // sealed. Without this call the rematch's scores — auto and FT-tap

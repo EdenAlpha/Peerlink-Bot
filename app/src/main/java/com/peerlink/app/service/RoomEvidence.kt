@@ -1,0 +1,172 @@
+package com.peerlink.app.service
+
+import com.peerlink.app.service.MatchControlChannel.Side
+import java.security.MessageDigest
+import java.util.concurrent.ThreadLocalRandom
+
+/** One connection or rematch, one unambiguous room. All times are elapsed time. */
+internal class RoomEvidence {
+    enum class Signal(val side: Side?) {
+        ROOM(null), JOIN(Side.AWAY), WAIT_TOP(Side.HOME), WAIT_BOTTOM(Side.AWAY),
+        OTHER_TOP(Side.AWAY), OTHER_BOTTOM(Side.HOME);
+        val waiting get() = this == WAIT_TOP || this == WAIT_BOTTOM
+        val authoritative get() = this == JOIN || waiting
+    }
+
+    class Proof(val signal: Signal, val number: String?)
+    private var searchScreens = 0
+    private var lobbies = 0
+    private var readable = 0
+    private var singleReady = 0
+    fun summary() = "search=$searchScreens lobby=$lobbies numbers=$readable singleReady=$singleReady conflict=$conflict"
+
+    private var entered: String? = null
+    private var enteredAt = -1L
+    private var room: String? = null
+    private var count = 0
+    private var joined = false
+    private var mark: Signal? = null
+    private var marks = 0
+    private var lastMark = -1L
+    private var lastRoom = -1L
+    private var conflict = false
+
+    private fun clearLobby() {
+        room = null
+        count = 0
+        lastRoom = -1L
+        joined = false
+        mark = null
+        marks = 0
+        lastMark = -1L
+        conflict = false
+    }
+
+    fun record(reading: RoomScreen.Reading, now: Long) {
+        val code = reading.code
+        val view = reading.view
+        if (code != null) readable++
+        if (view.readyRow != null) singleReady++
+        if (view.kind == RoomScreen.Kind.ENTER) {
+            searchScreens++
+            clearLobby()
+            // A fading dialog sometimes loses its last digit. Keep a recent
+            // valid read only across the same brief transition.
+            if (code != null || now - enteredAt > 2_500L) {
+                entered = code
+                enteredAt = now
+            }
+            return
+        }
+        if (view.kind == RoomScreen.Kind.LOBBY) lobbies++
+        if ((lastRoom >= 0 && now - lastRoom > MAX_AGE) ||
+            (lastRoom < 0 && lastMark >= 0 && now - lastMark > MAX_AGE)) clearLobby()
+        if (view.kind == RoomScreen.Kind.LOBBY && code != null) {
+            if (room != null && code != room) clearLobby()
+            if (room == null) {
+                joined = code == entered && now - enteredAt in 1..45_000L
+                entered = null
+            }
+            if (room != code || now - lastRoom >= 250L) count++
+            room = code
+            lastRoom = now
+        }
+        val row = view.readyRow ?: return
+        val current = when (view.kind) {
+            RoomScreen.Kind.WAITING -> if (row == Side.HOME) Signal.WAIT_TOP else Signal.WAIT_BOTTOM
+            RoomScreen.Kind.LOBBY -> if (row == Side.HOME) Signal.OTHER_TOP else Signal.OTHER_BOTTOM
+            RoomScreen.Kind.ENTER -> return
+        }
+        if ((joined && current.side != Side.AWAY) || (mark != null && current != mark)) {
+            conflict = true
+            return
+        }
+        if (lastMark >= 0 && now - lastMark < 250L) return
+        if (lastMark >= 0 && now - lastMark > 4_000L) marks = 0
+        lastMark = now
+        mark = current
+        marks++
+    }
+
+    fun proof(now: Long): Proof? {
+        if (conflict) return null
+        val code = room?.takeIf { (joined || count >= 2) && now - lastRoom in 0..MAX_AGE }
+        val observed = mark?.takeIf { marks >= 2 && now - lastMark in 0..MAX_AGE }
+        val signal = when {
+            observed?.waiting == true -> observed
+            joined && code != null -> Signal.JOIN
+            observed != null -> observed
+            code != null -> Signal.ROOM
+            else -> return null
+        }
+        return Proof(signal, code)
+    }
+
+    companion object { private const val MAX_AGE = 120_000L }
+}
+
+/** The wire carries a per-attempt comparison tag, never screenshots, names
+ * or the room number. This correlates observations, it is not authentication. */
+internal class RoomExchange(
+    private val proof: RoomEvidence.Proof,
+    val started: Long,
+    private val ticket: Long = ThreadLocalRandom.current().nextLong(1L, Long.MAX_VALUE)
+) {
+    data class Message(val signal: RoomEvidence.Signal, val tag: String, val id: Long, val echo: Long) {
+        fun encode() = "ROOM3|${signal.name}|$tag|$id|$echo"
+
+        companion object {
+            private val tagPattern = Regex("[0-9a-f]{24}")
+            fun parse(parts: List<String>): Message? {
+                if (parts.size != 6 || parts[0] != "PLM1" || parts[1] != "ROOM3") return null
+                val signal = RoomEvidence.Signal.entries.firstOrNull { it.name == parts[2] } ?: return null
+                val tag = parts[3]
+                if (tag != "-" && !tagPattern.matches(tag)) return null
+                if (tag == "-" && (signal == RoomEvidence.Signal.JOIN || signal == RoomEvidence.Signal.ROOM)) return null
+                val id = parts[4].toLongOrNull() ?: return null
+                val echo = parts[5].toLongOrNull() ?: return null
+                if (id <= 0 || echo < 0 || id == echo) return null
+                return Message(signal, tag, id, echo)
+            }
+        }
+    }
+
+    private fun tag(id: Long): String {
+        val code = proof.number ?: return "-"
+        val digest = MessageDigest.getInstance("SHA-256").digest("PeerLink/room/$id/$code".toByteArray())
+        return digest.take(12).joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+    }
+
+    private val localTag = tag(ticket)
+    private var other: Message? = null
+    var conflict = false
+        private set
+    var confirmed: Side? = null
+        private set
+
+    fun outgoing() = Message(proof.signal, localTag, ticket, other?.id ?: 0L)
+
+    fun receive(peer: Message) {
+        if (conflict || confirmed != null || peer.id == ticket || (peer.echo != 0L && peer.echo != ticket)) return
+        val first = other
+        if (first != null && (peer.id != first.id || peer.signal != first.signal || first.tag != peer.tag)) {
+            conflict = true
+            return
+        }
+        val mine = proof.signal
+        val theirs = peer.signal
+        val comparable = localTag != "-" && peer.tag != "-"
+        val sameRoom = comparable && peer.tag == tag(peer.id)
+        val conflictingSides = mine.side != null && mine.side == theirs.side
+        val readyPair = mine.side != null && theirs.side != null && mine.waiting != theirs.waiting
+        // An unblocked lobby with a green mark is insufficient by itself.
+        // Require a local dialog or a successful Enter -> same room sequence.
+        if ((comparable && !sameRoom) || conflictingSides || (mine.waiting && theirs.waiting) ||
+            (!mine.authoritative && !theirs.authoritative) || (!sameRoom && !readyPair)) {
+            conflict = true
+            return
+        }
+        other = peer
+        if (peer.echo == ticket) confirmed = mine.side ?: theirs.side?.opposite()
+    }
+}

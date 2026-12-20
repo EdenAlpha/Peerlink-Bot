@@ -24,7 +24,8 @@ internal class OpeningRoles(val side: Side, val started: Long, val ticket: Long 
     }
 
     companion object {
-        const val ENABLED = "wifi_auto_sides_v1"
+        // Reading the lobby is a separate opt-in from the legacy packet estimate.
+        const val ENABLED = "wifi_room_reader_v2"
 
         // Both ends see the same exchange in reverse. Their agreement alone
         // cannot tell us which player owns the room. Require the lobby signal.

@@ -37,10 +37,10 @@ object MatchControlChannel {
         }
     }
 
-    interface Listener {
+    internal interface Listener {
         fun onPeerRole(side: Side, confirmed: Boolean)
         fun onPeerRoleReset()
-        fun onPeerOpening(side: Side, ticket: Long, echo: Long)
+        fun onPeerRoom(message: RoomExchange.Message)
         fun onPeerTopology(topology: String)
         fun onPeerForfeit(reason: String)
 
@@ -56,7 +56,7 @@ object MatchControlChannel {
     @Volatile private var socket: DatagramSocket? = null
     @Volatile private var io: ScheduledExecutorService? = null
 
-    fun start(listener: Listener) {
+    internal fun start(listener: Listener) {
         synchronized(recentRx) { recentRx.clear() }
         this.listener = listener
         if (!running.compareAndSet(false, true)) return
@@ -82,8 +82,8 @@ object MatchControlChannel {
         sendReliable("ROLE|${side.wire}|${if (confirmed) 1 else 0}")
     }
 
-    fun sendOpening(side: Side, ticket: Long, echo: Long) {
-        sendReliable("OPEN2|${side.wire}|$ticket|$echo")
+    internal fun sendRoom(message: RoomExchange.Message) {
+        sendReliable(message.encode())
     }
 
     fun sendReset() {
@@ -163,12 +163,12 @@ object MatchControlChannel {
                 }
                 if (!isExpectedPeer(packet.address)) continue
                 val text = String(packet.data, packet.offset, packet.length, StandardCharsets.UTF_8)
-                if (text.startsWith("PLM1|OPEN2|")) {
+                if (text.startsWith("PLM1|ROOM3|")) {
                     val peer = AppState.peerIp.get()?.hostAddress ?: AppState.connectedPeerIp
                     if (peer.isBlank() || packet.address.hostAddress != peer || packet.port != PORT) continue
                 }
                 if (isDuplicateRx(text)) {
-                    AppState.appendFileOnly("[MATCH-CTRL] duplicate rx dropped: ${text.take(32)}")
+                    AppState.appendFileOnly("[MATCH-CTRL] duplicate rx dropped")
                     continue
                 }
                 handle(text)
@@ -209,13 +209,7 @@ object MatchControlChannel {
         val parts = text.split('|')
         if (parts.isEmpty() || parts[0] != MAGIC) return
         when (parts.getOrNull(1)) {
-            "OPEN2" -> {
-                if (parts.size != 5) return
-                val side = Side.fromWire(parts[2]) ?: return
-                val ticket = parts[3].toLongOrNull() ?: return
-                val echo = parts[4].toLongOrNull() ?: return
-                if (ticket > 0L && echo >= 0L) listener?.onPeerOpening(side, ticket, echo)
-            }
+            "ROOM3" -> RoomExchange.Message.parse(parts)?.let { listener?.onPeerRoom(it) }
             "ROLE" -> {
                 val side = Side.fromWire(parts.getOrNull(2).orEmpty()) ?: return
                 val confirmed = parts.getOrNull(3) == "1"

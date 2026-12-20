@@ -273,6 +273,9 @@ object PrimeScreenScoreDetector {
         )
     }
 
+    internal fun readRoomNumber(crop: Bitmap): String? =
+        recognizeBlocking(crop)?.text?.let(RoomScreen::parseNumber)
+
     private fun recognizeBlocking(bitmap: Bitmap): Text? {
         if (!ocrInFlight.compareAndSet(false, true)) return null
         // ML Kit continues after our wait times out. Give it its own bitmap and
