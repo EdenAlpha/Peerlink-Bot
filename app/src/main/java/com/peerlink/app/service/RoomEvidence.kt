@@ -18,7 +18,8 @@ internal class RoomEvidence {
     private var lobbies = 0
     private var readable = 0
     private var singleReady = 0
-    fun summary() = "search=$searchScreens lobby=$lobbies numbers=$readable singleReady=$singleReady conflict=$conflict"
+    private var revisits = 0
+    fun summary() = "search=$searchScreens lobby=$lobbies numbers=$readable singleReady=$singleReady returns=$revisits conflict=$conflict"
 
     private var entered: String? = null
     private var enteredAt = -1L
@@ -30,21 +31,40 @@ internal class RoomEvidence {
     private var lastMark = -1L
     private var lastRoom = -1L
     private var conflict = false
+    private var lastVisible = -1L
+    private var misses = 0
 
-    private fun clearLobby() {
-        room = null
-        count = 0
-        lastRoom = -1L
-        joined = false
+    fun missedFrame() {
+        // A transition to team setup also hides the lobby. Hold the evidence
+        // for the preparation gate until a *return* is actually visible.
+        if (misses < 2) misses++
+    }
+
+    private fun clearReady() {
         mark = null
         marks = 0
         lastMark = -1L
         conflict = false
     }
 
+    private fun clearLobby() {
+        room = null
+        count = 0
+        lastRoom = -1L
+        joined = false
+        clearReady()
+    }
+
     fun record(reading: RoomScreen.Reading, now: Long) {
         val code = reading.code
         val view = reading.view
+        if (misses >= 2 && lastVisible >= 0 && now - lastVisible >= 4_000L &&
+            (room != null || mark != null) && view.kind != RoomScreen.Kind.WAITING) {
+            revisits++
+            clearLobby()
+        }
+        misses = 0
+        lastVisible = now
         if (code != null) readable++
         if (view.readyRow != null) singleReady++
         if (view.kind == RoomScreen.Kind.ENTER) {
@@ -62,7 +82,10 @@ internal class RoomEvidence {
         if ((lastRoom >= 0 && now - lastRoom > MAX_AGE) ||
             (lastRoom < 0 && lastMark >= 0 && now - lastMark > MAX_AGE)) clearLobby()
         if (view.kind == RoomScreen.Kind.LOBBY && code != null) {
-            if (room != null && code != room) clearLobby()
+            if (room != null && code != room) {
+                revisits++
+                clearLobby()
+            }
             if (room == null) {
                 joined = code == entered && now - enteredAt in 1..45_000L
                 entered = null
@@ -71,7 +94,13 @@ internal class RoomEvidence {
             room = code
             lastRoom = now
         }
-        val row = view.readyRow ?: return
+        val row = view.readyRow
+        if (row == null) {
+            // A player may cancel To Match or the opponent may leave. An
+            // open lobby without a mark must not reuse the previous press.
+            if (view.kind == RoomScreen.Kind.LOBBY) clearReady()
+            return
+        }
         val current = when (view.kind) {
             RoomScreen.Kind.WAITING -> if (row == Side.HOME) Signal.WAIT_TOP else Signal.WAIT_BOTTOM
             RoomScreen.Kind.LOBBY -> if (row == Side.HOME) Signal.OTHER_TOP else Signal.OTHER_BOTTOM

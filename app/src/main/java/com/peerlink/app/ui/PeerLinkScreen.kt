@@ -1113,7 +1113,7 @@ private fun SettingsPage(
                 SettingsActionRow(Icons.Rounded.BatterySaver, "Battery settings", "Help PeerLink stay available in the background", onBatterySettings)
                 HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 34.dp))
                 MatchSetting(Icons.Rounded.SwapHoriz, "Automatic Home and Away",
-                    "Enable on both phones before connecting over Wi-Fi. Prime checks the eFootball room on screen. If the phones can’t agree, choose sides manually.", autoSides) {
+                    "Turn on before connecting both phones over Wi-Fi. Prime checks the room on screen, including when you return. Choose sides manually if the phones can’t agree.", autoSides) {
                     autoSides = it
                     roomPrefs.edit().putBoolean(autoSideKey, it).apply()
                 }

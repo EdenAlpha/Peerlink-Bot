@@ -3804,9 +3804,21 @@ fun exactWifiUdpNetwork(): android.net.Network? {
             }
             if (size == 0 && !tcp.isFIN()) return@synchronized
             if (size > 0 && !tcb.uploadFinished && tcb.selectionKey != null) {
+                val previousAck = tcb.myAcknowledgementNum
                 tcb.myAcknowledgementNum = tcb.upload.accept(tcb.channel, tcb.myAcknowledgementNum,
                     tcp.sequenceNumber, ByteBuffer.wrap(data, offset, size))
                 updateTcpWriteInterest(tcb)
+                if (tcb.remotePort == 443) {
+                    val window = RoomTraffic.active
+                    val accepted = (tcb.myAcknowledgementNum - previousAck).toInt()
+                    if (window != null && accepted > 0) {
+                        val flow = tcb.roomTraffic?.takeIf { it.window === window }
+                            ?: RoomTraffic(window).also { tcb.roomTraffic = it }
+                        val push = tcp.flags and TCP_FLAG_PSH != 0 &&
+                            tcb.myAcknowledgementNum == ((tcp.sequenceNumber + size) and 0xffffffffL)
+                        flow.accept(accepted, push, android.os.SystemClock.elapsedRealtime())
+                    }
+                }
             }
             val finPosition = (tcp.sequenceNumber + size) and 0xffffffffL
             if (tcp.isFIN() && !tcb.uploadFinished && finPosition == (tcb.myAcknowledgementNum and 0xffffffffL)) {
@@ -3947,6 +3959,7 @@ fun exactWifiUdpNetwork(): android.net.Network? {
         enum class TcbStatus { SYN_SENT, SYN_RECEIVED, ESTABLISHED, CLOSE_WAIT, LAST_ACK }
         var status = TcbStatus.SYN_SENT
         val upload = TcpUploadBuffer()
+        var roomTraffic: RoomTraffic? = null
         var uploadFinished = false
         var waitingForNetworkData = false
         var selectionKey: SelectionKey? = null

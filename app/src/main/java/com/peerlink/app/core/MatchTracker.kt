@@ -99,6 +99,19 @@ object MatchTracker {
         }
     }
 
+    /** The early stream stopped and the user visibly returned to the lobby.
+     * Never revise a completed result or award one for backing out of setup. */
+    internal fun returnFromSetup() = synchronized(lock) {
+        if (sessionActive && !epochSealed && _state.value.phase == MatchPhase.LIVE) {
+            epochStartWallMs = 0L
+            _state.value = _state.value.copy(
+                phase = MatchPhase.WAITING,
+                matchStartMs = 0L,
+                statusNote = "Waiting for kickoff",
+            )
+        }
+    }
+
     /**
      * Commit a result read directly from the eFootball result screen. Screen
      * evidence is the only settlement-eligible source.
