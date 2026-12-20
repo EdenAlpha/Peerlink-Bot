@@ -32,16 +32,19 @@ data class NativeBackendStats(
     val droppedPackets: Long,
     val keepaliveTx: Long,
     val keepaliveRx: Long,
-    /**
-     * F32 end-of-match signal: count of small (<55B) game payloads and the
-     * monotonic-ms of the most recent one. Across every real capture the
-     * uniform 54B tail appears ONLY in the final seconds before the game's
-     * tick stream collapses; ordinary gameplay (goals, half-time, replays,
-     * transient dips down to 17pps) never produces sub-55B payloads.
-     */
+    // Legacy diagnostic totals. Includes setup and other non-final traffic.
     val smallGamePackets: Long = 0L,
     val smallGameLastMs: Long = 0L,
     val backendRunning: Boolean = false,
+    val phaseOutMs: Long = 0L,
+    val phaseInMs: Long = 0L,
+    val closingOutMs: Long = 0L,
+    val closingInMs: Long = 0L,
+    val sampleMonoMs: Long = 0L,
+    val openingShortOut: Long = 0L,
+    val openingShortIn: Long = 0L,
+    val openingLongOut: Long = 0L,
+    val openingLongIn: Long = 0L,
 ) {
     val totalTunneledPackets: Long get() = tunnelOutPackets + tunnelInPackets
 
@@ -65,6 +68,15 @@ data class NativeBackendStats(
                 smallGamePackets = raw[11],
                 smallGameLastMs = raw[12],
                 backendRunning = raw[13] != 0L,
+                phaseOutMs = raw.getOrNull(14) ?: 0L,
+                phaseInMs = raw.getOrNull(15) ?: 0L,
+                closingOutMs = raw.getOrNull(16) ?: 0L,
+                closingInMs = raw.getOrNull(17) ?: 0L,
+                sampleMonoMs = raw.getOrNull(18) ?: 0L,
+                openingShortOut = raw.getOrNull(19) ?: 0L,
+                openingShortIn = raw.getOrNull(20) ?: 0L,
+                openingLongOut = raw.getOrNull(21) ?: 0L,
+                openingLongIn = raw.getOrNull(22) ?: 0L,
             )
         }
     }

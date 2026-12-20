@@ -106,26 +106,26 @@ object PrimeScreenScoreDetector {
      * pixel engine cannot resolve digits on a frame the gate believed to be a
      * score screen — a rare degraded-capture path.
      */
-    fun detectFrame(frame: CapturedFrame): Score? {
+    fun detectFrame(frame: CapturedFrame, saveDiagnostic: Boolean = true): Score? {
         val startedAt = android.os.SystemClock.elapsedRealtime()
         val detection = try {
             ScoreBoardDetector.analyze(frame.bitmap, frame.geometry)
         } catch (error: Exception) {
             val note = "crash ${error.javaClass.simpleName}:${error.message} ${frame.bitmap.width}x${frame.bitmap.height}"
             AppState.appendLog("[MATCH-OCR ] analyze $note")
-            ScoreCaptureDump.save(frame.bitmap, "crash", note)
+            if (saveDiagnostic) ScoreCaptureDump.save(frame.bitmap, "crash", note)
             null
         }
         if (detection == null) {
             AppState.appendLog("[MATCH-OCR ] analyze=null ${frame.bitmap.width}x${frame.bitmap.height} (too small or failed)")
-            ScoreCaptureDump.save(frame.bitmap, "null", "analyze=null ${frame.bitmap.width}x${frame.bitmap.height}")
+            if (saveDiagnostic) ScoreCaptureDump.save(frame.bitmap, "null", "analyze=null ${frame.bitmap.width}x${frame.bitmap.height}")
             return null
         }
         val analyzeMs = android.os.SystemClock.elapsedRealtime() - startedAt
         if (detection.type == ScoreBoardDetector.ScreenType.OTHER) {
             val note = "OTHER ${detection.gateInfo} ${frame.bitmap.width}x${frame.bitmap.height} ${analyzeMs}ms"
             AppState.appendLog("[MATCH-OCR ] F33 $note")
-            ScoreCaptureDump.save(frame.bitmap, "OTHER", note)
+            if (saveDiagnostic) ScoreCaptureDump.save(frame.bitmap, "OTHER", note)
             return null
         }
         val score = detection.score
@@ -144,14 +144,14 @@ object PrimeScreenScoreDetector {
             }
             val note = "${detection.type} ${score.first}-${score.second} final=${detection.finality} stats=${matchStats?.rows?.size ?: 0} ${detection.gateInfo} ${analyzeMs}ms"
             AppState.appendLog("[MATCH-OCR ] F33 $note")
-            ScoreCaptureDump.save(frame.bitmap, "${detection.type}_${score.first}-${score.second}", note)
+            if (saveDiagnostic) ScoreCaptureDump.save(frame.bitmap, "${detection.type}_${score.first}-${score.second}", note)
             return Score(score.first, score.second, source, detection.finalScreen, matchStats)
         }
         AppState.appendLog("[MATCH-OCR ] F33 ${detection.type} no digits ${detection.gateInfo} — trying ML Kit")
         val ml = detectViaMlKit(frame)
         val mlNote = if (ml == null) "MLKit none ${detection.gateInfo}" else "MLKit ${ml.home}-${ml.away} final=${ml.finalScreen}"
         AppState.appendLog("[MATCH-OCR ] $mlNote")
-        ScoreCaptureDump.save(frame.bitmap, if (ml == null) "${detection.type}_nodigits" else "MLKIT_${ml.home}-${ml.away}", mlNote)
+        if (saveDiagnostic) ScoreCaptureDump.save(frame.bitmap, if (ml == null) "${detection.type}_nodigits" else "MLKIT_${ml.home}-${ml.away}", mlNote)
         return ml
     }
 

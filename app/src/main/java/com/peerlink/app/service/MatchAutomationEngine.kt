@@ -28,45 +28,9 @@ import java.net.NetworkInterface
 import java.util.Collections
 import kotlin.math.roundToInt
 
-/**
- * F32 eFootball match automation — capture-trigger state machine.
- *
- * Two validated full-time signatures (both from real FT-tapped captures):
- *
- *  PATH A — 54B tail. The game's dying tick stream shrinks its payload to a
- *  uniform ~54 bytes (never seen anywhere else across whole captures: goals,
- *  half-time, replays and transient dips — lowest observed dip 17pps — all
- *  ride 89-243B payloads) roughly 1s before the PPS cliff. The goodbye is a
- *  burst, not a stray: field traces show 45 len-54 packets exchanged in
- *  ~1.1s (20+ per direction), while mid-game strays are 1-2 packets. Only a
- *  burst (>= PATH_A_MIN_BURST in one 1Hz poll) opens the 4fps capture; lone
- *  54Bs are logged and ignored, and they no longer disarm Path B. We then
- *  expect the game feed to reach ~0pps within 3s (the cliff is 27->0 in
- *  ~2-3s, never a gradual slope). Confirmed cliff -> keep capturing at most
- *  20 more seconds while score reading runs (the stats board appears only
- *  after the result menu, so the tail must outlive it); a verified score
- *  stops capture early. No cliff within 3s -> pause capture for up to 1.5s; if the feed
- *  reaches ~0pps inside that window (delayed cliff), capture resumes and all
- *  frames feed the reader; otherwise the 54B was noise and the burst ends.
- *
- *  PATH B — deep PPS drop without any 54B. A game feed under 9pps sustained
- *  (real gameplay never came close: floor was 17pps for 1-2.5s blips) is a
- *  strong end signal on its own. Capture immediately for at most 10s. Any
- *  54B packets that appear during a Path-B burst are ignored: the burst is
- *  already running on stronger evidence and mixing trigger semantics only
- *  invites state-machine confusion.
- *
- * Both paths share: the 5-minute gate after T0 (a real match is at least
- * that long), mandatory locked H/A roles, the 4fps producer / single-OCR
- * consumer pipeline with capacity-1 frame dropping, two agreeing frames
- * before a candidate is real, eFootball-foreground checks, and full-time
- * screen text ("full time" / "match ended" / "final result") for auto
- * commits. The manual FT tap remains the human override with the fake-FT
- * forfeit; every tap is now logged.
- *
- * Hot-path work is intentionally tiny: one delta calculation per native
- * stats poll plus two integer compares; screen capture/OCR exists only in
- * the short post-whistle bursts.
+/** Wi-Fi result capture. Traffic can open a screen check, never award a result.
+ * Roles must be locked. Automatic confirmation requires two matching final
+ * statistics boards and eFootball in the foreground. Manual FT stays available.
  */
 object MatchAutomationEngine : MatchControlChannel.Listener {
     private const val EFOOTBALL_PACKAGE = PeerLinkVpnService.EFOOTBALL_PACKAGE
@@ -75,35 +39,6 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
     private const val GAMEPLAY_PPS_MIN = 24
     private const val GAMEPLAY_PPS_MAX = 27
 
-    /** Path B trigger: sustained game feed below this is a deep collapse. */
-    private const val PATH_B_TRIGGER_PPS = 9
-    /** Path B budget: capture at most this long unless the score verifies. */
-    private const val PATH_B_MAX_MS = 10_000L
-
-    /** Path A: expect the ~0pps cliff within this window after first 54B. */
-    private const val ZERO_PPS_CONFIRM_MS = 3_000L
-    /** Path A pause: wait this long for a delayed cliff before giving up. */
-    private const val PAUSE_WINDOW_MS = 1_500L
-    /** Path A tail budget after a confirmed cliff. The stats board only
-     *  appears once the user navigates past the result menu, so the tail
-     *  must outlive the menu or the auto-commit never sees the board. */
-    private const val PATH_A_TAIL_MS = 20_000L
-
-    /** Field capture 2026-09-22: a pause menu collapses the armed feed to
-     *  0pps for ~56s and then resumes; real full time never resumes. The
-     *  sustained haptic fallback must outlast the longest observed pause
-     *  yet fire while the stats board is still on screen. */
-    private const val SUSTAINED_ZERO_PPS_MS = 90_000L
-
-    /** A real goodbye burst sends 20+ len-54 packets per 1 Hz poll (45 in
-     *  ~1.1s in field traces); a stray mid-game 54B shows up as 1-2. Below
-     *  this the packet is noted but must not open a capture burst. */
-    private const val PATH_A_MIN_BURST = 6
-
-    /** A poll at or below this reads as the cliff (game feed dead). */
-    private const val ZERO_PPS_THRESHOLD = 1
-
-    private const val AUTO_CAPTURE_DELAY_MS = 0L
     private const val GAMEPLAY_ARM_SAMPLES = 15
     private const val CAPTURE_INTERVAL_MS = 250L        // 4 fps
     private const val DISCONNECT_CONFIRM_MS = 135_000L
@@ -111,18 +46,6 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
 
     private enum class PpsDirection { OUTBOUND, INBOUND }
     private enum class Topology { HOTSPOT_OWNER, WIFI_CLIENT, UNKNOWN }
-
-    /** Capture burst mode, driven by which end signal opened it. */
-    private enum class CaptureMode {
-        /** 54B seen; waiting up to 3s for the 0pps cliff. */
-        PATH_A_WATCH,
-        /** 54B seen, cliff confirmed; tail burst (<=20s). */
-        PATH_A_TAIL,
-        /** 54B seen, no cliff in 3s; capture paused, watching <=1.5s. */
-        PATH_A_PAUSE,
-        /** Deep PPS collapse without 54B (<=10s); any 54B inside is ignored. */
-        PATH_B,
-    }
 
     private val lock = Any()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -157,8 +80,11 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
     private var captureArmed = false
     private var currentPps = 0
 
-    private var lastSmallGamePackets = 0L
-    private var smallPacketSeenThisMatch = false
+    private var resultWindow = ResultWindow()
+    private var newRoomSeen = false
+    private var autoEnabled = false
+    private var opening: OpeningRoles? = null
+    private var lastOpeningMs = 0L
 
     private var localSide: MatchControlChannel.Side? = null
     private var localSideConfirmed = false
@@ -173,30 +99,21 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
     private var lastAutoCandidate: PrimeScreenScoreDetector.Score? = null
     private var autoCandidateHits = 0
 
-    /** Path-A sequencing, all in elapsedRealtime ms. */
-    private var captureMode: CaptureMode? = null
-    private var modeStartedAtMs = 0L
-    private var pathBTriggerSinceMs = 0L
-    private var pathBCooldownUntilMs = 0L
-
-    /** 0pps episode of the armed game feed (pause vs full time not yet told
-     *  apart at the packet layer; see SUSTAINED_ZERO_PPS_MS). */
-    private var zeroPpsSinceMs = 0L
-    private var zeroPpsTailFired = false
-    private var sustainedZeroBuzzed = false
+    private var captureMode: ResultWindow.Cue? = null
 
     private var lowFlowSinceMs = 0L
     private var disconnectResolved = false
 
     private var scoreConfirmed = false
     private var scoreConfirmedAtMs = 0L
-    private var rematchNormalSinceMs = 0L
     private var rematchNormalSamples = 0
 
     fun start(context: Context) {
         synchronized(lock) {
             appContext = context.applicationContext
             started = true
+            autoEnabled = context.getSharedPreferences("peerlink_prefs", Context.MODE_PRIVATE)
+                .getBoolean(OpeningRoles.ENABLED, false)
             resetSessionLocked()
         }
         MatchControlChannel.start(this)
@@ -223,13 +140,14 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
 
         var startSidePrompt = false
         var detectTopology = false
+        var openingMessage: Triple<MatchControlChannel.Side, Long, Long>? = null
+        var automaticLock = false
         var resolveDisconnect = false
         var resetRematch = false
         var startProducer = false
         var logT0: String? = null
         var logCapture: String? = null
         var noteCliff = false
-        var sustainedZeroBuzz = false
         var sendStunTime = false
         var localStunLog: String? = null
 
@@ -259,16 +177,34 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
 
             if (!sideSelectionStarted && stunSeen && stats.totalTunneledPackets >= SIDE_PROMPT_PACKET_THRESHOLD) {
                 sideSelectionStarted = true
-                startSidePrompt = true
+                startSidePrompt = !beginOpeningLocked(stats, now)
                 detectTopology = true
                 // (Re)send our time so the peer has it when the card renders.
                 sendStunTime = true
             }
 
-            // Fresh 54B signal since the previous poll (monotonic counter).
-            val smallDelta = stats.smallGamePackets - lastSmallGamePackets
-            lastSmallGamePackets = stats.smallGamePackets
-            val smallArrived = smallDelta > 0
+            opening?.let { exchange ->
+                val expired = now - exchange.started >= 8_000L
+                if (expired || exchange.conflict || !stats.backendRunning ||
+                    (!rolesLocked && computeSuggestionLocked() != exchange.side)) {
+                    opening = null
+                    if (!rolesLocked) {
+                        startSidePrompt = true
+                        AppState.appendLog("[MATCH-ROLE] Opening unconfirmed, manual selection")
+                    }
+                } else {
+                    // Continue echoing after locking so a lost response doesn't
+                    // leave the other player waiting for our confirmation.
+                    openingMessage = Triple(exchange.side, exchange.ticket, exchange.peerTicket)
+                    if (exchange.matched && !rolesLocked && !scoreConfirmed) {
+                        localSide = exchange.side
+                        peerSide = exchange.side.opposite()
+                        localSideConfirmed = true
+                        peerSideConfirmed = true
+                        automaticLock = maybeLockRolesLocked()
+                    }
+                }
+            }
 
             if (previous == null || previousAt <= 0L || now <= previousAt) return@synchronized
             val dt = (now - previousAt).coerceAtLeast(1L)
@@ -276,13 +212,17 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
             val inPps = normalizePps(stats.tunnelInPackets - previous.tunnelInPackets, dt)
 
             if (scoreConfirmed) {
-                val signal = ppsDirection?.let { ppsFor(it, outPps, inPps) } ?: outPps
-                if (now - scoreConfirmedAtMs >= REMATCH_MIN_GAP_MS && signal in GAMEPLAY_PPS_MIN..GAMEPLAY_PPS_MAX) {
-                    if (rematchNormalSinceMs == 0L) rematchNormalSinceMs = now
+                // A result menu can keep both 27 Hz streams alive, even for a
+                // minute. Require a new setup or break before offering sides again.
+                if (maxOf(outPps, inPps) < 9 || (stats.smallGamePackets - previous.smallGamePackets >= 15 &&
+                        stats.closingOutMs == previous.closingOutMs && stats.closingInMs == previous.closingInMs)) {
+                    newRoomSeen = true
+                }
+                if (newRoomSeen && now - scoreConfirmedAtMs >= REMATCH_MIN_GAP_MS &&
+                    minOf(outPps, inPps) >= GAMEPLAY_PPS_MIN && maxOf(outPps, inPps) <= 32) {
                     rematchNormalSamples++
                     if (rematchNormalSamples >= 2) resetRematch = true
                 } else {
-                    rematchNormalSinceMs = 0L
                     rematchNormalSamples = 0
                 }
                 return@synchronized
@@ -317,137 +257,33 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
                 }
             }
 
-            if (!captureArmed) {
-                if (signal < GAMEPLAY_PPS_MIN) {
-                    if (lowFlowSinceMs == 0L) lowFlowSinceMs = now
-                    if (!disconnectResolved && now - lowFlowSinceMs >= DISCONNECT_CONFIRM_MS) {
-                        disconnectResolved = true
-                        resolveDisconnect = true
+            if (captureArmed && rolesLocked && stats.backendRunning) {
+                val next = resultWindow.update(now, stats, outPps, inPps)
+                if (next != captureMode) {
+                    val previousCue = captureMode
+                    if (next == null) {
+                        endModeLocked()
+                    } else {
+                        captureMode = next
+                        startProducer = true
+                        noteCliff = next == ResultWindow.Cue.BOTH_QUIET
                     }
-                } else {
-                    lowFlowSinceMs = 0L
+                    logCapture = "[MATCH-CAP ] cue=$previousCue->$next out=$outPps in=$inPps " +
+                        "phaseMs=${stats.phaseOutMs}/${stats.phaseInMs} closeMs=${stats.closingOutMs}/${stats.closingInMs}"
                 }
-                return@synchronized
+            } else if (captureMode != null) {
+                endModeLocked()
+                resultWindow = ResultWindow()
             }
-
-            // Track the 0pps episode of the armed feed. Pause menus and full
-            // time look identical at the packet layer (both collapse ~27->0),
-            // so nothing buzzes here: the verified score commit buzzes from
-            // commitDetectedScore() (stats on screen), and a collapse that
-            // never resumes gets the sustained fallback below.
-            if (signal <= ZERO_PPS_THRESHOLD) {
-                if (zeroPpsSinceMs == 0L) {
-                    zeroPpsSinceMs = now
-                } else if (now - zeroPpsSinceMs >= SUSTAINED_ZERO_PPS_MS && !sustainedZeroBuzzed) {
-                    sustainedZeroBuzzed = true
-                    sustainedZeroBuzz = true
-                    logCapture = "[MATCH-CAP ] 0pps sustained ${SUSTAINED_ZERO_PPS_MS / 1000}s (no resume, no score) -> haptic marker"
+            // A screen check cannot decide or accelerate disconnect handling.
+            if (signal < GAMEPLAY_PPS_MIN && captureMode == null) {
+                if (lowFlowSinceMs == 0L) lowFlowSinceMs = now
+                if (!disconnectResolved && now - lowFlowSinceMs >= DISCONNECT_CONFIRM_MS) {
+                    disconnectResolved = true
+                    resolveDisconnect = true
                 }
             } else {
-                zeroPpsSinceMs = 0L
-                zeroPpsTailFired = false
-                sustainedZeroBuzzed = false
-            }
-
-            val mode = captureMode
-            when (mode) {
-                null -> {
-                    if (!rolesLocked) {
-                        if (smallArrived) {
-                            logCapture = "[MATCH-CAP ] 54B ignored — waiting for first 24-27pps kickoff and H/A lock"
-                        }
-                    } else if (smallArrived) {
-                        if (smallDelta >= PATH_A_MIN_BURST) {
-                            smallPacketSeenThisMatch = true
-                            enterModeLocked(CaptureMode.PATH_A_WATCH, now)
-                            startProducer = true
-                            logCapture = "[MATCH-CAP ] 54B burst ($smallDelta) -> Path A capture (4fps), expecting ~0pps within ${ZERO_PPS_CONFIRM_MS / 1000}s"
-                        } else {
-                            logCapture = "[MATCH-CAP ] lone 54B ($smallDelta) ignored — not a goodbye burst"
-                        }
-                    } else if (signal <= ZERO_PPS_THRESHOLD && zeroPpsSinceMs != 0L &&
-                        now - zeroPpsSinceMs >= ZERO_PPS_CONFIRM_MS && !zeroPpsTailFired
-                    ) {
-                        // Field data (2026-09-22): real full time never sends the
-                        // 54B goodbye burst — the feed itself is the end signal.
-                        // Open the tail burst so the stats board gets captured.
-                        zeroPpsTailFired = true
-                        noteCliff = true
-                        enterModeLocked(CaptureMode.PATH_A_TAIL, now)
-                        logCapture = "[MATCH-CAP ] 0pps collapse without 54B -> tail capture <= ${PATH_A_TAIL_MS / 1000}s"
-                        startProducer = true
-                    } else if (!smallPacketSeenThisMatch && signal in 1 until PATH_B_TRIGGER_PPS && now >= pathBCooldownUntilMs) {
-                        if (pathBTriggerSinceMs == 0L) {
-                            pathBTriggerSinceMs = now
-                        } else if (now - pathBTriggerSinceMs >= 1_000L) {
-                            enterModeLocked(CaptureMode.PATH_B, now)
-                            startProducer = true
-                            logCapture = "[MATCH-CAP ] pps=$signal < $PATH_B_TRIGGER_PPS without 54B -> Path B capture (4fps, max ${PATH_B_MAX_MS / 1000}s)"
-                        }
-                    } else if (signal >= PATH_B_TRIGGER_PPS) {
-                        pathBTriggerSinceMs = 0L
-                    }
-                    if (signal < GAMEPLAY_PPS_MIN) {
-                        if (lowFlowSinceMs == 0L) lowFlowSinceMs = now
-                        if (!disconnectResolved && now - lowFlowSinceMs >= DISCONNECT_CONFIRM_MS) {
-                            disconnectResolved = true
-                            resolveDisconnect = true
-                        }
-                    } else {
-                        lowFlowSinceMs = 0L
-                    }
-                }
-                CaptureMode.PATH_A_WATCH -> {
-                    // Capturing while waiting for the cliff. All timing
-                    // decisions live here (1Hz); the producer only follows
-                    // the current mode.
-                    if (signal <= ZERO_PPS_THRESHOLD) {
-                        // Marker only — no buzz here: pause menus produce the
-                        // same cliff (field: buzzed 11m before real FT).
-                        noteCliff = true
-                        enterModeLocked(CaptureMode.PATH_A_TAIL, now)
-                        logCapture = "[MATCH-CAP ] Path A cliff confirmed (pps=$signal) -> tail capture <= ${PATH_A_TAIL_MS / 1000}s"
-                    } else if (now - modeStartedAtMs >= ZERO_PPS_CONFIRM_MS) {
-                        enterModeLocked(CaptureMode.PATH_A_PAUSE, now)
-                        logCapture = "[MATCH-CAP ] No 0pps within ${ZERO_PPS_CONFIRM_MS / 1000}s -> capture paused ${PAUSE_WINDOW_MS / 1000}s watching for the cliff"
-                    }
-                }
-                CaptureMode.PATH_A_TAIL -> {
-                    // Cliff confirmed; the 7s tail budget is enforced here.
-                    if (signal >= GAMEPLAY_PPS_MIN) {
-                        // Gameplay-grade traffic returned after a confirmed
-                        // cliff: the "cliff" was a stall, not full time.
-                        endModeLocked()
-                        logCapture = "[MATCH-CAP ] Gameplay recovered after cliff watch -> capture ended"
-                    } else if (now - modeStartedAtMs >= PATH_A_TAIL_MS) {
-                        endModeLocked()
-                        logCapture = "[MATCH-CAP ] Path A tail window closed without a verified score"
-                    }
-                }
-                CaptureMode.PATH_A_PAUSE -> {
-                    // Capture producer paused; watching for a delayed cliff.
-                    if (signal <= ZERO_PPS_THRESHOLD) {
-                        noteCliff = true
-                        enterModeLocked(CaptureMode.PATH_A_TAIL, now)
-                        logCapture = "[MATCH-CAP ] Delayed cliff reached 0pps -> capture resumed, tail <= ${PATH_A_TAIL_MS / 1000}s"
-                    } else if (now - modeStartedAtMs >= PAUSE_WINDOW_MS) {
-                        endModeLocked()
-                        logCapture = "[MATCH-CAP ] No 0pps within pause window -> 54B was noise; capture ended"
-                    }
-                }
-                CaptureMode.PATH_B -> {
-                    // 54B inside a Path-B burst is deliberately ignored: the
-                    // burst already runs on the stronger deep-collapse signal.
-                    if (signal >= GAMEPLAY_PPS_MIN) {
-                        endModeLocked()
-                        logCapture = "[MATCH-CAP ] Gameplay recovered (pps=$signal) -> Path B capture ended"
-                    } else if (now - modeStartedAtMs >= PATH_B_MAX_MS) {
-                        endModeLocked()
-                        pathBTriggerSinceMs = 0L
-                        pathBCooldownUntilMs = now + 20_000L
-                        logCapture = "[MATCH-CAP ] Path B window closed without a verified score"
-                    }
-                }
+                lowFlowSinceMs = 0L
             }
         }
 
@@ -457,10 +293,6 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
         }
         if (noteCliff) PassthroughRecorder.note("0pps_cliff")
         logCapture?.let { AppState.appendLog(it) }
-        if (sustainedZeroBuzz) {
-            PassthroughRecorder.note("0pps_sustained")
-            vibrateFullTimeMarker("after ${SUSTAINED_ZERO_PPS_MS / 1000}s at 0pps")
-        }
         if (startProducer) startProducerIfIdle()
         localStunLog?.let { AppState.appendLog(it) }
         if (sendStunTime) {
@@ -468,19 +300,21 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
             if (t > 0L) MatchControlChannel.sendStunTime(t)
             refreshSuggestion()
         }
-        if (startSidePrompt) MatchMarkerOverlay.beginSideSelection()
+        openingMessage?.let { (side, ticket, echo) -> MatchControlChannel.sendOpening(side, ticket, echo) }
+        if (automaticLock) {
+            AppState.appendLog("[MATCH-ROLE] Opening agreed by both phones")
+            onRolesLocked()
+        }
+        if (startSidePrompt) {
+            MatchMarkerOverlay.beginSideSelection()
+            refreshSuggestion()
+        }
         if (detectTopology) scope.launch { detectAndAdvertiseTopology() }
         if (resolveDisconnect) scope.launch { resolveSustainedDisconnect() }
         if (resetRematch) resetForRematch()
     }
 
-    /**
-     * Double-buzz haptic marker for the capture timeline. Fires only on
-     * evidence that outlives a pause menu: a verified full-time score commit
-     * (stats board confirmed on screen) or a 0pps collapse sustained past any
-     * observed pause (56s in field data). The raw cliff itself must not buzz —
-     * a pause menu produced an identical cliff 11 minutes before real FT.
-     */
+    // A pause, lost connection or unverified score must never buzz as full time.
     private fun vibrateFullTimeMarker(reason: String) {
         val context = appContext ?: return
         val effect = longArrayOf(0, 70, 110, 70)
@@ -504,24 +338,39 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
         if (should) startAutoCapture()
     }
 
-    private fun enterModeLocked(mode: CaptureMode, now: Long) {
-        captureMode = mode
-        modeStartedAtMs = now
-    }
-
     private fun endModeLocked() {
         captureMode = null
-        modeStartedAtMs = 0L
-        pathBTriggerSinceMs = 0L
         captureGeneration++   // invalidates any running producer
         captureJob?.cancel()
         captureJob = null
+    }
+
+    private fun beginOpeningLocked(stats: NativeBackendStats, now: Long): Boolean {
+        if (!autoEnabled || !stats.backendRunning) return false
+        val guess = OpeningRoles.infer(stats, lastOpeningMs)
+        val timing = computeSuggestionLocked()
+        val side = OpeningRoles.corroborate(guess, timing) ?: run {
+            AppState.appendLog("[MATCH-ROLE] Opening=$guess lobby=$timing, manual confirmation required")
+            return false
+        }
+        lastOpeningMs = stats.sampleMonoMs
+        opening = OpeningRoles(side, now)
+        AppState.appendLog("[MATCH-ROLE] Opening suggests ${side.name}, checking peer")
+        return true
+    }
+
+    override fun onPeerOpening(side: MatchControlChannel.Side, ticket: Long, echo: Long) {
+        synchronized(lock) {
+            if (!started || scoreConfirmed || rolesLocked || !sideSelectionStarted) return
+            opening?.receive(side, ticket, echo)
+        }
     }
 
     fun chooseLocalSide(side: MatchControlChannel.Side) {
         var conflict = false
         synchronized(lock) {
             if (!started || !sideSelectionStarted || scoreConfirmed || rolesLocked) return
+            opening = null
             localSide = side
             localSideConfirmed = false
             if (peerSide == side) conflict = true
@@ -570,6 +419,10 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
         var lockedNow = false
         synchronized(lock) {
             if (!started || !sideSelectionStarted || scoreConfirmed || rolesLocked) return
+            if (opening != null) {
+                opening = null
+                MatchMarkerOverlay.beginSideSelection()
+            }
             peerSide = side
             peerSideConfirmed = confirmed
             if (localSide == side) conflict = true
@@ -612,11 +465,11 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
             if (!started || scoreConfirmed) false else {
                 scoreConfirmed = true
                 scoreConfirmedAtMs = SystemClock.elapsedRealtime()
+                endModeLocked()
                 true
             }
         }
         if (!shouldRecord) return
-        endModeLocked()
         MatchTracker.confirmForfeit(localPlayerLost = false, reason = "peer:$reason")
         MatchMarkerOverlay.setWaiting()
         AppState.appendLog("[MATCH-AUTO] Peer forfeit received reason=$reason -> local 3-0")
@@ -653,7 +506,7 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
                 val gap = kotlin.math.abs(localFirstStunMs - peerFirstStunMs)
                 detail = "gap=${gap / 1000}s swapped=$suggestionSwapped"
             }
-            if (!started || scoreConfirmed || rolesLocked || !sideSelectionStarted) {
+            if (!started || scoreConfirmed || rolesLocked || !sideSelectionStarted || opening != null) {
                 null
             } else {
                 computeSuggestionLocked()
@@ -819,32 +672,27 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
         if (score != null && autoCandidateHits >= 2) score else null
     }
 
-    /**
-     * One producer/consumer capture burst. The producer is a pure follower:
-     * it captures 4fps whenever a burst mode is active and holds (without
-     * capturing) through PATH_A_PAUSE. All timing and mode transitions are
-     * decided by onNativeStats at 1Hz; a transition that ends the burst
-     * (endModeLocked) bumps [captureGeneration], which the producer treats
-     * as a stop signal.
-     */
+    // The session and burst identifiers invalidate stale work after resets.
     private fun startAutoCapture() {
         val context = appContext ?: return
         val (generation, burst) = synchronized(lock) {
-            val mode = captureMode ?: return
+            if (captureMode == null || !rolesLocked) return
             if (!started || scoreConfirmed || captureJob != null) return
             lastAutoCandidate = null
             autoCandidateHits = 0
             sessionGeneration to ++captureGeneration
         }
         val job = scope.launch(start = CoroutineStart.LAZY) {
-            if (!PrimeClient.isAlive(timeoutMs = 500)) {
+            if ((1..3).none { attempt ->
+                    if (attempt > 1) delay(650L)
+                    PrimeClient.isAlive(timeoutMs = 500)
+                }) {
                 AppState.appendLog("[MATCH-CAP ] PrimeServer unavailable; automatic score capture skipped")
                 clearCaptureJob(burst)
                 return@launch
             }
 
-            // Capture and OCR are decoupled. The producer keeps the requested
-            // 250 ms cadence while one OCR consumer works on only the newest
+            // Capture and OCR are decoupled. One consumer works on the newest
             // available frame. Capacity stays at one, so memory cannot grow if
             // OCR briefly takes longer than a frame interval.
             val frames = Channel<PrimeScreenScoreDetector.CapturedFrame>(capacity = 1)
@@ -853,48 +701,39 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
             var capturedNull = 0
             var dropped = 0
             var analyzed = 0
-            var confirmationPrompted = false
+            val quickRecheck = java.util.concurrent.atomic.AtomicBoolean(false)
             val ocrJob = launch {
+                val boards = FinalBoardConsensus()
                 for (frame in frames) {
                     try {
                         analyzed++
-                        val score = PrimeScreenScoreDetector.detectFrame(frame)
+                        val score = PrimeScreenScoreDetector.detectFrame(frame, saveDiagnostic = false)
                         val stillValid = synchronized(lock) {
                             started && sessionGeneration == generation && !scoreConfirmed &&
                                 captureGeneration == burst && captureJob != null && captureMode != null
                         }
                         if (!stillValid) {
                             AppState.appendLog("[MATCH-OCR ] drop stale frame score=${score?.home}-${score?.away}")
-                        } else if (score != null && score.source.contains("menu") && !score.finalScreen) {
-                            // Lobby and other menu screens have no match score on
-                            // them, yet their loose digit gates produce garbage
-                            // reads (2-5 from "Opponent is choosing settings").
-                            // Only the result menu (final=true) may become a
-                            // candidate; everything else is discarded here.
-                            AppState.appendLog("[MATCH-OCR ] discard menu read ${score.home}-${score.away} (finality unknown)")
-                        } else if (score != null && registerAutomaticCandidate(score, generation, burst)) {
-                            val efootball = PrimeClient.isPackageForeground(EFOOTBALL_PACKAGE)
-                            AppState.appendLog("[MATCH-OCR ] candidate ${score.home}-${score.away} src=${score.source} final=${score.finalScreen} efootball=$efootball hits=$autoCandidateHits")
-                            if (efootball == true) {
-                                if (score.finalScreen && !score.source.contains("menu")) {
-                                    // Auto-commit only calibrated stats-board reads.
-                                    // The result menu has misread digits before
-                                    // (2-2 from a 1-1 screen), so menu evidence
-                                    // stays candidate-only and waits for the FT tap.
-                                    if (commitDetectedScore(score, "auto", generation, burst)) break
-                                } else if (!confirmationPrompted) {
-                                    confirmationPrompted = true
-                                    AppState.appendLog("[MATCH-OCR ] Score ${score.home}-${score.away} read; final-time context unclear, awaiting FT tap")
-                                    main.post {
-                                        val valid = synchronized(lock) { started && sessionGeneration == generation && !scoreConfirmed }
-                                        if (valid) Toast.makeText(context,
-                                            "Score ${score.home}–${score.away} found. If the match has ended, tap FT to confirm.",
-                                            Toast.LENGTH_LONG).show()
-                                    }
+                        } else {
+                            val previous = boards.agreed?.takeIf { boards.hits >= 2 }
+                            boards.read(score)
+                            val candidate = boards.agreed
+                            // The page may disappear before all rows have two votes.
+                            // Only preserve already verified rows across a blank frame.
+                            val finished = when {
+                                boards.ready -> candidate
+                                score == null -> previous
+                                else -> null
+                            }
+                            if (candidate != null) quickRecheck.set(true)
+                            synchronized(lock) {
+                                if (sessionGeneration == generation && captureGeneration == burst) {
+                                    lastAutoCandidate = finished ?: candidate
+                                    autoCandidateHits = if (finished != null) maxOf(2, boards.hits) else boards.hits
                                 }
                             }
-                        } else if (score != null) {
-                            AppState.appendLog("[MATCH-OCR ] candidate rejected ${score.home}-${score.away} src=${score.source} hits=$autoCandidateHits roles=$rolesLocked")
+                            if (finished != null && PrimeClient.isPackageForeground(EFOOTBALL_PACKAGE) == true &&
+                                commitDetectedScore(finished, "auto", generation, burst)) break
                         }
                     } finally {
                         frame.recycle()
@@ -902,16 +741,18 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
                 }
             }
 
-            var nextFrameAt = SystemClock.elapsedRealtime()
+            val startedAt = SystemClock.elapsedRealtime()
             try {
                 while (isActive) {
-                    val modeNow = synchronized(lock) {
-                        if (!started || sessionGeneration != generation ||
+                    val cue = synchronized(lock) {
+                        if (!started || !rolesLocked || sessionGeneration != generation ||
                             captureGeneration != burst || scoreConfirmed || captureJob == null
                         ) null else captureMode
-                    }
-                    if (modeNow == null) break
-                    if (modeNow != CaptureMode.PATH_A_PAUSE) {
+                    } ?: break
+                    if (SystemClock.elapsedRealtime() - startedAt > 85_000L) break
+                    // Check the foreground before reading the screen as well as
+                    // before committing. Never save automatic probe images.
+                    if (!manualCaptureBusy.get() && PrimeClient.isPackageForeground(EFOOTBALL_PACKAGE) == true) {
                         val frame = PrimeScreenScoreDetector.captureFrame(context)
                         captured++
                         if (frame != null) {
@@ -925,10 +766,12 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
                             capturedNull++
                         }
                     }
-                    nextFrameAt += CAPTURE_INTERVAL_MS
-                    val wait = nextFrameAt - SystemClock.elapsedRealtime()
-                    if (wait > 0L) delay(wait)
-                    else nextFrameAt = SystemClock.elapsedRealtime()
+                    val interval = when {
+                        quickRecheck.getAndSet(false) -> CAPTURE_INTERVAL_MS
+                        cue == ResultWindow.Cue.RUNNING_MENU -> 900L
+                        else -> 500L
+                    }
+                    delay(interval)
                 }
             } finally {
                 withContext(NonCancellable) {
@@ -959,25 +802,11 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
         job.start()
     }
 
-    private fun registerAutomaticCandidate(score: PrimeScreenScoreDetector.Score, generation: Long, burst: Long): Boolean = synchronized(lock) {
-        if (!started || sessionGeneration != generation || captureGeneration != burst || !rolesLocked) return@synchronized false
-        val previous = lastAutoCandidate
-        if (previous != null && previous.home == score.home && previous.away == score.away) {
-            autoCandidateHits++
-            lastAutoCandidate = score
-        } else {
-            lastAutoCandidate = score
-            autoCandidateHits = 1
-        }
-        // Two matching frames only cost ~250 ms but substantially reduce an OCR
-        // misread on a transition frame.
-        autoCandidateHits >= 2
-    }
-
     private fun commitDetectedScore(score: PrimeScreenScoreDetector.Score, mode: String, generation: Long, burst: Long? = null): Boolean {
         synchronized(lock) {
             if (!started || sessionGeneration != generation || !rolesLocked || scoreConfirmed) return false
             if (burst != null && captureGeneration != burst) return false
+            if (burst != null && (!score.finalScreen || score.source != "f33:board" || autoCandidateHits < 2)) return false
             val side = localSide ?: return false
             val mine = if (side == MatchControlChannel.Side.HOME) score.home else score.away
             val theirs = if (side == MatchControlChannel.Side.HOME) score.away else score.home
@@ -998,15 +827,6 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
         PassthroughRecorder.note("score_commit ${score.home}-${score.away} mode=$mode")
         vibrateFullTimeMarker("at verified full time ${score.home}-${score.away} (stats on screen)")
         return true
-    }
-
-    private fun cancelAutoCapture(reason: String) {
-        val job = synchronized(lock) {
-            endModeLocked()
-            captureJob.also { captureJob = null }
-        }
-        job?.cancel()
-        if (job != null) AppState.appendLog("[MATCH-CAP ] Capture cancelled: $reason")
     }
 
     private fun clearCaptureJob(burst: Long) {
@@ -1036,11 +856,16 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
     }
 
     private fun resetRolesLocked() {
+        opening = null
         localSide = null
         localSideConfirmed = false
         peerSide = null
         peerSideConfirmed = false
         rolesLocked = false
+        if (captureMode != null) endModeLocked()
+        resultWindow = ResultWindow()
+        lastAutoCandidate = null
+        autoCandidateHits = 0
         pendingSuggestionConfirm = false
     }
 
@@ -1063,23 +888,15 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
         gameplayBandHits = 0
         captureArmed = false
         currentPps = 0
-        lastSmallGamePackets = 0L
-        smallPacketSeenThisMatch = false
-        resetRolesLocked()
+        newRoomSeen = false
+        lastOpeningMs = 0L
         localTopology = Topology.UNKNOWN
         peerTopology = Topology.UNKNOWN
-        lastAutoCandidate = null
-        autoCandidateHits = 0
-        pathBTriggerSinceMs = 0L
-        pathBCooldownUntilMs = 0L
-        zeroPpsSinceMs = 0L
-        zeroPpsTailFired = false
-        sustainedZeroBuzzed = false
+        resetRolesLocked()
         lowFlowSinceMs = 0L
         disconnectResolved = false
         scoreConfirmed = false
         scoreConfirmedAtMs = 0L
-        rematchNormalSinceMs = 0L
         rematchNormalSamples = 0
     }
 
@@ -1096,17 +913,14 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
             captureArmed = false
             lastAutoCandidate = null
             autoCandidateHits = 0
-            lastSmallGamePackets = lastStats?.smallGamePackets ?: lastSmallGamePackets
-            smallPacketSeenThisMatch = false
-            zeroPpsSinceMs = 0L
-            zeroPpsTailFired = false
-            sustainedZeroBuzzed = false
+            newRoomSeen = false
             lowFlowSinceMs = 0L
             disconnectResolved = false
-            rematchNormalSinceMs = 0L
             rematchNormalSamples = 0
             sideSelectionStarted = true
             resetRolesLocked()
+            // A persistent room can reuse the previous opening and lobby
+            // timestamps. Neither is fresh evidence for a new match.
         }
         MatchControlChannel.sendReset()
         MatchMarkerOverlay.beginSideSelection()
@@ -1190,8 +1004,8 @@ object MatchAutomationEngine : MatchControlChannel.Listener {
                     if (scoreConfirmed) return
                     scoreConfirmed = true
                     scoreConfirmedAtMs = SystemClock.elapsedRealtime()
+                    endModeLocked()
                 }
-                endModeLocked()
                 MatchTracker.confirmNoContest("unattributed_network_disconnect")
                 MatchMarkerOverlay.setWaiting()
                 AppState.appendLog("[MATCH-NET ] Sustained disconnect could not be safely attributed -> No Contest")

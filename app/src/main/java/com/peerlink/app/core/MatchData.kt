@@ -46,7 +46,8 @@ data class MatchStats(val rows: List<MatchStatRow>) {
                 val name = o.optString("name")
                 val home = o.optInt("home", -1)
                 val away = o.optInt("away", -1)
-                if (name.isNotEmpty() && home in 0..100 && away in 0..100) {
+                val limit = if (name == "Passes" || name == "SuccessfulPasses") 999 else 100
+                if (name.isNotEmpty() && home in 0..limit && away in 0..limit) {
                     rows.add(MatchStatRow(name, home, away))
                 }
             }

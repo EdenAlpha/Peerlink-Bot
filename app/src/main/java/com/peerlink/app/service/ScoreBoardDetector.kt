@@ -56,6 +56,11 @@ internal object ScoreBoardDetector {
         "Interceptions", "Tackles", "Saves",
     )
 
+    internal fun validStat(name: String, home: Int, away: Int): Boolean {
+        val limit = if (name == "Passes" || name == "SuccessfulPasses") 999 else 100
+        return home in 0..limit && away in 0..limit && (name != "Possession" || home + away == 100)
+    }
+
     class StatRow(val name: String, val home: Int, val away: Int)
 
     class Stats internal constructor(internal val rows: List<StatRow>) {
@@ -80,7 +85,7 @@ internal object ScoreBoardDetector {
                     val name = o.optString("name")
                     val home = o.optInt("home", -1)
                     val away = o.optInt("away", -1)
-                    if (name.isNotEmpty() && home in 0..100 && away in 0..100) {
+                    if (name.isNotEmpty() && validStat(name, home, away)) {
                         rows.add(StatRow(name, home, away))
                     }
                 }
@@ -261,9 +266,54 @@ internal object ScoreBoardDetector {
         val w = frame.width
         val h = frame.height
         if (w < 320 || h < 180) return null
+        if (geometry !is Geometry.Full) return readPixels(frame)
+        // Limit the size of component queues and masks on high-resolution phones.
+        fun scaled(width: Int, separate: Boolean = false): Detection? {
+            val tmp = Bitmap.createScaledBitmap(frame, width, max(1, (h.toLong() * width / w).toInt()), true)
+            return try { readPixels(tmp, separate) } finally { if (tmp !== frame) tmp.recycle() }
+        }
+        val bound = min(2400, sqrt(2_600_000.0 * w / h).toInt())
+        val first = (if (w > bound) scaled(bound) else readPixels(frame)) ?: return null
+        if (first.type == ScreenType.MENU || first.type == ScreenType.WALKING ||
+            (first.stats?.size == STAT_NAMES.size && first.finality != Finality.UNKNOWN) ||
+            first.gateInfo.startsWith("why=no_yellow")) return first
+        // A second sampling grid can recover thin strokes. It never gets an
+        // extra vote and cannot override a known score or a halftime label.
+        val width = min(bound, if (w < 1650) 1920 else 1600)
+        if (width == min(w, bound)) return first
+        val other = scaled(width, first.type == ScreenType.OTHER) ?: return first
+        if (other.type != ScreenType.STATS_BOARD || other.score == null) return first
+        if (first.type == ScreenType.OTHER) return other
+        if (first.score != other.score ||
+            (first.finality != other.finality && Finality.UNKNOWN !in listOf(first.finality, other.finality))) {
+            return Detection(ScreenType.OTHER, null, null, Finality.UNKNOWN, null, "why=scale_conflict")
+        }
+        val rows = STAT_NAMES.mapNotNull { name ->
+            val a = first.stats?.get(name)
+            val b = other.stats?.get(name)
+            if (a != null && b != null && a != b) return@mapNotNull null
+            val pair = a ?: b ?: return@mapNotNull null
+            StatRow(name, pair.first, pair.second)
+        }
+        val label = if (first.finality == Finality.UNKNOWN) other.finality else first.finality
+        return Detection(first.type, first.home, first.away, label, Stats(rows), first.gateInfo + " scaleCheck")
+    }
+
+    private fun readPixels(frame: Bitmap, separate: Boolean = false): Detection? {
+        val w = frame.width
+        val h = frame.height
+        if (w < 320 || h < 180) return null
         val pixels = IntArray(w * h)
         frame.getPixels(pixels, 0, w, 0, 0, w, h)
         val m = buildMasks(pixels, w, h)
+        // A compressed frame can join both boxes to the surrounding banner.
+        // Tighten only the shape mask on the recovery pass. Glyph recognition
+        // still uses the original color data and the same confidence thresholds.
+        if (separate) {
+            for (i in pixels.indices) {
+                if (m.chroma[i] < 145f || m.v[i] < 0.65f) m.strict[i] = false
+            }
+        }
         val yellowNeed = max(300f, 0.0004f * w * h)
         val yellowPx = m.strictFrac * w * h
         fun info(why: String, extra: String = "") =
@@ -1002,7 +1052,7 @@ internal object ScoreBoardDetector {
         val out = ArrayList<IndexedRow>()
         for (p in parsed) {
             val idx = Math.round((p.cy - cy0) / pitch)
-            if (idx > 12) continue
+            if (idx !in STAT_NAMES.indices) continue
             // F35 cross-validated values: global mask read + local Otsu
             // window read; agreement emits, disagreement refuses, one
             // reading emits it (see crossValue). This removed the wrong
@@ -1011,7 +1061,7 @@ internal object ScoreBoardDetector {
             val pct = idx == 0          // only the Possession row carries a '%'
             val hv = crossValue(tokenValue(m, p.home, pct), tokenValueLocal(m, p.home, bandX0, bandIsLeft = false, percentRow = pct))
             val av = crossValue(tokenValue(m, p.away, pct), tokenValueLocal(m, p.away, bandX1, bandIsLeft = true, percentRow = pct))
-            if (hv == null || av == null) continue
+            if (hv == null || av == null || !validStat(STAT_NAMES[idx], hv, av)) continue
             out.add(IndexedRow(idx, hv, av))
         }
         if (out.size < 4) return null
@@ -1117,7 +1167,7 @@ internal object ScoreBoardDetector {
             digits.append('0' + rd.digit)
         }
         val s = digits.toString()
-        if (s.isEmpty() || s.length > 2) return null   // a stat value is <= 2 digits
+        if (s.isEmpty() || s.length > 3) return null
         return s.toIntOrNull()
     }
 

@@ -444,15 +444,28 @@ int main() {
     }
     {
         auto s = fresh();
-        // F32 small-packet signal: the only per-packet end-of-match marker.
-        // Real captures showed sub-55B game payloads ONLY in the final FT tail.
+        MatchPacketPattern out, in;
+        for (int n : {256, 64, 14, 27}) out.observe(n, 500);
+        for (int n : {256, 64, 266}) in.observe(n, 550);
+        check("directional opening", out.short_ms == 500 && out.long_ms == 0 &&
+            in.long_ms == 550 && in.short_ms == 0);
+        check("setup is not a result", out.phase_ms == 0 && out.closing_ms == 0);
+        out.observe(76, 1000);
+        for (int i = 1; i < 14; ++i) out.observe(63, 1000 + i * 37);
+        out.observe(77, 1518);
+        check("menu rhythm", out.phase_ms == 1518 && in.phase_ms == 0);
+        for (int i = 0; i < 6; ++i) in.observe(26, 2000 + i * 200);
+        check("spaced close lengths ignored", in.closing_ms == 0);
+        for (int i = 0; i < 6; ++i) in.observe(26, 4000 + i * 37);
+        check("closing burst", in.closing_ms == 4185);
+        // Keep the legacy counters for old exports.
         std::array<uint8_t, 2048> payload{};
         for (size_t i = 0; i < payload.size(); ++i) payload[i] = static_cast<uint8_t>(i & 0xFFu);
-        record_match_packet_signal(s.get(), 54, 100);
-        record_match_packet_signal(s.get(), 54, 150);
-        record_match_packet_signal(s.get(), 91, 200);   // normal gameplay size: ignored
-        record_match_packet_signal(s.get(), 55, 250);   // boundary: 55 is NOT small
-        record_match_packet_signal(s.get(), 39, 300);   // small but non-tail class: still counted
+        record_match_packet_signal(s.get(), 54, 100, true);
+        record_match_packet_signal(s.get(), 54, 150, true);
+        record_match_packet_signal(s.get(), 91, 200, true);   // normal gameplay size: ignored
+        record_match_packet_signal(s.get(), 55, 250, true);   // boundary: 55 is NOT small
+        record_match_packet_signal(s.get(), 39, 300, true);   // small but non-tail class: still counted
         check("small-packet counter counts sub-55B game payloads only",
               s->stats.small_game_packets == 3);
         check("small-packet last-seen tracks the most recent sub-55B payload",

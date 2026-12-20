@@ -861,16 +861,17 @@ private data class Tool(val key: String, val label: String, val icon: ImageVecto
 /* ─── Stats with comparison bars — pinned, they never vanish ─── */
 @Composable private fun StatsTable(rows: List<MatchStatRow>) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+        if (rows.size < 13) Text("${rows.size} of 13 stats read", color = PL.muted, fontSize = 11.sp)
         rows.forEach { row ->
             val total = (row.home + row.away).coerceAtLeast(1)
             Column {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("${row.home}", fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                        color = if (row.home >= row.away) PL.indigoGlow else PL.muted, modifier = Modifier.width(30.dp))
+                        color = if (row.home >= row.away) PL.indigoGlow else PL.muted, modifier = Modifier.widthIn(min = 30.dp))
                     Text(statLabel(row.name), fontSize = 11.sp, color = PL.inkSoft, modifier = Modifier.weight(1f),
                         textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("${row.away}", fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                        color = if (row.away >= row.home) PL.gold else PL.muted, modifier = Modifier.width(30.dp), textAlign = TextAlign.End)
+                        color = if (row.away >= row.home) PL.gold else PL.muted, modifier = Modifier.widthIn(min = 30.dp), textAlign = TextAlign.End)
                 }
                 Spacer(Modifier.height(3.dp))
                 Row(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50)).background(PL.bg)) {
@@ -1067,6 +1068,8 @@ private fun SettingsPage(
         ctx.getSystemService(android.os.PowerManager::class.java)?.isSustainedPerformanceModeSupported == true
     }
     val roomPrefs = remember(ctx) { ctx.getSharedPreferences("peerlink_prefs", Context.MODE_PRIVATE) }
+    val autoSideKey = com.peerlink.app.service.OpeningRoles.ENABLED
+    var autoSides by remember { mutableStateOf(roomPrefs.getBoolean(autoSideKey, false)) }
     var wifiDisplay by remember(ctx) { mutableStateOf(roomPrefs.getBoolean(OffscreenRoomProtection.ENABLED, true)) }
     var recordPackets by remember(ctx) { mutableStateOf(roomPrefs.getBoolean(WifiMatchSupport.CAPTURE, false)) }
     val sustainedKey = com.peerlink.app.godmode.RoomDisplayActivity.SUSTAINED_MATCH_PREF
@@ -1109,11 +1112,17 @@ private fun SettingsPage(
             SettingsGroup {
                 SettingsActionRow(Icons.Rounded.BatterySaver, "Battery settings", "Help PeerLink stay available in the background", onBatterySettings)
                 HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 34.dp))
+                MatchSetting(Icons.Rounded.SwapHoriz, "Auto sides · Experimental",
+                    "Both phones must agree on lobby timing and connection order. If unsure, confirm manually. Applies next connection.", autoSides) {
+                    autoSides = it
+                    roomPrefs.edit().putBoolean(autoSideKey, it).apply()
+                }
+                HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 34.dp))
                 Row(Modifier.fillMaxWidth().padding(vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                     SettingsRowIcon(Icons.Rounded.SportsSoccer)
                     Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp)) {
                         Text("Match markers", color = PL.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Show your side during a match", color = PL.muted, fontSize = 12.sp, lineHeight = 17.sp)
+                        Text("Show manual side and full-time controls", color = PL.muted, fontSize = 12.sp, lineHeight = 17.sp)
                     }
                     Switch(checked = markerEnabled, onCheckedChange = {
                         markerEnabled = it && android.provider.Settings.canDrawOverlays(ctx)

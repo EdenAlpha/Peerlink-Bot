@@ -1,5 +1,6 @@
 #include "peerlink_backend.h"
 #include "packet_priority.h"
+#include "match_packet_pattern.h"
 #include "udp_trace_storage.h"
 
 #include <android/log.h>
@@ -198,9 +199,7 @@ struct BackendStats {
     std::atomic<long long> peer_socket_events{0};
     std::atomic<long long> keepalive_tx{0};
     std::atomic<long long> keepalive_rx{0};
-    // F32 end-of-match signal: count and last-seen time of small (<55B) game
-    // payloads. Validated across both real captures: the uniform-54B tail is
-    // the only sub-55B traffic outside ordinary gameplay.
+    MatchPacketPattern outgoing_phase, incoming_phase;
     std::atomic<long long> small_game_packets{0};
     std::atomic<long long> small_game_last_ms{0};
 };
@@ -243,14 +242,7 @@ struct DeferredNativeLog {
     std::string message;
 };
 
-// F32: the packet score-detection path (telemetry rings, PMT2 serialization,
-// goal decode) is removed entirely. The only surviving per-packet signal is a
-// tiny pair of counters used by the capture trigger: small game payloads
-// (<55 bytes). In every real capture the end-of-match tail is the ONLY place
-// where sub-55B game payloads appear (uniform 54B @ ~38ms cadence), while
-// goals, half-time, replays and transient dips (lowest observed: 17pps) never
-// produce them. The engine watches these counters plus the PPS feed to time
-// screen capture; no payload content is decoded anywhere.
+// Retain legacy small-payload totals for diagnostics only.
 constexpr size_t kSmallGamePayloadMax = 55;
 
 struct RawCaptureSlot {
@@ -643,12 +635,10 @@ uint64_t monotonic_ms() {
     return monotonic_ns() / 1000000ULL;
 }
 
-// F32: the only surviving per-packet signal. A small game payload (<55B) is
-// the validated end-of-match tail marker; two plain counters feed the stats
-// poll. No payload content is retained or decoded.
-void record_match_packet_signal(BackendState *state,
-                                size_t payload_length,
-                                uint64_t now_ms) {
+void record_match_packet_signal(BackendState *state, size_t payload_length,
+                                uint64_t now_ms, bool outgoing) {
+    auto &pattern = outgoing ? state->stats.outgoing_phase : state->stats.incoming_phase;
+    pattern.observe(payload_length, now_ms);
     if (payload_length < kSmallGamePayloadMax) {
         state->stats.small_game_packets.fetch_add(1, std::memory_order_relaxed);
         state->stats.small_game_last_ms.store(now_ms, std::memory_order_release);
@@ -2633,7 +2623,7 @@ void inject_inner_ipv4_to_tun(JNIEnv *env,
     if (enqueue_tun_inject(state, std::move(packet), TunInjectSource::kPeer, true, flow_hash,
                            meta != nullptr ? meta->seq : 0,
                            meta != nullptr ? static_cast<uint32_t>(meta->sender_id) : 0)) {
-        record_match_packet_signal(state, parsed.udp_payload_length, now_ms);
+        record_match_packet_signal(state, parsed.udp_payload_length, now_ms, false);
         maybe_log_flow_ipv4(env, state, flow_hash, src_ip, src_port, dest_ip, static_cast<uint16_t>(target_port),
                            "INJECT_PEER", "peer-to-tun");
     } else {
@@ -2695,7 +2685,7 @@ void inject_inner_ipv6_to_tun(JNIEnv *env,
         if (enqueue_tun_inject(state, std::move(packet), TunInjectSource::kPeer, true, flow_hash,
                                meta != nullptr ? meta->seq : 0,
                                meta != nullptr ? static_cast<uint32_t>(meta->sender_id) : 0)) {
-            record_match_packet_signal(state, parsed.udp_payload_length, now_ms);
+            record_match_packet_signal(state, parsed.udp_payload_length, now_ms, false);
             maybe_log_flow_ipv6(env, state, flow_hash, src_ip, src_port, dest_ip, static_cast<uint16_t>(target_port),
                                "INJECT_PEER", "peer-to-tun");
         } else {
@@ -3005,7 +2995,7 @@ void handle_tun_ipv4(JNIEnv *env, BackendState *state, const uint8_t *packet, si
             enqueue_raw_capture(state, true, packet, parsed.packet_length, t0_ns);
             if (send_tunnel_frame(env, state, packet, parsed.packet_length, seq, t0_ns, s1_ns,
                                   flow_hash, tunnel_flags, 4, parsed.source_port, parsed.dest_port)) {
-                record_match_packet_signal(state, parsed.udp_payload_length, now_ms);
+                record_match_packet_signal(state, parsed.udp_payload_length, now_ms, true);
             }
             break;
         }
@@ -3115,7 +3105,7 @@ void handle_tun_ipv6(JNIEnv *env, BackendState *state, const uint8_t *packet, si
         if (send_tunnel_frame(env, state, packet, parsed.packet_length, seq, t0_ns, s1_ns,
                               flow_hash, tunnel_flags, 6, parsed.source_port, parsed.dest_port) &&
             parsed.next_header == kProtocolUdp) {
-            record_match_packet_signal(state, parsed.udp_payload_length, monotonic_ms());
+            record_match_packet_signal(state, parsed.udp_payload_length, monotonic_ms(), true);
         }
         return;
     }
@@ -4135,9 +4125,9 @@ Java_com_peerlink_app_tunnel_NativePeerLinkBackend_nativePollStats(
     if (state && state->running.load(std::memory_order_acquire)) {
         check_packet_priorities(state, monotonic_ns());
     }
-    jlongArray result = env->NewLongArray(14);
+    jlongArray result = env->NewLongArray(23);
     if (result == nullptr) return nullptr;
-    const jlong values[14] = {
+    const jlong values[23] = {
         state ? static_cast<jlong>(state->stats.tunnel_out_packets.load(std::memory_order_relaxed)) : 0,
         state ? static_cast<jlong>(state->stats.tunnel_out_bytes.load(std::memory_order_relaxed)) : 0,
         state ? static_cast<jlong>(state->stats.tunnel_in_packets.load(std::memory_order_relaxed)) : 0,
@@ -4152,7 +4142,16 @@ Java_com_peerlink_app_tunnel_NativePeerLinkBackend_nativePollStats(
         state ? static_cast<jlong>(state->stats.small_game_packets.load(std::memory_order_relaxed)) : 0,
         state ? static_cast<jlong>(state->stats.small_game_last_ms.load(std::memory_order_relaxed)) : 0,
         state && state->running.load(std::memory_order_acquire) ? 1 : 0,
+        state ? static_cast<jlong>(state->stats.outgoing_phase.phase_ms.load(std::memory_order_relaxed)) : 0,
+        state ? static_cast<jlong>(state->stats.incoming_phase.phase_ms.load(std::memory_order_relaxed)) : 0,
+        state ? static_cast<jlong>(state->stats.outgoing_phase.closing_ms.load(std::memory_order_relaxed)) : 0,
+        state ? static_cast<jlong>(state->stats.incoming_phase.closing_ms.load(std::memory_order_relaxed)) : 0,
+        static_cast<jlong>(monotonic_ms()),
+        state ? static_cast<jlong>(state->stats.outgoing_phase.short_ms.load(std::memory_order_relaxed)) : 0,
+        state ? static_cast<jlong>(state->stats.incoming_phase.short_ms.load(std::memory_order_relaxed)) : 0,
+        state ? static_cast<jlong>(state->stats.outgoing_phase.long_ms.load(std::memory_order_relaxed)) : 0,
+        state ? static_cast<jlong>(state->stats.incoming_phase.long_ms.load(std::memory_order_relaxed)) : 0,
     };
-    env->SetLongArrayRegion(result, 0, 14, values);
+    env->SetLongArrayRegion(result, 0, 23, values);
     return result;
 }
