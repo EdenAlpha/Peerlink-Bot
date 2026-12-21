@@ -14,12 +14,17 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
-import com.peerlink.app.core.AppState
+import com.peerlink.app.bot.BotHeapRecording
 import com.peerlink.app.godmode.WifiMatchSupport
+import com.peerlink.app.bot.BotMode
+import com.peerlink.app.bot.EngineBridge
+import com.peerlink.app.bot.PeerSlot
+import com.peerlink.app.core.AppState
 import com.peerlink.app.core.MatchTracker
 import com.peerlink.app.core.PeerSessionPhase
 import com.peerlink.app.godmode.GodModeManager
 import kotlin.concurrent.thread
+import com.peerlink.app.network.BotRoomVpnRoutes
 import com.peerlink.app.network.LanPathResolver
 import com.peerlink.app.network.LanPath
 import com.peerlink.app.network.GameplayPathPolicy
@@ -28,6 +33,7 @@ import com.peerlink.app.tunnel.NativeBackendConfig
 import com.peerlink.app.tunnel.NativeBackendStats
 import com.peerlink.app.tunnel.NativePeerLinkBackend
 import com.peerlink.app.tunnel.RawCaptureStats
+import com.peerlink.app.tunnel.RoomDiscovery
 import com.peerlink.app.tunnel.PassthroughBridgeEngine
 import com.peerlink.app.ui.MainActivity
 import java.io.File
@@ -74,6 +80,21 @@ class PeerLinkVpnService : VpnService() {
 
         @Volatile
         private var activeServiceRef: WeakReference<PeerLinkVpnService>? = null
+
+        // Android can keep a VpnService bound after Context.stopService().
+        // Explicitly close the old tunnel before a replacement chooses its routes.
+        internal fun closeBotRoomVpn(): kotlinx.coroutines.Deferred<Unit>? {
+            val current = activeServiceRef?.get() ?: return null
+            return current.shutdown.closeRoom {
+                current.startupCancelled.set(true)
+                current.stopVpn(reason = "room_closed")
+            }
+        }
+
+        internal fun canUsePhoneNetworkForRoom(): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+            return runCatching { activeServiceRef?.get()?.isLockdownEnabled == false }.getOrDefault(false)
+        }
 
         @Volatile
         private var lastNativeUdpTraceDump: String = ""
@@ -217,6 +238,7 @@ class PeerLinkVpnService : VpnService() {
         // tunnel automatically.
         if (intent == null) {
             AppState.appendLog("[T-STATE   ] VPN service restarted by OS (null intent) — attempting session recovery")
+            BotMode.restoreIfActive(this)
             restoreSessionStateIfAvailable()
         }
 
@@ -320,7 +342,11 @@ class PeerLinkVpnService : VpnService() {
             else                   -> "$tunPkts pkts"
         }
 
-        val packetStatus = "▲▼ $pktsStr · $transportLabel"
+        val packetStatus = if (BotMode.active) {
+            val traffic = com.peerlink.app.bot.PeerSlot.gameTraffic()
+            val formatter = java.text.NumberFormat.getIntegerInstance()
+            "${formatter.format(traffic.fromGame)} from game · ${formatter.format(traffic.toGame)} sent to game"
+        } else "▲▼ $pktsStr · $transportLabel"
 
         val builder = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, NOTIFICATION_CHANNEL_ID)
@@ -328,7 +354,7 @@ class PeerLinkVpnService : VpnService() {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
         })
-            .setContentTitle(if (AppState.isRunning.get()) "PeerLink Active" else "PeerLink Starting")
+            .setContentTitle(if (BotMode.active) "PeerLink bot session" else if (AppState.isRunning.get()) "PeerLink Active" else "PeerLink Starting")
             .setContentText(packetStatus)
             .setSmallIcon(android.R.drawable.ic_menu_share)
             .setContentIntent(mainPi)
@@ -349,6 +375,19 @@ class PeerLinkVpnService : VpnService() {
             lastNativeUdpTraceDump = ""
             AppState.initFileLog(this)
             AppState.appendLog("[VPN-START ] PeerLink VPN starting")
+
+            // BOT MODE (PeerLink-in-PeerLink): there is no peer device. The
+            // game's .53.2 traffic is answered locally and everything else is
+            // passthrough, so the start path must not require a peer LAN path
+            // or run the native peer backend / bidirectional probe -- those
+            // are peer-mode-only requirements (the 2026-10-15 "Peer LAN IP is
+            // not set" failure).
+            if (BotMode.active) {
+                shutdown.markRoom()
+                if (startupCancelled.get() || stopVpnGuard.get()) return
+                startBotModeVpn()
+                return
+            }
 
             val transportMode = canonicalTransportMode()
             val peerLanIp = AppState.peerIp.get()?.hostAddress
@@ -624,6 +663,224 @@ class PeerLinkVpnService : VpnService() {
         }
     }
 
+    /**
+     * BOT MODE start -- the SAME native datapath peer mode uses, with the
+     * "peer" made local (the user's architecture correction, 2026-10-15):
+     * the native backend owns the TUN and passes everything through exactly
+     * like peer mode (login, Konami, DNS), diverting only the game's
+     * fabricated-IP UDP frames -- which travel to 127.0.0.1:1162, where
+     * PeerSlot answers as the peer. No peer LAN path, no peer probe.
+     */
+    /**
+     * The moment the bot's peer slot binds: re-connect the native's peer
+     * UDP socket to the fresh listener (see PeerSlot.onArmed), then PROVE
+     * the punch loop end-to-end. Runs on its own thread -- never blocks the
+     * VPN start or the driver. The verdict line is the one bit of truth the
+     * next export needs:
+     *   UP   = diverted frames CAN reach the slot and answers come back;
+     *   DOWN = the game's punches die between the TUN and the slot, and
+     *          [NATIVE-STAT]/[NATIVE/TX] in the same log name the cause.
+     */
+    private fun verifyBotPunchLoop(port: Int) {
+        val backend = nativeBackend ?: return
+        thread(name = "bot-punch-verify") {
+            if (!PeerSlot.ownsListener(port)) return@thread
+            val rebindOk = backend.retargetLocalPeer(port)
+            AppState.appendLog("[VPN-UNDER ] Bot peer destination=127.0.0.1:$port updated: " +
+                (if (rebindOk) "ok" else "FAILED"))
+            if (!rebindOk || !PeerSlot.ownsListener(port)) return@thread
+            val up = backend.verifyPeerPath(3_000)
+            AppState.appendLog("[VPN-UNDER ] punch loop verify: " +
+                (if (up) "UP -- diverted frames reach the slot and answers come back"
+                 else "DOWN -- the game's punches cannot reach the slot"))
+        }
+    }
+
+    private fun startBotModeVpn() {
+        AppState.appendLog("[VPN-START ] Bot mode: native datapath -- peer slot at 127.0.0.1:${BotMode.BOT_PORT}, default underlay")
+        // The engine belongs to this process and this session: report its
+        // state now, and get it up now if it is not -- the export's log
+        // starts here, so the engine's story has to be inside it.
+        Thread({ EngineBridge.ensureEngineForSession(this) }, "engine-session")
+            .apply { isDaemon = true }.start()
+        var lastNatStatLog = 0L
+        var lastTunnelOut = -1L
+        var lastTunnelIn = -1L
+        try {
+            BotMode.ensurePair()
+
+            // Underlay: whatever network the phone is on (Wi-Fi or mobile).
+            val path = LanPathResolver.resolveDefaultUnderlay(this)
+                ?: throw IllegalStateException("No active network path for bot mode")
+            AppState.localIp.set(path.localIp)
+            AppState.localLanInterfaceName.set(path.interfaceName)
+            AppState.localLanInterfaceIndex.set(path.interfaceIndex)
+            AppState.localLanPrefixLength.set(path.prefixLength)
+            AppState.localLanNetwork.set(path.androidNetwork)
+            AppState.appendLog(
+                "[VPN-UNDER ] Bot default underlay ${path.interfaceName}#${path.interfaceIndex} " +
+                    "${path.localIp}/${path.prefixLength}"
+            )
+
+            val requested = BotMode.roomUsesPhoneNetwork(this)
+            val phoneNetwork = requested && canUsePhoneNetworkForRoom()
+            val builder = Builder()
+                .setSession("LanLink")
+                .setMtu(1400)
+                .setBlocking(true)
+            if (phoneNetwork) builder.allowBypass()
+            BotRoomVpnRoutes.configure(builder, BotMode.BOT_FAB_IP, phoneNetwork)
+            // Private discovery is only for the game. Do not broaden a failed
+            // package selection into a whole-device VPN.
+            builder.addAllowedApplication(EFOOTBALL_PACKAGE)
+            AppState.appendLog("[VPN-START ] Per-app VPN: $EFOOTBALL_PACKAGE only")
+
+            val iface = builder.establish()
+            if (iface == null) {
+                AppState.appendLog("[VPN-START ] ERROR: VPN interface establish failed (bot mode)")
+                stopVpn(reason = "bot_vpn_interface_unavailable")
+                AppState.sessionError.set("Android could not create the VPN interface")
+                AppState.sessionPhase.set(PeerSessionPhase.ERROR)
+                return
+            }
+            vpnInterface = iface
+            vpnInterfaceForClose = iface
+            val roomRoute = if (phoneNetwork) "room_peer_only" else "standard"
+            AppState.appendLog("[VPN-START ] BOT_ROOM_VPN routes=$roomRoute phoneNetworkRequested=$requested")
+            AppState.appendLog("[VPN-START ] Bot room interface established")
+            updateUnderlyingNetworks()
+
+            // TUN detached to the NATIVE backend -- the exact peer-mode path.
+            vpnInterfaceForClose = iface
+            val pcapDir = java.io.File(getExternalFilesDir(null) ?: filesDir, "pcapng")
+            if (!pcapDir.exists()) pcapDir.mkdirs()
+            rawCaptureFile = java.io.File(pcapDir, "peerlink_capture.pcapng")
+            lastRawCapturePath = rawCaptureFile!!.absolutePath
+            val detachedTunFd = iface.detachFd()
+            vpnInterface = null
+            lastRawCaptureStats = RawCaptureStats()
+            AppState.appendLog("[VPN-START ] TUN detached to native backend")
+            runCatching { logNetworkDoors("NET-DOORS") }
+
+            val backendConfig = NativeBackendConfig(
+                peerLanIp = PeerSlot.LOOPBACK_PEER_IP,   // the local peer slot
+                peerPort = BotMode.BOT_PORT,             // 127.0.0.1:1162
+                myFabricatedIp = AppState.myFabricatedIp,
+                peerFabricatedIp = AppState.peerFabricatedIp,
+                localLanIp = "127.0.0.1",
+                // BOT MODE: the peer destination is LOOPBACK. The native pins
+                // its peer socket's egress to this interface (IP_UNICAST_IF);
+                // pinned to a physical interface (wlan0/ccmni0), every send
+                // to 127.0.0.1 fails and all diverted frames die silently
+                // (Tunneled=0 in the 05:09 and 04:37 2026-10-16 runs -- the
+                // second on cellular). 0 = never pin; loopback routes via lo.
+                localInterfaceIndex = 0,
+                rawCapturePath = lastRawCapturePath,
+            )
+            val roomDiscovery = if (phoneNetwork) null else checkNotNull(
+                RoomDiscovery.forBot(backendConfig, gameOnly = true)
+            ) { "The private discovery service needs a local bot connection" }
+            AppState.appendLog("[ROOM-DISCOVERY] gameOnly=true local=${roomDiscovery != null}")
+            nativeBackend = NativePeerLinkBackend(
+                config = backendConfig,
+                callbacks = object : NativePeerLinkBackend.Callbacks {
+                    override fun preparePeerSocket(fdForBinding: Int): Boolean {
+                        return prepareNativePeerSocket(fdForBinding)
+                    }
+
+                    override fun fabricateStunResponse(packet: ByteArray, length: Int): ByteArray? {
+                        if (roomDiscovery != null) return roomDiscovery.reply(packet, length)
+                        return NativePeerLinkBackend.fabricateStunWithExistingLogic(
+                            config = backendConfig,
+                            packet = packet,
+                            length = length,
+                        )
+                    }
+
+                    override fun onNativeLog(level: Int, message: String, fileOnly: Boolean) {
+                        val elevated = !fileOnly || level >= NativePeerLinkBackend.LOG_LEVEL_WARN
+                        if (elevated) {
+                            AppState.appendLog(message)
+                        } else {
+                            AppState.appendFileOnly(message)
+                        }
+                    }
+
+                    override fun onStats(stats: NativeBackendStats) {
+                        AppState.tunneled.set(stats.totalTunneledPackets)
+                        MatchTracker.noteTunnelStats(stats.tunnelOutPackets, stats.tunnelInPackets)
+                        MatchAutomationEngine.onNativeStats(stats)
+                        // Peer-path counters every 30 s (or on movement): the
+                        // line that proves the punch crossing is alive --
+                        // tunnel_out moves when diverted game frames reach
+                        // the slot, tunnel_in when slot replies come back.
+                        val now = System.currentTimeMillis()
+                        val moved = stats.tunnelOutPackets != lastTunnelOut ||
+                            stats.tunnelInPackets != lastTunnelIn
+                        if (now - lastNatStatLog >= 30_000L || (moved && lastTunnelOut >= 0L)) {
+                            lastNatStatLog = now
+                            lastTunnelOut = stats.tunnelOutPackets
+                            lastTunnelIn = stats.tunnelInPackets
+                            AppState.appendLog(
+                                "[NATIVE-STAT] tunnelOut=${stats.tunnelOutPackets} " +
+                                    "tunnelIn=${stats.tunnelInPackets} " +
+                                    "dropped=${stats.droppedPackets} " +
+                                    "kaTx=${stats.keepaliveTx} kaRx=${stats.keepaliveRx}")
+                        }
+                    }
+                },
+            )
+            val bridgeFd = nativeBackend!!.start(detachedTunFd)
+            nativeBackend!!.startPolling()   // bot mode never had this: no polls, no NATIVE-STAT, Tunneled stayed 0 forever
+            val bridgePfd = ParcelFileDescriptor.adoptFd(bridgeFd)
+            passthroughBridgeEngine = PassthroughBridgeEngine(
+                context = this,
+                vpnInterface = bridgePfd,
+                protectDatagramSocket = { socket -> protect(socket) },
+                protectTcpSocket = { socket -> protect(socket) },
+                roomDiscovery = roomDiscovery,
+                recordPassthrough = BotHeapRecording.enabledForRooms(this),
+            )
+            passthroughBridgeEngine?.start()
+
+            if (startupCancelled.get() || stopVpnGuard.get()) return
+
+            // BOT MODE: when the peer slot binds (the driver arms it on
+            // go_match), re-connect the native peer socket -- see the note
+            // on PeerSlot.onArmed. Without this the backend keeps sending
+            // diverted game punches into a poisoned socket and every frame
+            // dies silently (Tunneled=0; the 04:37 2026-10-16 run).
+            PeerSlot.onArmed = { port -> verifyBotPunchLoop(port) }
+
+            AppState.appendLog("[VPN-UNDER ] Bot mode: the peer slot is local -- no peer-link probe")
+
+            AppState.sessionStartedElapsedMs.set(android.os.SystemClock.elapsedRealtime())
+            AppState.isRunning.set(true)
+            AppState.sessionPhase.set(PeerSessionPhase.ACTIVE)
+
+            try {
+                val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
+                tunnelWakeLock = pm.newWakeLock(
+                    android.os.PowerManager.PARTIAL_WAKE_LOCK,
+                    "LanLink:TunnelSession"
+                ).also { it.acquire() }
+                AppState.appendLog("[VPN-START ] PARTIAL_WAKE_LOCK acquired")
+            } catch (e: Exception) {
+                AppState.appendLog("[VPN-START ] Wake lock acquire failed: ${e.message}")
+            }
+
+            AppState.appendLog("[VPN-START ] Bot datapath active -- waiting for game traffic")
+            saveSessionState()
+        } catch (e: Exception) {
+            AppState.appendLog("[VPN-START ] Start error: ${e.message}")
+            stopVpn(reason = "bot_vpn_start_exception")
+            if (!startupCancelled.get()) {
+                AppState.sessionError.set(e.message ?: "Bot-mode tunnel setup failed")
+                AppState.sessionPhase.set(PeerSessionPhase.ERROR)
+            }
+        }
+    }
+
     private fun prepareAuxDatagramSocketInternal(socket: DatagramSocket, preferGameplayNetwork: Boolean): Boolean {
         val protectedOk = runCatching { protect(socket) }.getOrElse {
             AppState.appendLog("[VPN-UNDER ] Aux socket protect error: ${it.message}")
@@ -656,6 +913,14 @@ class PeerLinkVpnService : VpnService() {
                 if (!protect(pfd.fd)) {
                     AppState.appendLog("[VPN-UNDER ] Native peer socket protection failed")
                     false
+                } else if (BotMode.active) {
+                    // BOT MODE: protect only, NO network bind. The peer
+                    // destination is loopback (127.0.0.1:1162) and a socket
+                    // bound to a physical network (Wi-Fi OR mobile) cannot
+                    // route there -- every peer-bound frame died (Tunneled=0,
+                    // 2026-10-16 runs). Protected is enough: loopback traffic
+                    // never enters the VPN.
+                    true
                 } else {
                     bindSocketFdToPreferredNetwork(pfd.fileDescriptor)
                 }
@@ -923,6 +1188,10 @@ class PeerLinkVpnService : VpnService() {
     private fun stopVpn(clearSavedSession: Boolean = true, reason: String) {
         if (!stopVpnGuard.compareAndSet(false, true)) return
         WifiMatchSupport.stop(this)
+        if (com.peerlink.app.bot.BotMode.active) {
+            AppState.appendLog("[BOT-DIAG] PEERLINK_STOP component=vpn reason=$reason observedAtMs=${android.os.SystemClock.elapsedRealtime()}")
+            com.peerlink.app.bot.PeerSlot.logFlow("vpn_stop")
+        }
         AppState.isRunning.set(false)
         AppState.sessionPhase.set(PeerSessionPhase.STOPPING)
         MatchAutomationEngine.stop()
@@ -1169,7 +1438,7 @@ class PeerLinkVpnService : VpnService() {
             val localIpStr = AppState.localIp.get() ?: return
             val mode = AppState.connectionMode
             if (mode.isBlank()) return
-            val transport = canonicalTransportMode()
+            val transport = AppState.activeTransportMode.get()
             val port = AppState.peerPort.get()
 
             val prefs = getSharedPreferences(SESSION_STATE_PREFS, MODE_PRIVATE)
@@ -1217,7 +1486,7 @@ class PeerLinkVpnService : VpnService() {
             val transport = prefs.getString(KEY_TRANSPORT_MODE, "none") ?: "none"
             val port = prefs.getInt(KEY_PEER_PORT, 17024)
 
-            if (transport != "wifi_udp" || java.net.InetAddress.getByName(peerIpStr).isLoopbackAddress) {
+            if (!BotMode.active && (transport != "wifi_udp" || java.net.InetAddress.getByName(peerIpStr).isLoopbackAddress)) {
                 clearSessionState()
                 return
             }

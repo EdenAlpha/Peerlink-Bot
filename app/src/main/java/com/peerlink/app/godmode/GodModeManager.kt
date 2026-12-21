@@ -9,8 +9,11 @@ import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.provider.Settings
+import com.peerlink.app.bot.BotMode
 import com.peerlink.app.core.AppState
 import com.peerlink.app.core.PrimeGameplayTracker
+import com.peerlink.app.play.PlayRoomController
+import com.peerlink.app.play.RoomState
 import com.peerlink.app.service.LanLinkForegroundService
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -527,7 +530,7 @@ object GodModeManager {
                         if (restoreSessionSettings()) {
                             recoveryBackoff.reset()
                             setState(State.PAIRED_IDLE, "Recovered interrupted Prime session settings")
-                            scope.launch { WifiMatchSupport.recoverFrozenApps(appContext) }
+                            scope.launch { com.peerlink.app.bot.BotMatchDiagnostics.recoverFrozenApps(appContext) }
                             LanLinkForegroundService.stop(appContext)
                         } else {
                             setState(State.ERROR, "Some interrupted Prime settings still need restore")
@@ -554,7 +557,7 @@ object GodModeManager {
         prefs().getBoolean(KEY_RESTORE_PENDING, false) || prefs().getInt("prime_restore_cpu_mode", 0) in 1..4
 
     private fun canRestoreWhileIdle() = hasPendingRestore() && !AppState.isGodModeActive.get() &&
-        !AppState.isRunning.get() && !PrimeGameplayTracker.isMatchProtected() &&
+        !AppState.isRunning.get() && !BotMode.active && !PrimeGameplayTracker.isMatchProtected() &&
         !activationRequested.get() && !deactivationRequested.get()
 
     internal fun onAdbPairingRejected(port: Int) {
@@ -634,7 +637,7 @@ object GodModeManager {
             }
             updateSetupSnapshot(primeServerAlive = alive)
             syncIdleStateFromSetup()
-            if (alive) WifiMatchSupport.recoverFrozenApps(appContext)
+            if (alive) com.peerlink.app.bot.BotMatchDiagnostics.recoverFrozenApps(appContext)
         }
     }
 
@@ -1187,7 +1190,7 @@ object GodModeManager {
     internal fun clearWifiRam(): PrimeExecResult {
         if (!wifiSweep.compareAndSet(false, true)) return PrimeExecResult("Already clearing RAM.", -1, false)
         return try {
-            if (AppState.isRunning.get() || PrimeGameplayTracker.isMatchProtected() ||
+            if (BotMode.active || AppState.isRunning.get() || PrimeGameplayTracker.isMatchProtected() ||
                 AppState.sessionPhase.get() !in setOf(com.peerlink.app.core.PeerSessionPhase.IDLE,
                     com.peerlink.app.core.PeerSessionPhase.ERROR)) {
                 return PrimeExecResult("Use Clear RAM before connecting.", -1, false)
@@ -1199,6 +1202,9 @@ object GodModeManager {
             wifiSweep.set(false)
         }
     }
+
+    internal fun runRoomMemoryGuard(command: String): PrimeExecResult =
+        runLoggedShell(command, 15_000, "Reclaim eligible cached apps for the bot room")
 
     internal fun runRoomAppHold(command: String): PrimeExecResult =
         executePrimeShellChecked(command, 12_000, quiet = true)
@@ -1225,7 +1231,9 @@ object GodModeManager {
     }
 
     internal fun trySystemReclaim(): PrimeExecResult {
-        if (AppState.isRunning.get() || PrimeGameplayTracker.isMatchProtected()) {
+        val room = PlayRoomController.state.value
+        if (AppState.isRunning.get() || BotMode.active || PrimeGameplayTracker.isMatchProtected() ||
+            (room != RoomState.Idle && room !is RoomState.Failed && room !is RoomState.FilesNeeded)) {
             return PrimeExecResult("End the current session before trying system reclaim.", -1, false)
         }
         if (!systemReclaimRunning.compareAndSet(false, true))

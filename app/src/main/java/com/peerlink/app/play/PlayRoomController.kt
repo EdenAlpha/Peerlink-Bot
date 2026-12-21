@@ -19,7 +19,7 @@ import com.peerlink.app.bot.BotMode
 import com.peerlink.app.bot.EngineHost
 import com.peerlink.app.bot.PeerSlot
 import com.peerlink.app.core.AppState
-import com.peerlink.app.godmode.OffscreenRoomProtection
+import com.peerlink.app.godmode.BotRoomProtection
 import com.peerlink.app.godmode.GodModeManager
 import com.peerlink.app.godmode.PrimeClient
 import com.peerlink.app.service.PeerBotService
@@ -197,9 +197,9 @@ object PlayRoomController {
                 val eligible = ready?.canUseRoomDisplay(active) == true
                 AppState.appendFileOnly("[BOT-PRIORITY] sdk=${android.os.Build.VERSION.SDK_INT} " +
                     "roomPrime=$roomPrime globalPrime=$active clearRam=$cleanup eligible=$eligible " +
-                    "automatic=${eligible && OffscreenRoomProtection.canStartInBackground}")
+                    "automatic=${eligible && BotRoomProtection.canStartInBackground}")
                 if (ready != null && eligible) {
-                    OffscreenRoomProtection.startForRoom(ctx, ready.number)
+                    BotRoomProtection.startForRoom(ctx, ready.number)
                 }
             } catch (missing: com.peerlink.app.bot.GameResourcePacks.MissingResources) {
                 _state.value = RoomState.FilesNeeded(missing.missingFiles, missing.missingBytes, missing.totalFiles, cleanup)
@@ -227,7 +227,7 @@ object PlayRoomController {
     /** Called by the wiring when room creation failed. */
     fun onRoomFailed(reason: String) {
         _state.value = RoomState.Failed(reason)
-        OffscreenRoomProtection.stop()
+        BotRoomProtection.stop()
         BotMatchDiagnostics.stopMemoryGuard()
     }
 
@@ -272,7 +272,7 @@ object PlayRoomController {
         if (_state.value is RoomState.Creating || _state.value is RoomState.Ending) return
         val ctx = appContext ?: return
         _state.value = RoomState.Ending
-        OffscreenRoomProtection.stop()
+        BotRoomProtection.stop()
         BotMatchDiagnostics.stopMemoryGuard()
         io.launch {
             try {

@@ -5,6 +5,8 @@ import com.peerlink.app.godmode.WifiMatchSupport
 import com.peerlink.app.godmode.OffscreenRoomProtection
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -46,6 +48,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import com.peerlink.app.BuildConfig
+import com.peerlink.app.bot.BotRendering
+import com.peerlink.app.bot.MatchWork
+import com.peerlink.app.bot.BotHeapRecording
 import com.peerlink.app.R
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -78,6 +84,12 @@ import com.peerlink.app.godmode.PrimeGraphicsMode
 import com.peerlink.app.godmode.PrimeLinkState
 import com.peerlink.app.godmode.PrimeClient
 import com.peerlink.app.godmode.PrimeMemoryAggression
+import com.peerlink.app.bot.BotRoomService
+import com.peerlink.app.bot.BotMode
+import com.peerlink.app.bot.BotPacketCounts
+import com.peerlink.app.bot.PeerSlot
+import com.peerlink.app.play.PlayRoomController
+import com.peerlink.app.service.CallMonitorService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -163,6 +175,8 @@ fun PeerLinkScreen(
     var sessionError by remember { mutableStateOf(AppState.sessionError.get()) }
     var tunneled by remember { mutableStateOf(AppState.tunneled.get()) }
     var passed by remember { mutableStateOf(AppState.passedThrough.get()) }
+    var botSession by remember { mutableStateOf(BotMode.active) }
+    var botTraffic by remember { mutableStateOf(PeerSlot.gameTraffic()) }
     var since by remember { mutableStateOf(0L) }
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentActions by rememberUpdatedState(actions)
@@ -173,6 +187,8 @@ fun PeerLinkScreen(
                 since = AppState.sessionStartedElapsedMs.get()
                 tunneled = AppState.tunneled.get()
                 passed = AppState.passedThrough.get()
+                botSession = BotMode.active
+                botTraffic = PeerSlot.gameTraffic()
                 sessionPhase = AppState.sessionPhase.get()
                 sessionError = AppState.sessionError.get()
                 delay(500L)
@@ -181,6 +197,7 @@ fun PeerLinkScreen(
     }
 
     LaunchedEffect(Unit) {
+        PlayRoomController.attach(BotRoomService, ctx)
         currentActions.startDiscovery()
     }
 
@@ -255,6 +272,16 @@ fun PeerLinkScreen(
     ).show()
 
     val pager = rememberPagerState(pageCount = { 3 })
+    val savedData = if (BuildConfig.DEBUG) {
+        LaunchedEffect(ctx) { BotDataSelection.load(ctx) }
+        BotDataSelection.state.collectAsStateWithLifecycle().value
+    } else BotDataState()
+    val dataPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (BuildConfig.DEBUG && uri != null) BotDataSelection.import(ctx, uri)
+    }
+    val matchFilesPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (BuildConfig.UPDATED_ENGINE_ROOM_LAB && uri != null) BotDataSelection.importMatchFiles(ctx, uri)
+    }
     BackHandler(adminOpen) { adminOpen = false }
     BackHandler(showGeneralSettings) { showGeneralSettings = false }
 
@@ -282,13 +309,13 @@ fun PeerLinkScreen(
             HorizontalPager(state = pager, modifier = Modifier.weight(1f)) { page ->
                 if (page == 0) MainPage(
                     name, { name = it; actions.saveName(it) },
-                    connected, sessionPhase, sessionError, peers, discovery, tunneled, passed, since, primeActive, primeReady,
+                    connected, sessionPhase, sessionError, peers, discovery, tunneled, passed, since, primeActive, primeReady, botSession, botTraffic,
                     onTapPeer = { p ->
                         if (!connected && (sessionPhase == PeerSessionPhase.IDLE || sessionPhase == PeerSessionPhase.ERROR)) {
                             actions.connectToPeer(p)
                         }
                     },
-                    onDisconnect = actions.disconnect,
+                    onDisconnect = { if (botSession) PlayRoomController.endSession() else actions.disconnect() },
                     onRetryDiscovery = actions.startDiscovery,
                     onToolToggle = { key, want ->
                         if (!primeReady) { primeToast(); false }
@@ -308,9 +335,19 @@ fun PeerLinkScreen(
                     ctx = ctx
                 ) else Column(Modifier.fillMaxSize()) {
                     header()
-                    if (page == 1) CoinPage() else PlayPeerLinkPage {
-                        uiScope.launch { pager.animateScrollToPage(0) }
-                    }
+                    if (page == 1) CoinPage() else PlayPeerLinkPage(
+                    ctx = ctx,
+                    primeReady = primeReady,
+                    primeActive = primeActive,
+                    botSession = botSession,
+                    traffic = botTraffic,
+                    onExportLogs = actions.exportMatchLogs,
+                    data = savedData,
+                    onChooseUpdate = { dataPicker.launch(arrayOf("*/*")) },
+                    onChooseMatchFiles = { matchFilesPicker.launch(arrayOf("application/zip", "application/octet-stream")) },
+                    onUseInstalled = { BotDataSelection.useInstalled(ctx) },
+                    onOpenPrime = actions.onSetupPrimeMode,
+                )
                 }
             }
             MatchNavigation(pager.currentPage) { page -> uiScope.launch { pager.animateScrollToPage(page) } }
@@ -351,6 +388,7 @@ private fun MainPage(
     peers: List<PeerInfo>, discovery: DiscoveryUiState,
     tunneled: Long, passed: Long,
     since: Long, primeActive: Boolean, primeReady: Boolean,
+    botSession: Boolean, botTraffic: BotPacketCounts,
     onTapPeer: (PeerInfo) -> Unit, onDisconnect: () -> Unit,
     onRetryDiscovery: () -> Unit, onPrime: () -> Unit, header: @Composable () -> Unit,
     onToolToggle: (String, Boolean) -> Boolean, callBlockOn: Boolean,
@@ -369,7 +407,7 @@ private fun MainPage(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item(key = "connection") {
-            ConnectionCore(connected, sessionPhase, sessionError, since, openGame, header)
+            ConnectionCore(connected, sessionPhase, sessionError, since, openGame, header, botSession)
             if (!connected && !connectionPending) Column(Modifier.padding(horizontal = 22.dp)) { NameRow(name, onName) }
             if (connected && primeActive && displayStatus.isNotBlank()) {
                 Text(displayStatus, color = PL.muted, fontSize = 13.sp,
@@ -378,7 +416,7 @@ private fun MainPage(
         }
         if (connected) {
             item(key = "traffic") {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+                if (botSession) BotTrafficCard(botTraffic) else Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     StatCard(Modifier.weight(1f), "Game packets", tunneled, PL.green)
                     StatCard(Modifier.weight(1f), "Other packets", passed, PL.gold)
@@ -510,7 +548,7 @@ private fun DisconnectCard(peerName: String, onDisconnect: () -> Unit) {
 @Composable private fun ConnectionCore(
     connected: Boolean, phase: PeerSessionPhase, error: String?,
     since: Long,
-    onOpenGame: () -> Unit, header: @Composable () -> Unit,
+    onOpenGame: () -> Unit, header: @Composable () -> Unit, botSession: Boolean,
 ) {
     val owner = LocalLifecycleOwner.current
     var elapsed by remember { mutableStateOf("00:00") }
@@ -524,7 +562,7 @@ private fun DisconnectCard(peerName: String, onDisconnect: () -> Unit) {
             elapsed = "00:00"
         }
     }
-    val title = when (phase) {
+    val title = if (botSession && connected) "BOT\nROOM" else when (phase) {
         PeerSessionPhase.IDLE -> "LOCAL\nMATCH"
         PeerSessionPhase.PAIRING -> "PAIRING"
         PeerSessionPhase.STARTING_TUNNEL -> "SETTING UP"
@@ -537,7 +575,7 @@ private fun DisconnectCard(peerName: String, onDisconnect: () -> Unit) {
     val message = when (phase) {
         PeerSessionPhase.ERROR -> error?.takeIf { it.isNotBlank() } ?: "Check both phones are on the same Wi-Fi or hotspot and try again."
         PeerSessionPhase.STARTING_TUNNEL -> "Allow the VPN request on both phones."
-        PeerSessionPhase.ACTIVE -> "Start a friend match in eFootball on both phones."
+        PeerSessionPhase.ACTIVE -> if (botSession) "Open Play PeerLink for your room number." else "Start a friend match in eFootball on both phones."
         else -> null
     }
     if (message != null) Text(message, color = if (phase == PeerSessionPhase.ERROR) PL.red else PL.inkSoft,
@@ -1077,6 +1115,16 @@ private fun SettingsPage(
     var recordPackets by remember(ctx) { mutableStateOf(roomPrefs.getBoolean(WifiMatchSupport.CAPTURE, false)) }
     val sustainedKey = com.peerlink.app.godmode.RoomDisplayActivity.SUSTAINED_MATCH_PREF
     var sustainedMatch by remember(ctx) { mutableStateOf(roomPrefs.getBoolean(sustainedKey, false)) }
+    var skipBotPitch by remember { mutableStateOf(BotRendering.skipPitch(ctx)) }
+    var reducedMatchWork by remember(ctx) { mutableStateOf(MatchWork.reduced(ctx)) }
+    val showSingleWorker = remember(ctx) { MatchWork.singleAvailable(ctx) }
+    var lightGraphics by remember(ctx) { mutableStateOf(MatchWork.lightGraphics(ctx)) }
+    var efficient by remember(ctx) { mutableStateOf(MatchWork.efficient(ctx)) }
+    var frameRest by remember(ctx) { mutableStateOf(MatchWork.frameRest(ctx)) }
+    var singleWorker by remember(ctx) { mutableStateOf(MatchWork.single(ctx)) }
+    var balanceWorkers by remember(ctx) { mutableStateOf(MatchWork.balance(ctx)) }
+    var extraSetupTime by remember(ctx) { mutableStateOf(MatchWork.extraSetupTime(ctx)) }
+    var trimBotMedia by remember(ctx) { mutableStateOf(MatchWork.trimMedia(ctx)) }
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(owner) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -1142,13 +1190,80 @@ private fun SettingsPage(
                     wifiDisplay = it
                     roomPrefs.edit().putBoolean(OffscreenRoomProtection.ENABLED, it).apply()
                 }
-                if (sustainedMatchSupported && wifiDisplay) {
-                    HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 66.dp))
-                    MatchSetting(Icons.Rounded.Speed, "Sustained match performance",
-                        "Ask Android to balance speed and heat during your next match.", sustainedMatch) {
-                        sustainedMatch = it
-                        roomPrefs.edit().putBoolean(sustainedKey, it).apply()
+                HorizontalDivider(color = PL.line)
+                if (com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB) {
+                    PrimeSwitchRow(
+                        "Extra team setup time",
+                        "Leave off for a quick start. Turn on to allow up to 95 seconds for lineup changes.",
+                        extraSetupTime,
+                    ) {
+                        extraSetupTime = it
+                        MatchWork.setExtraSetupTime(ctx, it)
                     }
+                    HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
+                    PrimeSwitchRow("Reduce match CPU use", "Group timing logs and check background apps less often when stable. Prime may take longer to spot a new app. Applies from the next room.", reducedMatchWork) {
+                        reducedMatchWork = it
+                        MatchWork.setReduced(ctx, it)
+                    }
+                    HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
+                    if (showSingleWorker) {
+                        PrimeSwitchRow("Rest between updates", "Let the bot sleep closer to its next update. It switches back if it wakes late repeatedly. Applies from the next room.", frameRest) {
+                            frameRest = it
+                            MatchWork.setFrameRest(ctx, it)
+                        }
+                        HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
+                        if (android.os.Build.VERSION.SDK_INT >= 35) {
+                            PrimeSwitchRow(
+                                "Prefer lower power during play",
+                                "Experimental. On supported phones the bot asks Android to save power while updates are on time. Starts next room.",
+                                efficient,
+                            ) {
+                                efficient = it
+                                MatchWork.setEfficient(ctx, it)
+                            }
+                            HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
+                        }
+                        if (singleWorker && skipBotPitch) {
+                            PrimeSwitchRow("Lighter bot graphics", "Use fewer graphics threads while the bot plays. This keeps match videos running on the normal clock. Applies to the next room.", lightGraphics) {
+                                lightGraphics = it
+                                MatchWork.setLightGraphics(ctx, it)
+                            }
+                            HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
+                        }
+                        PrimeSwitchRow("One match worker", "Experimental. Start the bot with one worker for match calculations. Heavy plays may take longer. Replaces worker balancing and the media test. Close the room and start a new one to apply.", singleWorker) {
+                            singleWorker = it
+                            MatchWork.setSingle(ctx, it)
+                        }
+                        HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
+                    }
+                    if (!singleWorker) {
+                        PrimeSwitchRow("Trim bot audio and video", "Experimental. Compare CPU use with and without lighter media processing during play. Applies from the next room.", trimBotMedia) {
+                            trimBotMedia = it
+                            MatchWork.setTrimMedia(ctx, it)
+                        }
+                        HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
+                        PrimeSwitchRow("Balance bot workers", "Experimental. When play falls behind, try matching eight workers to the match thread’s priority. Reverts if timing fails to improve.", balanceWorkers) {
+                            balanceWorkers = it
+                            MatchWork.setBalance(ctx, it)
+                        }
+                        if (trimBotMedia && balanceWorkers) {
+                            Text("Worker balancing can start once PeerLink switches the media settings back after an unsuccessful test.", color = PL.muted, fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp))
+                        }
+                        HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
+                    }
+                    if (sustainedMatchSupported) {
+                        PrimeSwitchRow("Sustained match performance", "Let Android balance speed and heat while the Prime room display is active. Applies from the next room.", sustainedMatch) {
+                            sustainedMatch = it
+                            roomPrefs.edit().putBoolean(sustainedKey, it).apply()
+                        }
+                        HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
+                    }
+                    PrimeSwitchRow("Skip bot pitch drawing", "Skip drawing the bot’s hidden pitch during play. Applies to the next match.", skipBotPitch) {
+                        skipBotPitch = it
+                        BotRendering.setSkipPitch(ctx, it)
+                    }
+                    HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 62.dp))
                 }
                 HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 34.dp))
                 MatchSetting(Icons.Rounded.Description, "Detailed packet recording",
@@ -1552,10 +1667,10 @@ fun PrimeSetupScreen(
     val activationBusy = state == GodModeManager.State.CONNECTING || state == GodModeManager.State.BOOTSTRAPPING
     val isBusy = pairingBusy || activationBusy
     var master by remember { mutableStateOf(GodModeManager.isApexMasterEnabled()) }
+    var detailedRoomRecording by remember { mutableStateOf(BotHeapRecording.enabledForRooms(ctx)) }
     var instantVault by remember { mutableStateOf(GodModeManager.isInstantVaultEnabled()) }
     var memoryAggression by remember { mutableStateOf(GodModeManager.getMemoryAggression()) }
-    var quietApps by remember { mutableStateOf(WifiMatchSupport.quietSelected(ctx)) }
-    var matchInternetHold by remember { mutableStateOf(WifiMatchSupport.internetSelected(ctx)) }
+    var matchInternetHold by remember { mutableStateOf(GodModeManager.isMatchInternetHoldEnabled()) }
     var graphicsMode by remember { mutableStateOf(GodModeManager.getGraphicsMode()) }
     var renderScale by remember { mutableStateOf(GodModeManager.getRenderScale()) }
     var targetFps by remember { mutableIntStateOf(GodModeManager.getTargetFps()) }
@@ -1847,7 +1962,7 @@ fun PrimeSetupScreen(
                         Icons.Rounded.Tune, Modifier.testTag("prime-system-reclaim"),
                         enabled = snap.primeServerAlive && !readingRam && !reclaimingSystem && !gameplay.matchActive,
                     ) { checkRam(true) }
-                    Text("Use before connecting to measure how much RAM Android can reclaim from system processes.", fontSize = 12.sp, color = PL.muted)
+                    Text("Use before a room to measure how much RAM Android can reclaim from system processes.", fontSize = 12.sp, color = PL.muted)
                     if (!snap.primeServerAlive) Text("Start the Prime engine to check RAM use.", fontSize = 12.sp, color = PL.muted)
                     if (ramReportError.isNotBlank()) Text(ramReportError, fontSize = 12.sp, color = PL.red)
                     if (systemReclaim.isNotBlank()) {
@@ -1861,16 +1976,16 @@ fun PrimeSetupScreen(
                         }
                     }
                     Spacer(Modifier.height(11.dp))
-                    PrimeSwitchRow("Pause background apps",
-                        "Temporarily pause eligible background apps during a Wi-Fi match. Notifications may be delayed. Applies on the next connection.", quietApps) {
-                        quietApps = it
-                        WifiMatchSupport.setQuiet(ctx, it)
+                    if (BuildConfig.DEBUG) {
+                        PrimeSwitchRow("Detailed room recording", "Save packet contents and CPU traces for the next room. Clear RAM and create room also records allocations.", detailedRoomRecording) {
+                            detailedRoomRecording = it
+                            BotHeapRecording.setEnabledForRooms(ctx, it)
+                        }
                     }
                     if (android.os.Build.VERSION.SDK_INT >= 33) {
-                        PrimeSwitchRow("Match-only internet",
-                            "Restrict other apps’ internet access during live Wi-Fi play. This can interrupt downloads and calls. Applies on the next connection.", matchInternetHold) {
+                        PrimeSwitchRow("Match-only internet", "Pause other apps’ internet after the bot confirms Ready in team setup.", matchInternetHold) {
                             matchInternetHold = it
-                            WifiMatchSupport.setInternet(ctx, it)
+                            GodModeManager.setMatchInternetHoldEnabled(it)
                         }
                     }
                     if (capabilities.processFreeze) {

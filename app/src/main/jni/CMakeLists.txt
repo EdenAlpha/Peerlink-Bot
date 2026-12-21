@@ -40,10 +40,43 @@ else ()
 endif ()
 
 add_library(peerlinkbackend SHARED
-        peerlink_backend.cpp)
+        peerlink_backend.cpp
+        ferry_send.cpp
+        engine_host.cpp
+        bot_workers.cpp
+        bot_media.cpp
+        game/squad_input.c
+        game/database_input.c
+        game/online_inputs.c
+        game/match_context.c
+        game/room_rules.c
+        game/participants.c
+        game/preview_proceed.c
+        game/preview_host.cpp
+        game/halftime_handoff_lab.cpp
+        game/executable_patch.cpp
+        game/network_startup_diagnostics.cpp
+        game/match_lifecycle_diagnostics.cpp
+        game/match_stop_diagnostics.cpp
+        game/match_state_diagnostics.cpp
+        game/restart_diagnostics.cpp
+        game/match_frame_hooks.cpp
+        game/game_work_timing.cpp
+        game/diagnostic_journal.cpp
+        game/network_socket_diagnostics.cpp
+        game/null_ui_guard.cpp)
 
 target_link_libraries(peerlinkbackend c++_shared log android dl)
-# Use the same native packet optimizations in debug and release builds.
+
+if (PEERLINK_ENGINE_LAB)
+    target_compile_definitions(peerlinkbackend PRIVATE "$<$<CONFIG:Debug>:PEERLINK_ENGINE_LAB=1>")
+    if (PEERLINK_NATURAL_HALFTIME_TEST)
+        target_compile_definitions(peerlinkbackend PRIVATE "$<$<CONFIG:Debug>:PEERLINK_NATURAL_HALFTIME_TEST=1>")
+    endif()
+endif()
+
+# The diagnostic APK needs run-as and symbols. Optimize PeerLink's native
+# match host and observers as well as its packet transport in this build.
 target_compile_options(peerlinkbackend PRIVATE -O2)
 
 add_executable(libpeerlinkstarter.so
@@ -59,4 +92,29 @@ target_link_libraries(libpeerlinkstarter.so log android)
 if (NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
     add_custom_command(TARGET libpeerlinkstarter.so POST_BUILD
             COMMAND ${CMAKE_STRIP} --remove-section=.comment "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}/libpeerlinkstarter.so")
+endif ()
+
+# ---------------------------------------------------------------------------
+# engine_probe -- first stone of the engine bridge.
+#
+# Built as an executable that happens to be named .so, exactly like the
+# starter above, so it ships in the same nativeLibraryDir and is reachable by
+# the shell-uid helper with no extra plumbing.
+#
+# It locates the installed game's libUE4.so, reports its size and SHA-256
+# (so we always anchor to the build actually on the phone), stages a copy the
+# bot owns, and then attempts to load it inside a forked child so that a
+# crash during the engine's ~11,900 registration functions is reported as a
+# signal rather than killing the probe.
+#
+# Needs "dl" for dlopen/dlsym/dlerror.
+# ---------------------------------------------------------------------------
+add_executable(libpeerlinkengine.so
+        engine_probe.cpp)
+
+target_link_libraries(libpeerlinkengine.so c++_shared log dl)
+
+if (NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+    add_custom_command(TARGET libpeerlinkengine.so POST_BUILD
+            COMMAND ${CMAKE_STRIP} --remove-section=.comment "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}/libpeerlinkengine.so")
 endif ()

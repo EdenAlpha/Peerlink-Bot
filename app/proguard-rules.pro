@@ -77,11 +77,6 @@
     public static void main(java.lang.String[]);
 }
 
-# Recovery entry point invoked by the independent match watchdog.
--keep class com.peerlink.app.godmode.PrimeMatchNetwork {
-    public static void main(java.lang.String[]);
-}
-
 # Fallback entry point on PrimeServer itself — also called by app_process
 # in some code paths. Keep the full class and main() method.
 -keep class com.peerlink.app.godmode.PrimeServer {
@@ -150,6 +145,13 @@
 # ══════════════════════════════════════════════════════════
 
 -keep class com.peerlink.app.tunnel.NativePeerLinkBackend { *; }
+-keep class com.peerlink.app.bot.EngineHost { *; }
+-keep class com.peerlink.app.bot.EngineRuntime { *; }
+-keep class com.peerlink.app.bot.BotPerformanceHints { native <methods>; }
+-keep class com.peerlink.app.bot.FerrySocket { native <methods>; }
+-keep class com.peerlink.app.bot.SoftwareGamepadEvents { *; }
+-keep class com.peerlink.app.bot.GameAndroidRuntime { public *; }
+-keep class com.peerlink.app.bot.FrameworkActivityCalls { *; }
 
 
 # ══════════════════════════════════════════════════════════

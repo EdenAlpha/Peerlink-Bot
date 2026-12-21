@@ -1,4 +1,6 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.gradle.api.tasks.compile.JavaCompile
+import org.gradle.api.tasks.JavaExec
 
 // app/build.gradle.kts — PeerLink
 plugins {
@@ -8,9 +10,15 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// The preview channel upgrades existing Preview installs. Both channels ship Wi-Fi only.
-val wifiPreview = providers.gradleProperty("wifiPreview").orNull == "true" ||
-    providers.gradleProperty("alternateEngineTestId").orNull == "true"
+val engineHostTestBuild = providers.gradleProperty("engineHostTestBuild").orNull == "true"
+val alternateEngineTestId = providers.gradleProperty("alternateEngineTestId").orNull == "true"
+val naturalHalftimeTest = providers.gradleProperty("naturalHalftimeTest").orNull == "true"
+require(!alternateEngineTestId || engineHostTestBuild) {
+    "alternateEngineTestId requires the isolated engineHostTestBuild"
+}
+require(!naturalHalftimeTest || engineHostTestBuild) {
+    "naturalHalftimeTest requires the isolated engineHostTestBuild"
+}
 
 android {
     namespace = "com.peerlink.app"
@@ -18,14 +26,16 @@ android {
     ndkVersion = "27.0.12077973"
 
     defaultConfig {
-        applicationId = if (wifiPreview) "com.peerlink.app.preview.enginetest" else "com.peerlink.app"
+        applicationId = "com.peerlink.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 155
-        versionName = if (wifiPreview) "5.0.107-preview.52" else "5.0.107"
+        versionCode = 156
+        versionName = "5.0.108"
+        buildConfigField("boolean", "UPDATED_ENGINE_ROOM_LAB", "false")
+        buildConfigField("boolean", "NATURAL_HALFTIME_TEST", "false")
         buildConfigField("String", "SOURCE_COMMIT", "\"${providers.environmentVariable("GITHUB_SHA").orElse("local").get()}\"")
         // User-facing name, kept separate from applicationId so existing installs keep their data.
-        resValue("string", "app_displayed_name", if (wifiPreview) "PeerLink Preview" else "PeerLink")
+        resValue("string", "app_displayed_name", "PeerLink")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // arm64 only: the shipped APK carries one .so per ABI (the OCR
         // pipeline alone is ~40 MB across four ABIs). Phones from the last
@@ -34,6 +44,10 @@ android {
         externalNativeBuild {
             cmake {
                 arguments += "-DANDROID_STL=c++_shared"
+                if (engineHostTestBuild) {
+                    arguments += "-DPEERLINK_ENGINE_LAB=ON"
+                }
+                arguments += "-DPEERLINK_NATURAL_HALFTIME_TEST=${if (naturalHalftimeTest) "ON" else "OFF"}"
             }
         }
         ndk {
@@ -57,10 +71,17 @@ android {
         }
         debug {
             isDebuggable = true
+            if (engineHostTestBuild) {
+                buildConfigField("boolean", "UPDATED_ENGINE_ROOM_LAB", "true")
+                buildConfigField("boolean", "NATURAL_HALFTIME_TEST", naturalHalftimeTest.toString())
+                applicationIdSuffix = if (alternateEngineTestId) ".preview.enginetest" else ".enginetest"
+                versionNameSuffix = if (alternateEngineTestId) "-preview.53" else "-engine-test"
+                resValue("string", "app_displayed_name", if (alternateEngineTestId) "PeerLink Preview" else "PeerLink Test")
+            }
         }
     }
 
-    if (wifiPreview) {
+    if (engineHostTestBuild) {
         signingConfigs.getByName("debug").storeFile =
             file("${System.getProperty("user.home")}/.android/peerlink-engine-test.keystore")
     }
@@ -75,8 +96,7 @@ android {
         buildConfig = true
     }
 
-    // Do not ship engine assets, the dynamic bridge, or bot recording profiles.
-    androidResources.ignoreAssetsPattern = "game-host:bot-scheduler.pbtxt:bot-cpu-wait.pbtxt:prime-room-cpu.sh:game-crash-excerpt.sh"
+    sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("engineBridge/assets"))
 
     externalNativeBuild {
         cmake {
@@ -94,6 +114,41 @@ android {
         }
     }
 }
+
+// The bridge extends the INSTALLED game's Activity. Compile-only API signatures
+// must never enter the APK's main dex (or replace any original game class).
+val bridgeClasses = layout.buildDirectory.dir("engineBridge/classes")
+val bridgeJar = tasks.register<Jar>("gameHostBridgeJar") {
+    dependsOn("compileGameHostBridge")
+    from(bridgeClasses) {
+        include("com/peerlink/engine/**", "com/epicgames/ue4/MessageBox01.class",
+            "jp/konami/android/common/GameController.class")
+    }
+    archiveFileName.set("game-host-bridge.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("engineBridge"))
+}
+tasks.register<JavaCompile>("compileGameHostBridge") {
+    source(fileTree("src/main/engine-bridge"), fileTree("src/main/engine-bridge-api"))
+    classpath = files(android.bootClasspath)
+    destinationDirectory.set(bridgeClasses)
+    sourceCompatibility = "17"
+    targetCompatibility = "17"
+}
+val dexGameHostBridge = tasks.register<JavaExec>("dexGameHostBridge") {
+    dependsOn(bridgeJar)
+    val destination = layout.buildDirectory.file("engineBridge/assets/game-host/bridge.zip")
+    inputs.file(bridgeJar.flatMap { it.archiveFile })
+    outputs.file(destination)
+    classpath = files("${android.sdkDirectory}/build-tools/35.0.0/lib/d8.jar")
+    mainClass.set("com.android.tools.r8.D8")
+    doFirst {
+        destination.get().asFile.parentFile.mkdirs()
+        args = listOf("--min-api", "26", "--lib", android.bootClasspath.first().absolutePath,
+            "--output", destination.get().asFile.absolutePath,
+            bridgeJar.get().archiveFile.get().asFile.absolutePath)
+    }
+}
+tasks.named("preBuild").configure { dependsOn(dexGameHostBridge) }
 
 // Modern compiler config. `kotlinOptions {}` is an ERROR in Kotlin 2.3 — this is the replacement.
 // The global opt-ins save annotating every file; M3 Expressive lives behind
@@ -115,6 +170,10 @@ kotlin {
 }
 
 dependencies {
+    // The original native app initializes Play Asset Delivery even when the
+    // installed game's data is already staged. Its real Android services must
+    // be declared by the matching public SDK before that initialization runs.
+    implementation("com.google.android.play:asset-delivery:2.3.0")
     // ── AndroidX core ──
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.appcompat:appcompat:1.7.0")

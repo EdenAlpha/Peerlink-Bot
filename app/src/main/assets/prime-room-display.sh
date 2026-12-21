@@ -39,7 +39,9 @@ score() {
 }
 
 case "$mode" in
-  start)
+  start|bot-start)
+    activity=RoomDisplayActivity
+    if [ "$mode" = bot-start ]; then activity=BotRoomDisplayActivity; fi
     apk=$1
     task=$2
     if [ ! -r "$apk" ]; then
@@ -70,7 +72,7 @@ case "$mode" in
     fi
     launch_status=0
     timeout 4 am start -W --user "$user" --display "$display" -f 0x18000000 \
-        -n "$peer/com.peerlink.app.godmode.RoomDisplayActivity" --es room_token "$token" > "$work/launch.log" 2>&1 || launch_status=$?
+        -n "$peer/com.peerlink.app.godmode.$activity" --es room_token "$token" > "$work/launch.log" 2>&1 || launch_status=$?
     # Zero selects the Android 15 path, which leaves the current task focused.
     if [ "$task" != 0 ]; then
       timeout 2 am task focus "$task" >/dev/null 2>&1 || echo 'Could not restore the main PeerLink task.'
@@ -82,6 +84,19 @@ case "$mode" in
     fi
     printf 'DISPLAY_ID=%s\n' "$display"
     trap - EXIT
+    ;;
+  bot-sample)
+    bot_pid=$1
+    case "$bot_pid" in ''|*[!0-9]*) exit 2 ;; esac
+    helper_alive || exit 1
+    display=$(display_id) || exit 1
+    [ -f "$work/lease" ] && [ ! -f "$work/display-stop" ] && touch -c "$work/lease" || exit 1
+    memory=$(awk '/^MemAvailable:|^SwapFree:/ { printf "%s%.0fMiB ", $1, $2/1024 }' /proc/meminfo)
+    game_pid=$(pidof "$game" 2>/dev/null)
+    case "$game_pid" in ''|*[!0-9]*) game_pid=0 ;; esac
+    printf 'DISPLAY_SAMPLE display=%s botPid=%s botAdj=%s gamePid=%s gameAdj=%s %s\n' \
+      "$display" "$bot_pid" "$(score "$bot_pid" "$peer:botengine")" \
+      "$game_pid" "$(score "$game_pid" "$game")" "$memory"
     ;;
   sample)
     peer_pid=$1
