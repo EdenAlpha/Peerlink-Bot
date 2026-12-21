@@ -37,19 +37,19 @@ constexpr RhiProfile kRhi1111{
     0x39d2520, 0x39d1f34, 0x4415ac8, 0x1900,
 };
 constexpr RhiProfile kRhi1120{
-    0x4abd3ac, 0x4aba3e4, 0x4ab83a0, 0x4ab87d8, 0x964db78,
-    0xa2cbf38, 0x9d22930, 0x9d22928,
-    0x9c82908, 0x9c82bb8, 0x9c82bc0, 0x9c82928,
-    0x8e56750, 0x4ab8700, 0x5584458, 0x300d8b8,
-    0x3aca6e0, 0x3acae84, 0x3acc1d8, 0x6099794,
-    0x3ace004, 0x3acda18, 0x456bc08, 0x1910,
+    0x4abf55c, 0x4abc594, 0x4aba550, 0x4aba988, 0x964ff98,
+    0xa2ce338, 0x9d24d30, 0x9d24d28,
+    0x9c84d28, 0x9c84fd8, 0x9c84fe0, 0x9c84d48,
+    0x8e58a30, 0x4aba8b0, 0x5586608, 0x300e910,
+    0x3ac90dc, 0x3ac9880, 0x3acabd4, 0x609b944,
+    0x3acca00, 0x3acc414, 0x456a430, 0x1910,
 };
 // This is a different global from GUsingNullRHI. The original NullDrv
 // initializer sets it, and render resources require it to remain set.
-constexpr Address kRhiInitializedSlot1120 = 0x9c82c18;
-constexpr Address kAndroidWindowUnlock1120 = 0x28beb30;
-constexpr Address kAndroidWindowReady1120 = 0x9d127fc;
-constexpr Address kAndroidGameThreadId1120 = 0xa264c90;
+constexpr Address kRhiInitializedSlot1120 = 0x9c85038;
+constexpr Address kAndroidWindowUnlock1120 = 0x28bfa70;
+constexpr Address kAndroidWindowReady1120 = 0x9d14bfc;
+constexpr Address kAndroidGameThreadId1120 = 0xa267090;
 const RhiProfile *profile = nullptr;
 Address engine = 0;
 Init original_init = nullptr;
@@ -138,21 +138,21 @@ bool release_updated_android_window() {
         record_error("operation=window_release result=failed code=" + std::to_string(result));
         return false;
     }
-    __android_log_print(ANDROID_LOG_INFO, "PeerlinkEngineHost", "ANDROID_WINDOW_RELEASED version=11.2.0");
+    __android_log_print(ANDROID_LOG_INFO, "PeerlinkEngineHost", "ANDROID_WINDOW_RELEASED version=11.2.1");
     return true;
 }
 
-// On 11.2.0 a deferred render-target update can arrive when either of the
+// On 11.2.1 a deferred render-target update can arrive when either of the
 // two render textures is absent. The native function has already unlinked
 // the pending update by this point. Follow its own bookkeeping cleanup in
 // that case; otherwise execute the displaced ADRP and continue unchanged.
 bool install_updated_mip_guard() {
-    constexpr Address site_offset = 0x614d3c4;
-    constexpr Address cleanup_offset = 0x614d53c;
-    constexpr Address page_offset = 0x9c87000;
+    constexpr Address site_offset = 0x614f574;
+    constexpr Address cleanup_offset = 0x614f6ec;
+    constexpr Address page_offset = 0x9c8a000;
     constexpr uint32_t expected[] = {
         0x91018260, 0xf9002be8, 0x97fffb22, // unlink deferred update
-        0xd001d9c8, 0x9101a3e0, 0x9100e3e2, 0xaa1403e1, 0xf947a108, 0xf9400103,
+        0xf001d9c8, 0x9101a3e0, 0x9100e3e2, 0xaa1403e1, 0xf941b108, 0xf9400103,
     };
     constexpr uint32_t cleanup[] = {0x394163e8, 0x35000248};
     if (std::memcmp(reinterpret_cast<const void *>(engine + site_offset - 12), expected, sizeof(expected)) ||
@@ -212,7 +212,7 @@ bool install_updated_mip_guard() {
         munmap(page, static_cast<size_t>(size));
         return false;
     }
-    __android_log_print(ANDROID_LOG_INFO, "PeerlinkEngineHost", "MIP_GUARD installed=1 version=11.2.0");
+    __android_log_print(ANDROID_LOG_INFO, "PeerlinkEngineHost", "MIP_GUARD installed=1 version=11.2.1");
     return true;
 }
 
@@ -265,21 +265,21 @@ bool install_graphics_guards() {
           branch(rhi.manager_body_second + 20, rhi.name_to_string, true)},
          {manager_load & ~31U, 0xb4000720, 0xf8418c08, 0x9100a3e1, 0xf90053e8,
           branch(rhi.manager_body_second + 20, rhi.name_to_string, true)}, true},
-        // In 11.2.0 a sparse installation can queue a texture upload before
+        // In 11.2.1 a sparse installation can queue a texture upload before
         // its optional graphics resource exists. Release the queued data by
         // following the function's own cleanup path when the texture is null.
         // The single page replacement keeps the non-null path's arguments and
         // the original lock, upload and unlock calls unchanged.
-        {0x557aea0, 14,
-         {0x90023857, 0x9002384a, 0x910013e5, 0x2a1f03e3, 0x52800024, 0x2a1f03e6,
-          0xf9436af7, 0x52800027, 0xf9400402, 0xf94002e8, 0xf9400109, 0xaa0803e0,
-          0xf9429529, 0xf943614a},
-         {0x90023857, 0xf94362ea, 0x910013e5, 0x2a1f03e3, 0x52800024, 0x2a1f03e6,
-          0xf9436af7, 0xf9400402, 0xb4000322, 0xf94002e8, 0xf9400109, 0xaa0803e0,
+        {0x557d050, 14,
+         {0xf0023837, 0xf002382a, 0x910013e5, 0x2a1f03e3, 0x52800024, 0x2a1f03e6,
+          0xf9457af7, 0x52800027, 0xf9400402, 0xf94002e8, 0xf9400109, 0xaa0803e0,
+          0xf9429529, 0xf945714a},
+         {0xf0023837, 0xf94572ea, 0x910013e5, 0x2a1f03e3, 0x52800024, 0x2a1f03e6,
+          0xf9457af7, 0xf9400402, 0xb4000322, 0xf94002e8, 0xf9400109, 0xaa0803e0,
           0xf9429529, 0x52800027}, true, true},
     };
     const size_t patch_count = sizeof(patches) / sizeof(patches[0]);
-    const bool updated = peerlink_engine_version() == PEERLINK_ENGINE_1120;
+    const bool updated = peerlink_engine_version() == PEERLINK_ENGINE_1121;
     constexpr uint32_t resume_actor[] = {0xf9400268, 0xaa1303e0};
     if (*reinterpret_cast<const uint32_t *>(engine + rhi.visual_resource + 0x3c) != visual_load ||
         (skip_missing_mesh_wait &&
@@ -329,7 +329,7 @@ void initialize_null_for_android(Address instance) {
     Address feature = pointer(profile->feature_slot);
     Address mapping = pointer(profile->mapping_slot);
     Address null_flag = pointer(profile->null_flag_slot);
-    const bool updated = peerlink_engine_version() == PEERLINK_ENGINE_1120;
+    const bool updated = peerlink_engine_version() == PEERLINK_ENGINE_1121;
     Address initialized = updated ? pointer(kRhiInitializedSlot1120) : 0;
     bool globals_ready = platform && feature && mapping && null_flag && (!updated || initialized);
     bool restored = set_slot(reinterpret_cast<Address>(call));
@@ -381,7 +381,7 @@ extern "C" bool peerlink_install_null_client_rhi(uintptr_t base, bool missing_ma
     if (engine) return engine == base && skip_missing_mesh_wait == missing_match_resources && installed.load(std::memory_order_acquire);
     const int version = peerlink_engine_version();
     const auto *selected = version == PEERLINK_ENGINE_1111 ? &kRhi1111 :
-        version == PEERLINK_ENGINE_1120 ? &kRhi1120 : nullptr;
+        version == PEERLINK_ENGINE_1121 ? &kRhi1120 : nullptr;
     if (!selected) {
         record_error("operation=engine_version result=unsupported");
         return false;
@@ -420,7 +420,7 @@ extern "C" bool peerlink_null_client_rhi_ready(uintptr_t base) {
     Address feature = pointer(profile->feature_slot);
     Address platform = pointer(profile->platform_slot);
     if (!null_flag || !feature || !platform) return false;
-    if (peerlink_engine_version() == PEERLINK_ENGINE_1120) {
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1121) {
         Address initialized = pointer(kRhiInitializedSlot1120);
         if (!initialized || *reinterpret_cast<uint8_t *>(initialized) != 1) return false;
     }

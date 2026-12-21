@@ -21,20 +21,20 @@ int peerlink_engine_version(void) { return engine_version; }
 // table. Verify actual packet bytes/targets and preserved failures, not mocked
 // success flags. The sparse mapping does not allocate the complete image size.
 int main(int argc, char **argv) {
-    assert(argc == 1 || (argc == 2 && strcmp(argv[1], "1120") == 0));
-    if (argc == 2) engine_version = PEERLINK_ENGINE_1120;
+    assert(argc == 1 || (argc == 2 && strcmp(argv[1], "1121") == 0));
+    if (argc == 2) engine_version = PEERLINK_ENGINE_1121;
     constexpr size_t image_size=0xa000000;
     void *mapping=mmap(nullptr,image_size,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
     assert(mapping!=MAP_FAILED);
     uintptr_t base=reinterpret_cast<uintptr_t>(mapping);
     struct Import { uintptr_t oldOffset, newOffset; const char *name; } imports[] = {
-        {0x99f71b8, 0x9c94e78,"socket"}, {0x99f71d8, 0x9c94e98,"bind"}, {0x99f71e0, 0x9c94ea0,"connect"},
-        {0x99f71f8, 0x9c94eb8,"sendto"}, {0x99f7208, 0x9c94ec8,"getsockname"}, {0x99f7240, 0x9c94f00,"getaddrinfo"},
-        {0x99f7b90, 0x9c95888,"sendmsg"},
+        {0x99f71b8, 0x9c97298,"socket"}, {0x99f71d8, 0x9c972b8,"bind"}, {0x99f71e0, 0x9c972c0,"connect"},
+        {0x99f71f8, 0x9c972d8,"sendto"}, {0x99f7208, 0x9c972e8,"getsockname"}, {0x99f7240, 0x9c97320,"getaddrinfo"},
+        {0x99f7b90, 0x9c97ca8,"sendmsg"},
     };
     const auto addressOf = [base, &imports](size_t index) {
         const auto &entry = imports[index];
-        return base + (engine_version == PEERLINK_ENGINE_1120 ? entry.newOffset : entry.oldOffset);
+        return base + (engine_version == PEERLINK_ENGINE_1121 ? entry.newOffset : entry.oldOffset);
     };
     for (size_t i = 0; i < sizeof(imports) / sizeof(imports[0]); ++i) {
         void *target=dlsym(RTLD_DEFAULT,imports[i].name); assert(target);

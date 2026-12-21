@@ -13,10 +13,10 @@ struct Input {char magic[4];u32 uid;u64 game_id;u32 team_id,sid_size,category_si
 struct String {uptr words[3];};
 _Static_assert(sizeof(struct Input)==32,"live input header");
 
-#define ORIGINAL(old, current) (base + (version == PEERLINK_ENGINE_1120 ? (current) : (old)))
+#define ORIGINAL(old, current) (base + (version == PEERLINK_ENGINE_1121 ? (current) : (old)))
 
 static int supported(int version) {
- return version == PEERLINK_ENGINE_1111 || version == PEERLINK_ENGINE_1120;
+ return version == PEERLINK_ENGINE_1111 || version == PEERLINK_ENGINE_1121;
 }
 
 static int load(const char *path,struct Input *in,unsigned char data[584]){
@@ -39,7 +39,7 @@ static int string_equal(const void *object,const unsigned char *data,usize count
  return n==count&&p&&equal(p,data,n);
 }
 static void release_string(uptr base,int version,struct String *s){
- if(s->words[0]&1)((void(*)(uptr))ORIGINAL(0x2f376d4, 0x2f826e4))(s->words[2]);
+ if(s->words[0]&1)((void(*)(uptr))ORIGINAL(0x2f376d4, 0x2f8367c))(s->words[2]);
 }
 
 __attribute__((visibility("default")))
@@ -47,59 +47,59 @@ long peerlink_live_match_context_input(uptr base,const char *path){
  struct Input in;unsigned char data[584];if(!base||!path||!load(path,&in,data))return -1;
  int version = peerlink_engine_version();
  if (!supported(version)) return -1;
- uptr client=((uptr(*)(void))ORIGINAL(0x7e02524, 0x7fc0f44))();
- uptr services=((uptr(*)(void))ORIGINAL(0x7e0afbc, 0x7fc99b8))();
+ uptr client=((uptr(*)(void))ORIGINAL(0x7e02524, 0x7fc3114))();
+ uptr services=((uptr(*)(void))ORIGINAL(0x7e0afbc, 0x7fcbb88))();
  uptr login=services?*(uptr*)(services+8):0;
- if(!client||*(u32*)(client+0x948)!=in.uid||!login||((u32(*)(uptr))ORIGINAL(0x7e15704, 0x7fd41ac))(login)!=in.uid)return -2;
+ if(!client||*(u32*)(client+0x948)!=in.uid||!login||((u32(*)(uptr))ORIGINAL(0x7e15704, 0x7fd637c))(login)!=in.uid)return -2;
  // The original string setter supplies the field offset for each engine.
- uptr session_string = login + (version == PEERLINK_ENGINE_1120 ? 0x33d0 : 0x3450);
+ uptr session_string = login + (version == PEERLINK_ENGINE_1121 ? 0x33d0 : 0x3450);
  if(!*(unsigned char*)session_string){
   struct String sid={{0,0,0}};
-  ((void(*)(void*,const char*,usize))ORIGINAL(0x2f3877c, 0x2f8378c))(&sid,(const char*)data,in.sid_size);
-  ((void(*)(uptr,const void*))ORIGINAL(0x7e1573c, 0x7fd40fc))(login,&sid);release_string(base,version,&sid);
+  ((void(*)(void*,const char*,usize))ORIGINAL(0x2f3877c, 0x2f84724))(&sid,(const char*)data,in.sid_size);
+  ((void(*)(uptr,const void*))ORIGINAL(0x7e1573c, 0x7fd62cc))(login,&sid);release_string(base,version,&sid);
  }
  if(!string_equal((const void*)session_string,data,in.sid_size))return -3;
- if(!(((u32(*)(u32))ORIGINAL(0x822faa0, 0x8467dd4))(1)&1))return -4;
- struct String keyword=((struct String(*)(void))ORIGINAL(0x7e46844, 0x8005520))();
+ if(!(((u32(*)(u32))ORIGINAL(0x822faa0, 0x8469ff4))(1)&1))return -4;
+ struct String keyword=((struct String(*)(void))ORIGINAL(0x7e46844, 0x8007748))();
  int keyword_ok=string_equal(&keyword,data+in.sid_size+in.category_size,in.keyword_size);release_string(base,version,&keyword);
  if(!keyword_ok)return -5;
- const u32 category_count = version == PEERLINK_ENGINE_1120 ? 37 : 36;
+ const u32 category_count = version == PEERLINK_ENGINE_1121 ? 37 : 36;
  u32 mode=category_count;
  for(u32 i=0;i<category_count;i++){
-  const unsigned char *name=((const unsigned char*(*)(u32))ORIGINAL(0x7b8d648, 0x7d49c40))(i);
+  const unsigned char *name=((const unsigned char*(*)(u32))ORIGINAL(0x7b8d648, 0x7d4bdfc))(i);
   if(!name)continue;
   usize n=0;while(n<=64&&name[n])n++;
   if(n==in.category_size&&equal(name,data+in.sid_size,n)){mode=i;break;}
  }
  if(mode==category_count)return -6;
- uptr root=((uptr(*)(void))ORIGINAL(0x7a87db8, 0x7c46718))();
+ uptr root=((uptr(*)(void))ORIGINAL(0x7a87db8, 0x7c488d4))();
  uptr model=root?*(uptr*)(root+0x20):0;
  uptr report=*(uptr*)(services+0x18);
  if(!model||!report)return -7;
- u64 old_id=((u64(*)(uptr))ORIGINAL(0x7a5934c, 0x7c17c44))(model);
+ u64 old_id=((u64(*)(uptr))ORIGINAL(0x7a5934c, 0x7c19e00))(model);
  if(old_id&&old_id!=in.game_id)return -8;
  unsigned char *owned=calloc(1,0xa48);if(!owned)return -9;
- uptr current=((uptr(*)(uptr))ORIGINAL(0x7a58998, 0x7c17290))(model);
- ((void(*)(void*))ORIGINAL(0x7a579bc, 0x7c162b4))(owned);
- ((void(*)(void*,const void*))ORIGINAL(0x7a58894, 0x7c1718c))(owned,(const void*)current);
+ uptr current=((uptr(*)(uptr))ORIGINAL(0x7a58998, 0x7c1944c))(model);
+ ((void(*)(void*))ORIGINAL(0x7a579bc, 0x7c18470))(owned);
+ ((void(*)(void*,const void*))ORIGINAL(0x7a58894, 0x7c19348))(owned,(const void*)current);
  *(u32*)(owned+0x18)=mode; /* Actual category, resolved through original API. */
- ((void(*)(void*,const void*))ORIGINAL(0x7a58894, 0x7c1718c))((void*)current,owned);
- ((void(*)(void*))ORIGINAL(0x7a57b1c, 0x7c16414))(owned);
+ ((void(*)(void*,const void*))ORIGINAL(0x7a58894, 0x7c19348))((void*)current,owned);
+ ((void(*)(void*))ORIGINAL(0x7a57b1c, 0x7c185d0))(owned);
  for(u32 i=0;i<4;i++){
   uptr storage=*(uptr*)(owned+0x30+i*0x18);
-  if(storage)((void(*)(uptr))ORIGINAL(0x2f376d4, 0x2f826e4))(storage);
+  if(storage)((void(*)(uptr))ORIGINAL(0x2f376d4, 0x2f8367c))(storage);
  }
  free(owned);
 
  // The original CmdGetGameId success handler (0x76e13d0) gives the same
  // server response to the match model, report model and reporting service.
- ((void(*)(uptr,u64))ORIGINAL(0x7a59344, 0x7c17c3c))(model,in.game_id);
- ((void(*)(uptr,u64))ORIGINAL(0x7a5935c, 0x7c17c54))(model,in.game_id);
- ((void(*)(uptr,u64))ORIGINAL(0x7e1d254, 0x7fdbca8))(report,in.game_id);
+ ((void(*)(uptr,u64))ORIGINAL(0x7a59344, 0x7c19df8))(model,in.game_id);
+ ((void(*)(uptr,u64))ORIGINAL(0x7a5935c, 0x7c19e10))(model,in.game_id);
+ ((void(*)(uptr,u64))ORIGINAL(0x7e1d254, 0x7fdde80))(report,in.game_id);
  unsigned char report_id[24];
  int report_id_size=snprintf((char*)report_id,sizeof(report_id),"%llu",in.game_id);
- if(((u64(*)(uptr))ORIGINAL(0x7a5934c, 0x7c17c44))(model)!=in.game_id||
-    ((u64(*)(uptr))ORIGINAL(0x7a59364, 0x7c17c5c))(model)!=in.game_id||
+ if(((u64(*)(uptr))ORIGINAL(0x7a5934c, 0x7c19e00))(model)!=in.game_id||
+    ((u64(*)(uptr))ORIGINAL(0x7a59364, 0x7c19e18))(model)!=in.game_id||
     report_id_size<=0||(usize)report_id_size>=sizeof(report_id)||
     !string_equal((const void*)(report+0x98),report_id,(usize)report_id_size)||
     *(u32*)(current+0x18)!=mode)return -10;
@@ -129,16 +129,16 @@ uptr peerlink_original_game_root(uptr base){
  if(!base || !supported(version))return 0;
  uptr result=0;
  for(u32 group=0;group<2;group++){
-  uptr manager=((uptr(*)(u32))ORIGINAL(0x822933c, 0x846163c))(group);
-  if(!manager)manager=((uptr(*)(u32))ORIGINAL(0x8229228, 0x8461528))(group);
+  uptr manager=((uptr(*)(u32))ORIGINAL(0x822933c, 0x846385c))(group);
+  if(!manager)manager=((uptr(*)(u32))ORIGINAL(0x8229228, 0x8463748))(group);
   if(!manager)return 0;
   for(u32 i=0;i<4;i++){
    uptr root=*(uptr*)(manager+0x118+i*8);
    if(!root){
-    root=((uptr(*)(usize))ORIGINAL(0x8c1bbd0, 0x8e56750))(0x70);
+    root=((uptr(*)(usize))ORIGINAL(0x8c1bbd0, 0x8e58a30))(0x70);
     if(!root)return 0;
-    ((void(*)(uptr,const char*,u32))ORIGINAL(0x822a5c8, 0x84628c8))(root,"HeadlessRuntimeRoot",group);
-    ((void(*)(uptr,u32,uptr))ORIGINAL(0x82296c8, 0x84619c8))(manager,i,root);
+    ((void(*)(uptr,const char*,u32))ORIGINAL(0x822a5c8, 0x8464ae8))(root,"HeadlessRuntimeRoot",group);
+    ((void(*)(uptr,u32,uptr))ORIGINAL(0x82296c8, 0x8463be8))(manager,i,root);
    }
    if(group==1&&i==0)result=root;
   }
@@ -149,9 +149,9 @@ uptr peerlink_original_game_root(uptr base){
 __attribute__((visibility("default")))
 long peerlink_original_game_tree_tick(uptr base,uptr root){
  int version = peerlink_engine_version();
- if(!base||!root||!supported(version)||*(uptr*)root!=ORIGINAL(0x997ca90, 0x9c19e30))return 0;
- uptr manager=((uptr(*)(u32))ORIGINAL(0x822933c, 0x846163c))(1);
+ if(!base||!root||!supported(version)||*(uptr*)root!=ORIGINAL(0x997ca90, 0x9c1c250))return 0;
+ uptr manager=((uptr(*)(u32))ORIGINAL(0x822933c, 0x846385c))(1);
  if(!manager||*(uptr*)(manager+0x118)!=root||*(uptr*)(root+8)!=manager)return 0;
- ((void(*)(uptr))ORIGINAL(0x8229554, 0x8461854))(manager);
+ ((void(*)(uptr))ORIGINAL(0x8229554, 0x8463a74))(manager);
  return 1;
 }

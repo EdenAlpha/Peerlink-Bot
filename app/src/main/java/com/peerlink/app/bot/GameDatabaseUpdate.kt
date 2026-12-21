@@ -31,7 +31,8 @@ internal object GameDatabaseUpdate {
         "3 Dec 2026",
         GameFileIntegrity.Fingerprint(6_902_974, "d70df022cf6667be805d45cb67fcdf772a5ff270b4ae592afac4d7c78eb9fdde"),
         42_557,
-        GameDatabaseSchema.CURRENT_VERSION,
+        // This optional database was only validated on 11.2.0.
+        GameDatabaseSchema.PREVIOUS_VERSION,
     )
     private val supported = listOf(previous, current, updated)
 

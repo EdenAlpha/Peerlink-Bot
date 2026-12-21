@@ -47,24 +47,24 @@ static const struct DatabaseProfile profile_1111 = {
 };
 
 static const struct DatabaseProfile profile_1120 = {
-    .create_owner = 0x847fb28,
-    .get_owner = 0x847fb58,
-    .configure_owner = 0x847fb64,
-    .initialize_context = 0x84824cc,
-    .initialize_table = 0x84caea8,
-    .destroy_table = 0x84caf0c,
-    .allocate_array = 0x8e56b70,
-    .build_database = 0x849364c,
-    .find_stadium = 0x8477788,
-    .table_names = 0xcc5a70,
-    .table_strides = 0xcc5b20,
+    .create_owner = 0x8481d48,
+    .get_owner = 0x8481d78,
+    .configure_owner = 0x8481d84,
+    .initialize_context = 0x84846ec,
+    .initialize_table = 0x84cd0c8,
+    .destroy_table = 0x84cd12c,
+    .allocate_array = 0x8e58e50,
+    .build_database = 0x849586c,
+    .find_stadium = 0x84799a8,
+    .table_names = 0xcc6280,
+    .table_strides = 0xcc6330,
     .stadium_count = 0x31a533c,
 };
 
 static const struct DatabaseProfile *database_profile(void) {
     switch (peerlink_engine_version()) {
         case PEERLINK_ENGINE_1111: return &profile_1111;
-        case PEERLINK_ENGINE_1120: return &profile_1120;
+        case PEERLINK_ENGINE_1121: return &profile_1120;
         default: return NULL;
     }
 }

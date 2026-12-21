@@ -20,7 +20,7 @@ constexpr ChecksumLayout kChecksum1111{
     0x6b00048, 0x6b00474, 0x6b0050c, {0x6b00650, 0x6b00794, 0x6b00908}, 0x72d9980, 0x70539e4,
 };
 constexpr ChecksumLayout kChecksum1120{
-    0x6c53038, 0x6c53464, 0x6c534fc, {0x6c53640, 0x6c53784, 0x6c538f8}, 0x7432f38, 0x71ab464,
+    0x6c551e8, 0x6c55614, 0x6c556ac, {0x6c557f0, 0x6c55934, 0x6c55aa8}, 0x74350e8, 0x71ad614,
 };
 
 uintptr_t engine = 0;
@@ -465,7 +465,7 @@ void peerlink_match_state_begin(uintptr_t base) {
     match_layout = peerlink::match_diagnostic_layout(version);
     switch (version) {
         case PEERLINK_ENGINE_1111: checksum_layout = &kChecksum1111; break;
-        case PEERLINK_ENGINE_1120: checksum_layout = &kChecksum1120; break;
+        case PEERLINK_ENGINE_1121: checksum_layout = &kChecksum1120; break;
         default: checksum_layout = nullptr; break;
     }
     engine = match_layout ? base : 0;

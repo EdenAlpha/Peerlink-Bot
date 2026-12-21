@@ -24,7 +24,7 @@ internal enum class EngineMemoryPolicy(val limitReadCache: Boolean, val trimLega
 /** Original game runtime, confined to the private :botengine process. */
 internal object EngineRuntime {
     const val ENGINE_SHA256 = "2cea0c85344d7d7f295aea1c2353621f02db78dbccd888a0a21a0508ac330659"
-    const val UPDATED_ENGINE_LAB_SHA256 = "1549fbfb7d1db03ddf226751396e6e26524de737179c86d16e93e0cb46a498c4"
+    const val UPDATED_ENGINE_LAB_SHA256 = "459e964cdb4844f3817958409e942837a15f817d251295aa06aed398566c93a3"
     var gameplayTimingAvailable = false
         private set
     const val BLOCK_SIZE = 0x80

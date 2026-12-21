@@ -25,8 +25,8 @@ constexpr FrameHooks kFrames1111{
     0x70180b0, 0x7018270, 0x6af6d0c, 0x6f57860,
 };
 constexpr FrameHooks kFrames1120{
-    0x71ab444, 0x71ab920, 0x71ab638, 0x71ab80c,
-    0x716ea44, 0x716ec04, 0x6c49cfc, 0x70ae604,
+    0x71ad5f4, 0x71adad0, 0x71ad7e8, 0x71ad9bc,
+    0x7170bf4, 0x7170db4, 0x6c4beac, 0x70b07b4,
 };
 constexpr size_t kCheckPatchWords = (kFrames1111.checksum_call - kFrames1111.compare_call) / 4 + 1;
 static_assert(kCheckPatchWords == (kFrames1120.checksum_call - kFrames1120.compare_call) / 4 + 1);
@@ -71,13 +71,13 @@ void observe_restart_dispatch(uintptr_t controller, uintptr_t slots, uintptr_t p
 
 #ifdef PEERLINK_ENGINE_LAB
 // The pinned 11.2 caller keeps its controller in x19. It has incremented the
-// frame immediately before calling 0x716f3bc, a no-argument native getter.
+// frame immediately before calling 0x717156c, a no-argument native getter.
 // Preserve that getter's result and errno; collect only read-only state.
 extern "C" __attribute__((used, noinline))
 uint32_t peerlink_observe_current_frame_impl(uintptr_t controller) {
-    const uint32_t result = native<uint32_t (*)()>(0x716f3bc)();
+    const uint32_t result = native<uint32_t (*)()>(0x717156c)();
     const int saved_errno = errno;
-    const uint32_t pad = native<uint32_t (*)()>(0x845bb84)();
+    const uint32_t pad = native<uint32_t (*)()>(0x845dda4)();
     peerlink_record_current_restart(image_base, controller, pad);
     errno = saved_errno;
     return result;
@@ -266,7 +266,7 @@ bool patch_fallback_cut_clock(uintptr_t base, peerlink::CodePatchFailure &failur
     uintptr_t start;
     switch (peerlink_engine_version()) {
         case PEERLINK_ENGINE_1111: start = 0x69f4930; break;
-        case PEERLINK_ENGINE_1120: start = 0x6b4687c; break;
+        case PEERLINK_ENGINE_1121: start = 0x6b48a2c; break;
         default:
             failure = {"engine_version", 0, 0};
             return false;
@@ -442,7 +442,7 @@ void peerlink_observe_match_frames(uintptr_t base) {
     const int version = peerlink_engine_version();
     switch (version) {
         case PEERLINK_ENGINE_1111: frame_hooks = &kFrames1111; break;
-        case PEERLINK_ENGINE_1120: frame_hooks = &kFrames1120; break;
+        case PEERLINK_ENGINE_1121: frame_hooks = &kFrames1120; break;
         default:
             peerlink_journal("MATCH_FRAME_OBSERVERS operation=engine_version version=%d", version);
             return;
@@ -464,10 +464,10 @@ void peerlink_observe_match_frames(uintptr_t base) {
     constexpr std::array<uint32_t, 4> frame_increment{
         0xb9403268, 0xb9002a7f, 0x11000508, 0xb9003268,
     };
-    const bool current_verified = version == PEERLINK_ENGINE_1120 && restart_verified &&
-        !std::memcmp(reinterpret_cast<const void *>(base + 0x716ea6c), frame_increment.data(), sizeof(frame_increment)) &&
-        original_call(0x716ea7c, 0x716f3bc) &&
-        *reinterpret_cast<const uint32_t *>(base + 0x716ea80) == 0xb9003660;
+    const bool current_verified = version == PEERLINK_ENGINE_1121 && restart_verified &&
+        !std::memcmp(reinterpret_cast<const void *>(base + 0x7170c1c), frame_increment.data(), sizeof(frame_increment)) &&
+        original_call(0x7170c2c, 0x717156c) &&
+        *reinterpret_cast<const uint32_t *>(base + 0x7170c30) == 0xb9003660;
     bool current_installed = false;
     peerlink::CodePatchFailure current_failure = failure;
     const std::array<Thunk, 5> thunks{{
@@ -501,7 +501,7 @@ void peerlink_observe_match_frames(uintptr_t base) {
             const uint32_t ball = branch_link(base + hooks.ball_call, entry + 2 * sizeof(Thunk));
             const uint32_t restart = branch_link(base + hooks.restart_call, entry + 3 * sizeof(Thunk));
 #ifdef PEERLINK_ENGINE_LAB
-            const uint32_t current = current_verified ? branch_link(base + 0x716ea7c, entry + 4 * sizeof(Thunk)) : 0;
+            const uint32_t current = current_verified ? branch_link(base + 0x7170c2c, entry + 4 * sizeof(Thunk)) : 0;
 #endif
             const bool checks_in_range = check_verified && compare && checksum;
             const bool ball_in_range = ball_verified && ball;
@@ -530,7 +530,7 @@ void peerlink_observe_match_frames(uintptr_t base) {
                     }
 #ifdef PEERLINK_ENGINE_LAB
                     if (restart_installed && current_verified && current) {
-                        current_installed = peerlink::replace_executable_bytes(base + 0x716ea7c,
+                        current_installed = peerlink::replace_executable_bytes(base + 0x7170c2c,
                             &current, sizeof(current), &current_failure);
                     }
 #endif
@@ -553,7 +553,7 @@ void peerlink_observe_match_frames(uintptr_t base) {
         unsigned(restart_installed), unsigned(checks_installed),
         restart_installed ? "none" : restart_failure.operation, restart_failure.error);
 #ifdef PEERLINK_ENGINE_LAB
-    if (version == PEERLINK_ENGINE_1120) {
+    if (version == PEERLINK_ENGINE_1121) {
         peerlink_restart_journal("RESTART_CURRENT_OBSERVER installed=%u verified=%u operation=%s errno=%d",
             unsigned(current_installed), unsigned(current_verified),
             current_installed ? "none" : current_failure.operation, current_failure.error);

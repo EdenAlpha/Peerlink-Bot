@@ -17,11 +17,15 @@ enum class GateProtocol(val clientVersion: String, val build: String) {
     EFOOTBALL_11_2("6.2.0", "11.2.0");
 
     companion object {
-        fun forGameVersion(version: String?): GateProtocol = when (version) {
+        // A local file layout does not imply support for online rooms.
+        fun forGameVersionOrNull(version: String?): GateProtocol? = when (version) {
             GameDatabaseSchema.LEGACY_VERSION -> LEGACY
-            GameDatabaseSchema.CURRENT_VERSION -> EFOOTBALL_11_2
-            else -> throw IllegalArgumentException("Unsupported eFootball gate version")
+            GameDatabaseSchema.PREVIOUS_VERSION -> EFOOTBALL_11_2
+            else -> null
         }
+
+        fun forGameVersion(version: String?): GateProtocol =
+            requireNotNull(forGameVersionOrNull(version)) { "Unsupported eFootball gate version" }
     }
 }
 

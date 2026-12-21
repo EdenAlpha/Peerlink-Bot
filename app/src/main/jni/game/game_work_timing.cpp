@@ -32,7 +32,7 @@ struct TimingProfile {
     uintptr_t rate_call, console_manager, game_tick_call, game_tick, frame_counter;
 };
 constexpr TimingProfile kTiming1111{0x602a328, 0x4291e8c, 0x2883ac8, 0x5d02d3c, 0x9fa9f38};
-constexpr TimingProfile kTiming1120{0x617cd44, 0x43e7edc, 0x28ce7a8, 0x5e55758, 0xa264c78};
+constexpr TimingProfile kTiming1120{0x617eef4, 0x43e6704, 0x28cf6e8, 0x5e57908, 0xa267078};
 const TimingProfile *timing = nullptr;
 uintptr_t engine_base = 0;
 
@@ -63,8 +63,8 @@ int64_t read_clock_ns(clockid_t clock) {
 // Its long wait receives the coarse seconds in s0. The engine has already
 // computed the absolute CLOCK_MONOTONIC deadline in d10. The final time
 // check and every simulation step remain in the original loop.
-constexpr uintptr_t kCoarseCall = 0x617cecc;
-constexpr uintptr_t kOriginalSleep = 0x43f76e0;
+constexpr uintptr_t kCoarseCall = 0x617f07c;
+constexpr uintptr_t kOriginalSleep = 0x43f5f08;
 
 // Only the pre-match interval uses this lease. The clock and frame are
 // read on the same thread as the original sleep. A missed service poll
@@ -227,13 +227,13 @@ void update_hidden_pitch(uintptr_t game_engine) {
     until_probe = 26;
     const int saved_errno = errno;
     // These UGameplayStatics accessors and UWorld::GetGameViewport belong to
-    // the SHA-verified 11.2.0 engine. The timing hook is headless-only.
-    const uintptr_t world = *reinterpret_cast<const uintptr_t *>(engine_base + 0xa627e60);
-    const uintptr_t active_engine = *reinterpret_cast<const uintptr_t *>(engine_base + 0xa61fa00);
+    // the SHA-verified 11.2.1 engine. The timing hook is headless-only.
+    const uintptr_t world = *reinterpret_cast<const uintptr_t *>(engine_base + 0xa62a260);
+    const uintptr_t active_engine = *reinterpret_cast<const uintptr_t *>(engine_base + 0xa621e00);
     if (world && active_engine == game_engine && peerlink_null_client_rhi_ready(engine_base)) {
-        const auto viewport_for = reinterpret_cast<uintptr_t (*)(uintptr_t)>(engine_base + 0x61b9884);
-        const auto drawing = reinterpret_cast<bool (*)(uintptr_t)>(engine_base + 0x5e696ec);
-        const auto set_drawing = reinterpret_cast<void (*)(uintptr_t, bool)>(engine_base + 0x5e69690);
+        const auto viewport_for = reinterpret_cast<uintptr_t (*)(uintptr_t)>(engine_base + 0x61bba34);
+        const auto drawing = reinterpret_cast<bool (*)(uintptr_t)>(engine_base + 0x5e6b89c);
+        const auto set_drawing = reinterpret_cast<void (*)(uintptr_t, bool)>(engine_base + 0x5e6b840);
         const uintptr_t viewport = viewport_for(world);
         if (viewport) {
             const bool before = drawing(world);
@@ -349,15 +349,15 @@ bool install_rest(uintptr_t base, uintptr_t thunk, peerlink::CodePatchFailure &f
     constexpr uint32_t setup[] = {
         0x529ae148,0x1e22c160,0x72a77468,0x1e270101,0x1e60294a,0x1e212160,0x540000cd,
         0x52824de8,0x72b76068,0x1e270100,0x1e202960,branch_link(kCoarseCall, kOriginalSleep),
-        0x910063e1,0x52800020,branch_link(0x617ced8,0x8e567c0)
+        0x910063e1,0x52800020,branch_link(0x617f088,0x8e58aa0)
     };
     constexpr uint32_t tail[] = {0x1e6a2000,0x54000225,0xd2d9acb7,0xf2e839b7,0x2f00e400,
-        branch_link(0x617cf14,kOriginalSleep)};
-    constexpr uint32_t clock[] = {0x52800020,branch_link(0x617ce3c,0x8e567c0)};
+        branch_link(0x617f0c4,kOriginalSleep)};
+    constexpr uint32_t clock[] = {0x52800020,branch_link(0x617efec,0x8e58aa0)};
     const uint32_t call = branch_link(base + kCoarseCall, thunk);
-    if (!call || std::memcmp(reinterpret_cast<const void *>(base + 0x617cea0), setup, sizeof(setup)) ||
-        std::memcmp(reinterpret_cast<const void *>(base + 0x617cf00), tail, sizeof(tail)) ||
-        std::memcmp(reinterpret_cast<const void *>(base + 0x617ce38), clock, sizeof(clock))) return false;
+    if (!call || std::memcmp(reinterpret_cast<const void *>(base + 0x617f050), setup, sizeof(setup)) ||
+        std::memcmp(reinterpret_cast<const void *>(base + 0x617f0b0), tail, sizeof(tail)) ||
+        std::memcmp(reinterpret_cast<const void *>(base + 0x617efe8), clock, sizeof(clock))) return false;
     return peerlink::replace_executable_bytes(base + kCoarseCall, &call, sizeof(call), &failure);
 }
 #endif
@@ -433,7 +433,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_na
         attempted = true;
         const int version = peerlink_engine_version();
         const auto *profile = version == PEERLINK_ENGINE_1111 ? &kTiming1111 :
-            version == PEERLINK_ENGINE_1120 ? &kTiming1120 : nullptr;
+            version == PEERLINK_ENGINE_1121 ? &kTiming1120 : nullptr;
         peerlink::CodePatchFailure failure{profile ? "instruction_check" : "engine_version", 0, 0};
         if (profile) installed = install_timing(static_cast<uintptr_t>(base), *profile, failure, frame_rest == JNI_TRUE);
         peerlink_journal("BOT_CPU_HINT_TIMING available=%u operation=%s errno=%d",

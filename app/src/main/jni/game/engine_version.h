@@ -6,7 +6,7 @@ extern "C" {
 
 enum PeerlinkEngineVersion {
     PEERLINK_ENGINE_1111 = 1111,
-    PEERLINK_ENGINE_1120 = 1120,
+    PEERLINK_ENGINE_1121 = 1121,
 };
 
 // Report the version of the pinned engine mapped in this bot process.

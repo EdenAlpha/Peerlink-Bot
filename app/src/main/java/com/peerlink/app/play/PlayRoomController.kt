@@ -144,6 +144,8 @@ object PlayRoomController {
             var heapNote: String? = null
             var opened = false
             try {
+                // Reject unready versions before contacting Prime or clearing RAM.
+                if (be === com.peerlink.app.bot.BotRoomService) be.requireRoomBuild(ctx)
                 // A paired helper can be connected for this room while the global
                 // Prime switch is off. Reuse the same decision for the guard and
                 // display. Cleanup verifies the connection itself below.

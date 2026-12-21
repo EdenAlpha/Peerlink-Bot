@@ -7,7 +7,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Verifies the installed 11.2.0 assets in an isolated PeerLink test installation. */
+/** Verifies the installed 11.2.1 assets in an isolated PeerLink test installation. */
 @RunWith(AndroidJUnit4::class)
 class UpdatedGameAssetsPhoneTest {
     @Test(timeout = 600_000)
@@ -15,7 +15,7 @@ class UpdatedGameAssetsPhoneTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val installed = checkNotNull(EngineBridge.installedGame(context))
         assertEquals(GameDatabaseSchema.CURRENT_VERSION, installed.versionName)
-        assertEquals(311020001L, installed.versionCode)
+        assertEquals(311020101L, installed.versionCode)
 
         val lines = mutableListOf<String>()
         val files = GameAssets.prepare(
@@ -38,7 +38,12 @@ class UpdatedGameAssetsPhoneTest {
         assertThrows(EngineBridge.InstallationUnavailable::class.java) {
             EngineBridge.requireSupportedInstallation(installed)
         }
-        assertFalse(EngineBridge.stageEngine(context))
+        if (EngineBridge.updatedRoomLab(context)) {
+            assertEquals(installed, EngineBridge.requireSupportedInstallation(context))
+            assertThrows(EngineBridge.InstallationUnavailable::class.java) {
+                BotRoomService.requireRoomBuild(context)
+            }
+        }
         Log.i("PeerlinkUpdatedGameTest", "UPDATED_ASSETS_AND_ENGINE_GUARD_PASSED")
     }
 }

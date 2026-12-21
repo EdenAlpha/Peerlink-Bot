@@ -3,6 +3,9 @@ package com.peerlink.app.ui
 import android.content.Context
 import android.net.Uri
 import com.peerlink.app.BuildConfig
+import com.peerlink.app.bot.BotBuildCheck
+import com.peerlink.app.bot.GateProtocol
+import com.peerlink.app.bot.EngineBridge
 import com.peerlink.app.bot.GameDatabaseUpdate
 import com.peerlink.app.bot.GameDatabaseSchema
 import com.peerlink.app.bot.GameResourceArchive
@@ -24,8 +27,11 @@ internal data class BotDataState(
     val invalid: Boolean = false,
     val error: String? = null,
     val matchFilesStatus: String? = null,
+    val localOnly: Boolean = false,
+    val localResult: String? = null,
+    val unavailable: String? = null,
 ) {
-    val canCreateRoom get() = busy == null && !invalid
+    val canCreateRoom get() = busy == null && !invalid && !localOnly && unavailable == null
 }
 
 /** Owns the import while the Android picker is open or the user changes tabs. */
@@ -34,7 +40,7 @@ internal object BotDataSelection {
     private val selection = MutableStateFlow(BotDataState(busy = "Checking saved data…"))
     val state = selection.asStateFlow()
     private var started = false
-    private const val MATCH_FILES_SAVED = "Match files saved for eFootball 11.2.0."
+    private const val MATCH_FILES_SAVED = "Previous match files saved. Check them before reuse."
 
     @Synchronized fun load(context: Context) {
         if (started) return
@@ -42,16 +48,44 @@ internal object BotDataSelection {
         val app = context.applicationContext
         io.launch {
             selection.value = try {
-                val version = GameDatabaseUpdate.installedVersion(app)
-                val saved = BuildConfig.UPDATED_ENGINE_ROOM_LAB && version == GameDatabaseSchema.CURRENT_VERSION &&
+                val version = EngineBridge.requireSupportedInstallation(app).versionName
+                val localOnly = GateProtocol.forGameVersionOrNull(version) == null
+                val saved = localOnly &&
                     GameResourcePacks.hasSavedArchive(GameResourcePacks.currentLabCache(app), GameResourcePacks.currentLabPacks(app))
                 BotDataState(pack = GameDatabaseUpdate.selectedPack(app, version),
-                    matchFilesStatus = if (saved) MATCH_FILES_SAVED else null)
+                    localOnly = localOnly, matchFilesStatus = if (saved) MATCH_FILES_SAVED else null)
+            } catch (error: EngineBridge.InstallationUnavailable) {
+                BotDataState(unavailable = error.message ?: "No supported eFootball installation found.")
             } catch (error: Exception) {
                 AppState.appendLog("[BOT-FILES] SAVED_DATABASE_SELECTION unreadable=${error.javaClass.simpleName}")
                 BotDataState(invalid = true, error = "PeerLink couldn't verify its saved update.")
             }
         }
+    }
+
+    @Synchronized fun checkBuild(context: Context) {
+        val before = selection.value
+        if (!before.localOnly || before.busy != null || !PlayRoomController.state.value.canEditGameData) return
+        val app = context.applicationContext
+        val pending = before.copy(busy = "Reading the installed game…", error = null, localResult = null)
+        selection.value = pending
+        io.launch {
+            selection.value = try {
+                val result = BotBuildCheck.check(app) { selection.value = pending.copy(busy = it) }
+                pending.copy(busy = null, localResult = result)
+            } catch (error: Exception) {
+                AppState.appendLog("[BOT-FILES] LOCAL_CHECK failed=${error.javaClass.simpleName}")
+                val reason = if (error is IllegalStateException) error.message else null
+                pending.copy(busy = null, error = reason ?: "Couldn’t read the installed game. Check that its update has finished.")
+            }
+        }
+    }
+
+    @Synchronized fun retryLoad(context: Context) {
+        if (selection.value.busy != null || !PlayRoomController.state.value.canEditGameData) return
+        started = false
+        selection.value = BotDataState(busy = "Checking the installed version…")
+        load(context)
     }
 
     @Synchronized fun import(context: Context, uri: Uri) {
@@ -87,7 +121,7 @@ internal object BotDataSelection {
                     GameResourcePacks.currentLabPacks(app), { AppState.appendLog(it) }) { done, total ->
                     selection.value = selection.value.copy(busy = "Checking match files $done/$total…")
                 }
-                before.copy(busy = null, error = null, matchFilesStatus = MATCH_FILES_SAVED)
+                before.copy(busy = null, error = null, localResult = null, matchFilesStatus = MATCH_FILES_SAVED)
             } catch (error: Exception) {
                 AppState.appendLog("[BOT-FILES] CURRENT_LAB_ARCHIVE rejected=${error.javaClass.simpleName}")
                 before.copy(busy = null, error = "Couldn't import match files. Check the selected file and free storage.")
@@ -97,7 +131,7 @@ internal object BotDataSelection {
 
     private fun edit(message: String, change: () -> BotDataState) {
         val before = selection.value
-        if (before.busy != null || !PlayRoomController.state.value.canEditGameData) return
+        if (before.localOnly || before.unavailable != null || before.busy != null || !PlayRoomController.state.value.canEditGameData) return
         selection.value = before.copy(busy = message, error = null)
         io.launch {
             selection.value = try {

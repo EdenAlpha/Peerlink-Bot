@@ -15,6 +15,8 @@ import java.nio.file.LinkOption
  */
 internal object GameResourcePacks {
     private const val MANIFEST = "game-host/match-resources-11.1.1.tsv"
+    // 11.2.1 can check this previously imported set. Keep the original cache and
+    // manifest together. Reuse requires a digest match for each of the 30 files.
     private const val CURRENT_LAB_MANIFEST = "game-host/match-resources-11.2.0.tsv"
     data class Pack(val name: String, val bytes: Long, val sha256: String) {
         val fingerprint get() = GameFileIntegrity.Fingerprint(bytes, sha256)

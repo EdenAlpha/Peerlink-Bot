@@ -1,4 +1,4 @@
-"""Check the 11.2.0 sparse-texture guard against the original ARM64 code.
+"""Check the 11.2.1 sparse-texture guard against the original ARM64 code.
 
 Run with the verified libUE4.so path. Requires unicorn and pyelftools.
 """
@@ -18,7 +18,7 @@ from unicorn.arm64_const import (
     UC_ARM64_REG_X23, UC_ARM64_REG_NZCV,
 )
 
-START, LOCK_CALL, CLEANUP = 0x557AEA0, 0x557AEE0, 0x557AF24
+START, LOCK_CALL, CLEANUP = 0x557d050, 0x557d090, 0x557d0d4
 REGISTERS = (
     UC_ARM64_REG_X0, UC_ARM64_REG_X1, UC_ARM64_REG_X2, UC_ARM64_REG_X3,
     UC_ARM64_REG_X4, UC_ARM64_REG_X5, UC_ARM64_REG_X6, UC_ARM64_REG_X7,
@@ -31,9 +31,9 @@ def source_words():
     """Exercise the actual compiled patch definition, not a second copy of it."""
     source = (Path(__file__).resolve().parents[2] /
               "app/src/main/jni/game/null_ui_guard.cpp").read_text()
-    pattern = r"\{0x557aea0,\s*14,\s*\{([^{}]+)\},\s*\{([^{}]+)\},\s*true,\s*true\}"
+    pattern = r"\{0x557d050,\s*14,\s*\{([^{}]+)\},\s*\{([^{}]+)\},\s*true,\s*true\}"
     matches = re.findall(pattern, source, re.IGNORECASE | re.DOTALL)
-    assert len(matches) == 1, "Expected exactly one 11.2.0 texture guard"
+    assert len(matches) == 1, "Expected exactly one 11.2.1 texture guard"
     words = [tuple(int(value.strip(), 16) for value in part.split(",") if value.strip())
              for part in matches[0]]
     assert all(len(array) == 14 for array in words)
@@ -43,7 +43,7 @@ def source_words():
 def code_page(path):
     with path.open("rb") as file:
         assert hashlib.file_digest(file, "sha256").hexdigest() == (
-            "1549fbfb7d1db03ddf226751396e6e26524de737179c86d16e93e0cb46a498c4"
+            "459e964cdb4844f3817958409e942837a15f817d251295aa06aed398566c93a3"
         )
         file.seek(0)
         elf = ELFFile(file)
@@ -61,12 +61,12 @@ def execute(page, guarded, texture, patch):
     machine.mem_write(START & ~0xFFF, page)
     if guarded:
         machine.mem_write(START, struct.pack("<14I", *patch))
-    machine.mem_map(0x9C82000, 0x1000)
+    machine.mem_map(0x9c84000, 0x1000)
     machine.mem_map(0x10000000, 0x5000)
     machine.mem_map(0x20000000, 0x1000)
     put = lambda address, value: machine.mem_write(address, struct.pack("<Q", value))
-    put(0x9C826C0, 0x10000000)
-    put(0x9C826D0, 0x10001000)
+    put(0x9c84ae0, 0x10000000)
+    put(0x9c84af0, 0x10001000)
     put(0x10001000, 0x10003000)
     put(0x10003000, 0x10002000)
     put(0x10002528, 0x30000000)

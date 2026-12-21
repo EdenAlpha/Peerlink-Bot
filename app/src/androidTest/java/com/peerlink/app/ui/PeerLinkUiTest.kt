@@ -184,6 +184,19 @@ class PeerLinkUiTest {
         screenshot("bot-match")
     }
 
+    @Test fun localCheckDoesNotOfferAnUnverifiedRoomOrRamCleanup() {
+        compose.setContent {
+            PeerLinkTheme {
+                PlayPeerLinkContent(context, RoomState.Idle, primeReady = true, primeActive = true,
+                    botSession = false, traffic = BotPacketCounts(), onExportLogs = {},
+                    data = BotDataState(localOnly = true))
+            }
+        }
+        compose.onNodeWithTag("bot-check-install").assertIsDisplayed()
+        compose.onNodeWithTag("bot-create-room").assertDoesNotExist()
+        compose.onNodeWithTag("bot-clear-ram").assertDoesNotExist()
+    }
+
     @Test fun roomButtonsRequestTheRightModeAndRespectDataVerification() {
         val primeActive = androidx.compose.runtime.mutableStateOf(false)
         val data = androidx.compose.runtime.mutableStateOf(BotDataState())

@@ -29,8 +29,8 @@ int peerlink_engine_version() { return engine_version; }
 
 int main(int argc, char **argv) {
     if (argc == 2) engine_version = std::atoi(argv[1]);
-    assert(engine_version == PEERLINK_ENGINE_1111 || engine_version == PEERLINK_ENGINE_1120);
-    const bool current = engine_version == PEERLINK_ENGINE_1120;
+    assert(engine_version == PEERLINK_ENGINE_1111 || engine_version == PEERLINK_ENGINE_1121);
+    const bool current = engine_version == PEERLINK_ENGINE_1121;
     constexpr size_t size = 0xa900000;
     void *image = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     assert(image != MAP_FAILED);
@@ -39,11 +39,11 @@ int main(int argc, char **argv) {
     const uintptr_t match = base + 0x7000, root = base + 0x8000, world = base + 0x9000;
     const uintptr_t balls = base + 0x10000, ball = base + 0x11000, player = base + 0x12000;
     const uintptr_t cursors = base + 0x20000;
-    write_field(base + (current ? 0xa7eec10 : 0xa533ec0), match);
-    write_field(base + (current ? 0xa848b98 : 0xa58de28), root);
-    write_field(base + (current ? 0xa84b710 : 0xa5909a0) + 0x170, player);
-    write_field(controller, base + (current ? 0x9b45b90 : 0x98aedd0));
-    write_field(core, base + (current ? 0x9b30aa0 : 0x9899d50));
+    write_field(base + (current ? 0xa7f1010 : 0xa533ec0), match);
+    write_field(base + (current ? 0xa84af98 : 0xa58de28), root);
+    write_field(base + (current ? 0xa84db10 : 0xa5909a0) + 0x170, player);
+    write_field(controller, base + (current ? 0x9b47fb0 : 0x98aedd0));
+    write_field(core, base + (current ? 0x9b32ec0 : 0x9899d50));
     write_field(core + 8, 54U);
     write_field(core + 0x3c98, balls);
     write_field(match + 0x138, uint8_t(17));
@@ -70,7 +70,7 @@ int main(int argc, char **argv) {
         write_field(cursors + 3 * 0xd0 + 8, 0U);
         write_field(cursors + 3 * 0xd0 + 0x10, 9U);
     }
-    write_field(balls, base + (current ? 0x9b30f10 : 0x989a160));
+    write_field(balls, base + (current ? 0x9b33330 : 0x989a160));
     write_field(balls + 0x30, ball);
     write_field(balls + 0x38, ball);
     write_field(ball + 0x30, 123U);

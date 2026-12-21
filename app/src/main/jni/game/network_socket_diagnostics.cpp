@@ -20,7 +20,7 @@ struct SocketSlots {
 
 // Verified R_AARCH64_JUMP_SLOT relocations for each libc symbol.
 constexpr SocketSlots kSlots1111{0x99f71b8, 0x99f71d8, 0x99f71e0, 0x99f71f8, 0x99f7208, 0x99f7240, 0x99f7b90};
-constexpr SocketSlots kSlots1120{0x9c94e78, 0x9c94e98, 0x9c94ea0, 0x9c94eb8, 0x9c94ec8, 0x9c94f00, 0x9c95888};
+constexpr SocketSlots kSlots1120{0x9c97298, 0x9c972b8, 0x9c972c0, 0x9c972d8, 0x9c972e8, 0x9c97320, 0x9c97ca8};
 
 struct Calls {
     std::atomic<unsigned> total{0}, failures{0};
@@ -131,8 +131,8 @@ bool install(uintptr_t base, uintptr_t offset, const char *symbol, Fn replacemen
 
 void peerlink_observe_network_sockets(uintptr_t base) {
     const int version = peerlink_engine_version();
-    if (!base || (version != PEERLINK_ENGINE_1111 && version != PEERLINK_ENGINE_1120) || attempted.exchange(true)) return;
-    const auto &slots = version == PEERLINK_ENGINE_1120 ? kSlots1120 : kSlots1111;
+    if (!base || (version != PEERLINK_ENGINE_1111 && version != PEERLINK_ENGINE_1121) || attempted.exchange(true)) return;
+    const auto &slots = version == PEERLINK_ENGINE_1121 ? kSlots1120 : kSlots1111;
     unsigned bits = 0;
     if (install(base,slots.socket,"socket",observe_socket,original_socket)) bits |= 1;
     if (install(base,slots.bind,"bind",observe_bind,original_bind)) bits |= 2;

@@ -9,19 +9,19 @@ namespace peerlink::match_worker {
 // The private, SHA-256 checked 11.2 ARM64 image only. Allocate the engine's
 // own minimum pool before its first use. Reducing dispatch width later still
 // broadcasts to the full vector of sleeping workers.
-constexpr uintptr_t constructor = 0x6ab7eb4;
-constexpr uintptr_t wake = 0x6ab9f68;
-constexpr uintptr_t dispatch = 0x6abc6f4;
-constexpr uintptr_t initialized = 0xa7edab8;
-constexpr uintptr_t linkSlot = 0xa7edac8;
+constexpr uintptr_t constructor = 0x6aba064;
+constexpr uintptr_t wake = 0x6abc118;
+constexpr uintptr_t dispatch = 0x6abe8a4;
+constexpr uintptr_t initialized = 0xa7efeb8;
+constexpr uintptr_t linkSlot = 0xa7efec8;
 constexpr uint32_t single = 0x52800023; // mov w3, #1
 constexpr uint32_t setup[] = {
-    0x97132ed5, 0x7100001f, 0xaa1303e1, 0x1a9f1403, 0xaa1403e0, 0xaa1503e2, 0x94000022
+    0x97132a4f, 0x7100001f, 0xaa1303e1, 0x1a9f1403, 0xaa1403e0, 0xaa1503e2, 0x94000022
 };
-constexpr uint32_t notify[] = {0xf100411f, 0x54000061, 0x948e7e1c, 0x14000002, 0x948e884e};
+constexpr uint32_t notify[] = {0xf100411f, 0x54000061, 0x948e7e68, 0x14000002, 0x948e889a};
 constexpr uint32_t serial[] = {0x7100045f, 0x54000048};
 constexpr uint8_t build[] = {
-    0xfc,0x7a,0x6e,0x42,0x48,0x3e,0xda,0x80,0x87,0x2b,0x78,0x4c,0x69,0xf7,0xb5,0xe4
+    0x17,0xf4,0xe4,0x1c,0xd1,0xe4,0xb8,0xc9,0x25,0x3b,0x8d,0xc6,0x5a,0x21,0xd2,0x10
 };
 
 template<class T> inline T field(uintptr_t address) {
@@ -66,13 +66,13 @@ public:
         auto link = ptr(image + linkSlot);
         if (!link) return 0;
         auto owner = ptr(link);
-        if (!owner || ptr(owner) != image + 0x9b2a588) return 0;
+        if (!owner || ptr(owner) != image + 0x9b2c9a8) return 0;
         auto pool = ptr(owner + 0x48);
         if (!pool || ptr(pool) != link) return 0;
         auto begin = ptr(pool + 0x10);
         if (!begin || ptr(pool + 0x18) != begin + 16) return 0;
         auto thread = ptr(begin);
-        if (!thread || ptr(thread) != image + 0x9b2a528 || ptr(thread + 0x48) != link ||
+        if (!thread || ptr(thread) != image + 0x9b2c948 || ptr(thread + 0x48) != link ||
             ptr(thread + 0x58) != pool || field<uint32_t>(thread + 0x60) != 0) return 0;
         const int tid = field<int>(thread + 0x64);
         if (tid <= 1 || tid == game || ptr(owner + 0x18) != 1 ||

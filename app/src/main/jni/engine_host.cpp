@@ -165,11 +165,11 @@ std::atomic<bool> g_lab_pre_menu_queued{false};
 
 void lab_settings_sync_tick(uintptr_t task) {
     // Match the old host's observation point: never write the task's state.
-    reinterpret_cast<void (*)(uintptr_t)>(g_base + 0x7d011cc)(task);
+    reinterpret_cast<void (*)(uintptr_t)>(g_base + 0x7d03388)(task);
     const uint32_t state = *reinterpret_cast<uint32_t *>(task + 0x70);
     g_lab_settings_sync_state.store(state, std::memory_order_release);
     if (state >= 4)
-        __atomic_store_n(reinterpret_cast<uintptr_t *>(task), g_base + 0x9ba8120, __ATOMIC_RELEASE);
+        __atomic_store_n(reinterpret_cast<uintptr_t *>(task), g_base + 0x9baa540, __ATOMIC_RELEASE);
 }
 #endif
 int g_eager_memory_release = 0;
@@ -194,24 +194,24 @@ template <typename Fn> Fn entry(uint64_t offset) {
     return reinterpret_cast<Fn>(g_base + offset);
 }
 uint64_t build_offset(uint64_t legacy, uint64_t current) {
-    return peerlink_engine_version() == PEERLINK_ENGINE_1120 ? current : legacy;
+    return peerlink_engine_version() == PEERLINK_ENGINE_1121 ? current : legacy;
 }
 bool valid(jlong base) { return g_base && static_cast<uintptr_t>(base) == g_base; }
 ANativeActivity *framework_activity() {
-    return g_base ? entry<ANativeActivity *(*)()>(build_offset(0x2f4ebcc, 0x2f99bdc))() : nullptr;
+    return g_base ? entry<ANativeActivity *(*)()>(build_offset(0x2f4ebcc, 0x2f9ab74))() : nullptr;
 }
 void destroy_string(EngineString &value) {
     if (value.words[0] & 1)
-        entry<void (*)(void *)>(build_offset(0x2f376d4, 0x2f826e4))(reinterpret_cast<void *>(value.words[2]));
+        entry<void (*)(void *)>(build_offset(0x2f376d4, 0x2f8367c))(reinterpret_cast<void *>(value.words[2]));
 }
 void append_identity(void *vector, uint32_t uid) {
     char text[32];
     int size = snprintf(text, sizeof(text), "%u", uid);
     EnginePair pair{};
-    auto construct = entry<void (*)(void *, const char *, size_t)>(build_offset(0x2f3877c, 0x2f8378c));
+    auto construct = entry<void (*)(void *, const char *, size_t)>(build_offset(0x2f3877c, 0x2f84724));
     construct(&pair.identity, text, static_cast<size_t>(size));
     construct(&pair.channel, "0", 1);
-    entry<void (*)(void *, const void *)>(build_offset(0x7b37d48, 0x7cf9dd4))(vector, &pair);
+    entry<void (*)(void *, const void *)>(build_offset(0x7b37d48, 0x7cfbf90))(vector, &pair);
     destroy_string(pair.identity);
     destroy_string(pair.channel);
 }
@@ -222,21 +222,21 @@ bool build_address(void *destination, int family, const char *address, int port)
     if (size == 64 || (!size && port) ||
         (size && inet_pton(family == 1 ? AF_INET : AF_INET6, address, binary) != 1)) return false;
     EngineString input{};
-    entry<void (*)(void *, const char *, size_t)>(build_offset(0x2f3877c, 0x2f8378c))(&input, address, size);
+    entry<void (*)(void *, const char *, size_t)>(build_offset(0x2f3877c, 0x2f84724))(&input, address, size);
     memset(destination, 0, 0x80);
     // The builder consumes the engine's libc++ string and returns void.
-    entry<void (*)(int, void *, const EngineString *, uint32_t)>(build_offset(0x7e04330, 0x7fc2d50))(
+    entry<void (*)(int, void *, const EngineString *, uint32_t)>(build_offset(0x7e04330, 0x7fc4f20))(
             family, destination, &input, static_cast<uint32_t>(port));
     destroy_string(input);
     return *static_cast<uint32_t *>(destination) == static_cast<uint32_t>(family);
 }
 uintptr_t session_manager() {
-    uintptr_t holder = *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa535738, 0xa7f0488));
+    uintptr_t holder = *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa535738, 0xa7f2888));
     uintptr_t provider = holder ? *reinterpret_cast<uintptr_t *>(holder) : 0;
     return provider ? *reinterpret_cast<uintptr_t *>(provider + 0x100) : 0;
 }
 uintptr_t turn_service() {
-    uintptr_t services = entry<uintptr_t (*)()>(build_offset(0x7e0afbc, 0x7fc99b8))();
+    uintptr_t services = entry<uintptr_t (*)()>(build_offset(0x7e0afbc, 0x7fcbb88))();
     return services ? *reinterpret_cast<uintptr_t *>(services + 0x50) : 0;
 }
 #ifdef PEERLINK_ENGINE_LAB
@@ -244,22 +244,22 @@ uintptr_t turn_service() {
 // object may be empty, but a different nonzero account must never be replaced.
 int bind_login_uid_1120(uintptr_t client, uint32_t uid) {
     if (!client || !uid || *reinterpret_cast<uint32_t *>(client + 0x948) != uid) return -2;
-    const uintptr_t services = entry<uintptr_t (*)()>(0x7fc99b8)();
+    const uintptr_t services = entry<uintptr_t (*)()>(0x7fcbb88)();
     const uintptr_t login = services ? *reinterpret_cast<uintptr_t *>(services + 8) : 0;
     if (!login) return -3;
-    const auto get_uid = entry<uint32_t (*)(uintptr_t)>(0x7fd41ac);
+    const auto get_uid = entry<uint32_t (*)(uintptr_t)>(0x7fd637c);
     const uint32_t previous = get_uid(login);
     if (previous && previous != uid) return -4;
-    if (!previous) entry<void (*)(uintptr_t, uint32_t)>(0x7fd4198)(login, uid);
+    if (!previous) entry<void (*)(uintptr_t, uint32_t)>(0x7fd6368)(login, uid);
     return get_uid(login) == uid ? (previous ? 2 : 1) : -5;
 }
 #endif
 bool begin_introduction(uint32_t peer, uint32_t connecting_start) {
     if (g_introduction_peer)
         return g_introduction_peer == peer && g_introduction_start == connecting_start;
-    uintptr_t sdk = entry<uintptr_t (*)()>(build_offset(0x7db9468, 0x7f77e88))();
+    uintptr_t sdk = entry<uintptr_t (*)()>(build_offset(0x7db9468, 0x7f7a058))();
     if (!sdk) return false;
-    entry<void (*)(uintptr_t, uint32_t, uint32_t, uint32_t)>(build_offset(0x7db99ec, 0x7f7840c))
+    entry<void (*)(uintptr_t, uint32_t, uint32_t, uint32_t)>(build_offset(0x7db99ec, 0x7f7a5dc))
         (sdk, connecting_start, 0, 1);
     g_introduction_peer = peer;
     g_introduction_start = connecting_start;
@@ -290,11 +290,11 @@ struct TurnInputReader {
 
 struct TaskLock {
     uintptr_t manager;
-    TaskLock() : manager(entry<uintptr_t (*)(uint32_t)>(build_offset(0x822933c, 0x846163c))(1)) {
-        if (manager) entry<void (*)(uintptr_t)>(build_offset(0x82298c8, 0x8461bc8))(manager);
+    TaskLock() : manager(entry<uintptr_t (*)(uint32_t)>(build_offset(0x822933c, 0x846385c))(1)) {
+        if (manager) entry<void (*)(uintptr_t)>(build_offset(0x82298c8, 0x8463de8))(manager);
     }
     ~TaskLock() {
-        if (manager) entry<void (*)(uintptr_t)>(build_offset(0x82298d0, 0x8461bd0))(manager);
+        if (manager) entry<void (*)(uintptr_t)>(build_offset(0x82298d0, 0x8463df0))(manager);
     }
 };
 
@@ -330,7 +330,7 @@ peerlink::InputReadiness updated_input_readiness();
 #endif
 peerlink::InputReadiness input_readiness() {
 #ifdef PEERLINK_ENGINE_LAB
-    if (peerlink_engine_version() == PEERLINK_ENGINE_1120) return updated_input_readiness();
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1121) return updated_input_readiness();
 #endif
     peerlink::InputReadiness state;
     uintptr_t service = *reinterpret_cast<uintptr_t *>(g_base + 0x9a6a020);
@@ -397,15 +397,15 @@ peerlink::InputReadiness updated_input_readiness() {
     uint32_t reason = 0;
     state.valid = true;
     state.frame = *reinterpret_cast<const uint32_t *>(controller + 0x30);
-    state.waiting = state.frame ? entry<uint32_t (*)(uintptr_t, uint32_t *)>(0x7169184)(service, &reason) : ~0U;
-    state.tick_gate = *reinterpret_cast<const uint8_t *>(g_base + 0xa7fc5c0);
+    state.waiting = state.frame ? entry<uint32_t (*)(uintptr_t, uint32_t *)>(0x716b334)(service, &reason) : ~0U;
+    state.tick_gate = *reinterpret_cast<const uint8_t *>(g_base + 0xa7fe9c0);
     state.pending_stop = *reinterpret_cast<const uint8_t *>(controller + 0x45);
     state.stopped = *reinterpret_cast<const uint8_t *>(controller + 0x49);
     return state;
 }
 
 void read_lab_pitch(jlong *state) {
-    constexpr uintptr_t player_vtable = 0x9b490f8;
+    constexpr uintptr_t player_vtable = 0x9b4b518;
     const auto &layout = peerlink::kMatchDiagnostic1120;
     const auto match = *reinterpret_cast<const uintptr_t *>(g_base + layout.match);
     if (!match) return;
@@ -443,13 +443,13 @@ void read_lab_pitch(jlong *state) {
     state[87] = static_cast<jlong>(v[0] * 1000);
     state[88] = static_cast<jlong>(v[2] * 1000);
     // Same original possession lookup used by the 11.1 tactical reader.
-    auto possession = entry<uintptr_t (*)(uintptr_t)>(0x741d46c)(balls + 0x58);
+    auto possession = entry<uintptr_t (*)(uintptr_t)>(0x741f61c)(balls + 0x58);
     if (!possession) {
-        const auto sim = entry<uintptr_t (*)()>(0x6ae26e8)();
-        if (sim) possession = entry<uintptr_t (*)(uintptr_t)>(0x7420af4)(sim);
+        const auto sim = entry<uintptr_t (*)()>(0x6ae4898)();
+        if (sim) possession = entry<uintptr_t (*)(uintptr_t)>(0x7422ca4)(sim);
     }
     if (possession) {
-        const auto index = *entry<const uint32_t *(*)(uintptr_t)>(0x6cb417c)(possession);
+        const auto index = *entry<const uint32_t *(*)(uintptr_t)>(0x6cb632c)(possession);
         if (index < 22) state[38] = index;
         else if (index == 255) state[38] = -1; // Confirmed loose ball, not unknown.
     }
@@ -460,7 +460,7 @@ std::array<uintptr_t, 10> g_lab_roster_vtable{};
 
 void lab_roster_tick(uintptr_t task) {
     const uint32_t before = *reinterpret_cast<uint32_t *>(task + 0x70);
-    reinterpret_cast<void (*)(uintptr_t)>(g_base + 0x836cabc)(task);
+    reinterpret_cast<void (*)(uintptr_t)>(g_base + 0x836ecdc)(task);
     const uint32_t after = *reinterpret_cast<uint32_t *>(task + 0x70);
     if (before != after) {
         const uint32_t attempts = *reinterpret_cast<uint32_t *>(task + 0x74);
@@ -490,7 +490,7 @@ void lab_roster_tick(uintptr_t task) {
         }
     }
     if (after >= 8)
-        __atomic_store_n(reinterpret_cast<uintptr_t *>(task), g_base + 0x9c0c9f8, __ATOMIC_RELEASE);
+        __atomic_store_n(reinterpret_cast<uintptr_t *>(task), g_base + 0x9c0ee18, __ATOMIC_RELEASE);
 }
 
 // Read the original pre-menu and its two owned synchronization children.
@@ -501,7 +501,7 @@ void log_lab_pre_menu_tasks(uintptr_t manager) {
     unsigned visited = 0;
     auto walk = [&](auto &&self, uintptr_t node, unsigned depth) -> void {
         if (!node || depth > 16 || ++visited > 800) return;
-        if (*reinterpret_cast<uintptr_t *>(node) == g_base + 0x9c0c880) {
+        if (*reinterpret_cast<uintptr_t *>(node) == g_base + 0x9c0eca0) {
             if (found && found != node) ambiguous = true;
             found = node;
         }
@@ -523,7 +523,7 @@ void log_lab_pre_menu_tasks(uintptr_t manager) {
         const uintptr_t roster = *reinterpret_cast<uintptr_t *>(found + 0x90);
         const uintptr_t secondary = *reinterpret_cast<uintptr_t *>(found + 0x98);
         if (roster) {
-            const uintptr_t original_table = g_base + 0x9c0c9f8;
+            const uintptr_t original_table = g_base + 0x9c0ee18;
             const uintptr_t observer_table = reinterpret_cast<uintptr_t>(g_lab_roster_vtable.data() + 2);
             const bool original_attached = attached_task(manager, roster, original_table) != 0;
             const bool observer_attached = g_lab_observed_roster == roster &&
@@ -531,7 +531,7 @@ void log_lab_pre_menu_tasks(uintptr_t manager) {
             if (original_attached || observer_attached) {
                 roster_state = static_cast<int>(*reinterpret_cast<uint32_t *>(roster + 0x70));
                 if (original_attached && !g_lab_observed_roster && roster_state >= 0 && roster_state < 8 &&
-                    *reinterpret_cast<uintptr_t *>(original_table) == g_base + 0x836cabc) {
+                    *reinterpret_cast<uintptr_t *>(original_table) == g_base + 0x836ecdc) {
                     std::memcpy(g_lab_roster_vtable.data(),
                         reinterpret_cast<const void *>(original_table - 2 * sizeof(uintptr_t)),
                         sizeof(g_lab_roster_vtable));
@@ -542,7 +542,7 @@ void log_lab_pre_menu_tasks(uintptr_t manager) {
                 }
             } else roster_state = -2;
         }
-        if (secondary) secondary_state = attached_task(manager, secondary, g_base + 0x9c0ea88) ?
+        if (secondary) secondary_state = attached_task(manager, secondary, g_base + 0x9c10ea8) ?
             static_cast<int>(*reinterpret_cast<uint32_t *>(secondary + 0x70)) : -2;
     }
     static int old_main = -99, old_roster = -99, old_secondary = -99;
@@ -599,7 +599,7 @@ bool input_event(JNIEnv *env, jobject event, bool motion) {
     const auto convert = motion ? from_motion : from_key;
     const AInputEvent *native = convert ? convert(env, event) : nullptr;
     bool ok = native && release && !env->ExceptionCheck();
-    if (ok) { entry<void (*)(const AInputEvent *)>(build_offset(0x677264c, 0x68c5124))(native); release(native); }
+    if (ok) { entry<void (*)(const AInputEvent *)>(build_offset(0x677264c, 0x68c72d4))(native); release(native); }
     env->DeleteLocalRef(event);
     return ok;
 }
@@ -627,10 +627,10 @@ int prepare_channel_inputs(uint32_t peer, const char *squad_path, uint32_t home)
     if (home != g_uid && home != peer) return -106;
     if (g_channel_peer) return g_channel_peer == peer && g_channel_home == home ? 1 : -104;
     uint32_t away = home == g_uid ? peer : g_uid;
-    uintptr_t root = entry<uintptr_t (*)()>(build_offset(0x7a87db8, 0x7c46718))();
+    uintptr_t root = entry<uintptr_t (*)()>(build_offset(0x7a87db8, 0x7c488d4))();
     if (!root || !*reinterpret_cast<uintptr_t *>(root + 0x20)) return -100;
     int result;
-    if (peerlink_engine_version() == PEERLINK_ENGINE_1120) {
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1121) {
 #ifdef PEERLINK_ENGINE_LAB
         result = peerlink_squad_metadata_install_1120_lab(g_base, 0, g_uid, squad_path);
 #else
@@ -639,7 +639,7 @@ int prepare_channel_inputs(uint32_t peer, const char *squad_path, uint32_t home)
     } else result = peerlink_squad_import(g_base, 0, g_uid, squad_path);
     if (result > 0 && !peerlink_lab_uid_participants(g_base, home, away, g_uid)) result = -101;
     if (result > 0) {
-        if (peerlink_engine_version() == PEERLINK_ENGINE_1120) {
+        if (peerlink_engine_version() == PEERLINK_ENGINE_1121) {
 #ifdef PEERLINK_ENGINE_LAB
             result = peerlink_player_cache_1120_lab(g_base, g_uid, squad_path, 1);
 #else
@@ -659,7 +659,7 @@ int peerlink_engine_version(void) { return g_engine_version.load(std::memory_ord
 #ifdef PEERLINK_ENGINE_LAB
 static jint advance_updated_match_lab(JNIEnv *, jobject, jlong, jboolean);
 bool peerlink_intro_lab_ready(uintptr_t base) {
-    return base && base == g_base && peerlink_engine_version() == PEERLINK_ENGINE_1120 &&
+    return base && base == g_base && peerlink_engine_version() == PEERLINK_ENGINE_1121 &&
         g_lab_pre_menu_queued.load(std::memory_order_acquire) &&
         g_lab_settings_sync_state.load(std::memory_order_acquire) == 4;
 }
@@ -748,9 +748,9 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeApplica
     if (!valid(base)) return JNI_FALSE;
     ANativeActivity *activity = framework_activity();
     if (!activity || !activity->instance) return JNI_FALSE;
-    uintptr_t owner = *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa5fb348, 0xa8b8d68));
-    bool ready = *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa364cc0, 0xa61fa00)) &&
-        *reinterpret_cast<unsigned char *>(g_base + build_offset(0xa53b850, 0xa7f65a0)) >= 1 &&
+    uintptr_t owner = *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa5fb348, 0xa8bb168));
+    bool ready = *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa364cc0, 0xa621e00)) &&
+        *reinterpret_cast<unsigned char *>(g_base + build_offset(0xa53b850, 0xa7f89a0)) >= 1 &&
         owner && *reinterpret_cast<uintptr_t *>(owner + 0x40) && session_manager();
     if (ready) g_core_ready = true;
     return ready ? JNI_TRUE : JNI_FALSE;
@@ -778,12 +778,12 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeLoadDat
                 g_lab_database_import_used = !database_already_built;
 #endif
                 result = database_already_built ? 44 : peerlink_game_database_input(g_base, directory);
-                uintptr_t services = entry<uintptr_t (*)()>(build_offset(0x677cfa4, 0x68cfa80))();
+                uintptr_t services = entry<uintptr_t (*)()>(build_offset(0x677cfa4, 0x68d1c30))();
                 uintptr_t data = services ? *reinterpret_cast<uintptr_t *>(services + 9 * 8) : 0;
                 if (result == 44 && data &&
-                    *reinterpret_cast<uintptr_t *>(data) == g_base + build_offset(0x988c270, 0x9b22f50) &&
+                    *reinterpret_cast<uintptr_t *>(data) == g_base + build_offset(0x988c270, 0x9b25370) &&
                     !*reinterpret_cast<uintptr_t *>(data + 0x80)) {
-                    entry<void (*)(uintptr_t)>(build_offset(0x68c3768, 0x6a16634))(data);
+                    entry<void (*)(uintptr_t)>(build_offset(0x68c3768, 0x6a187e4))(data);
                 }
                 break;
             }
@@ -903,7 +903,7 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeMergeEd
     if (!read_ok) return JNI_FALSE;
     TaskLock lock;
     if (!lock.manager) return JNI_FALSE;
-    uintptr_t owner = *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa5fb348, 0xa8b8d68));
+    uintptr_t owner = *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa5fb348, 0xa8bb168));
     if (!owner || *reinterpret_cast<uint32_t *>(owner + 0x30) != 4) return JNI_FALSE;
     uintptr_t work = *reinterpret_cast<uintptr_t *>(owner + 0x50);
     if (!work) return JNI_FALSE;
@@ -926,12 +926,12 @@ JNIEXPORT jstring JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeStartupI
     if (!valid(base)) return env->NewStringUTF("startup: engine not loaded");
     ANativeActivity *activity = framework_activity();
     uintptr_t app = activity ? reinterpret_cast<uintptr_t>(activity->instance) : 0;
-    uintptr_t owner = *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa5fb348, 0xa8b8d68));
+    uintptr_t owner = *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa5fb348, 0xa8bb168));
     char text[256];
     snprintf(text, sizeof(text), "startup: engine=%u objects=%u kernel=%u running=%u activity=%u window=%u database=%u work=%u sessions=%u",
-        *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa364cc0, 0xa61fa00)) != 0,
-        *reinterpret_cast<unsigned char *>(g_base + build_offset(0x9fe6040, 0xa2a0d80)),
-        *reinterpret_cast<unsigned char *>(g_base + build_offset(0xa53b850, 0xa7f65a0)),
+        *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa364cc0, 0xa621e00)) != 0,
+        *reinterpret_cast<unsigned char *>(g_base + build_offset(0x9fe6040, 0xa2a3180)),
+        *reinterpret_cast<unsigned char *>(g_base + build_offset(0xa53b850, 0xa7f89a0)),
         app ? *reinterpret_cast<uint32_t *>(app + 0x100) : 0,
         app ? *reinterpret_cast<uint32_t *>(app + 0x60) : 0,
         app && *reinterpret_cast<uintptr_t *>(app + 0x48), owner != 0,
@@ -951,13 +951,13 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeConfigu
 
     TaskLock lock;
     if (!lock.manager || g_introduction_peer ||
-        *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa5bb188, 0xa877750)))
+        *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa5bb188, 0xa879b50)))
         return JNI_FALSE;
-    const uintptr_t services = entry<uintptr_t (*)()>(build_offset(0x7e0afbc, 0x7fc99b8))();
+    const uintptr_t services = entry<uintptr_t (*)()>(build_offset(0x7e0afbc, 0x7fcbb88))();
     if (!services) return JNI_FALSE;
     const uintptr_t config = *reinterpret_cast<uintptr_t *>(services + 0x10);
     const uintptr_t report_service = *reinterpret_cast<uintptr_t *>(services + 0x18);
-    const uintptr_t game = entry<uintptr_t (*)(uint32_t)>(build_offset(0x7a87db8, 0x7c46718))(1);
+    const uintptr_t game = entry<uintptr_t (*)(uint32_t)>(build_offset(0x7a87db8, 0x7c488d4))(1);
     const uintptr_t match_config = game ? *reinterpret_cast<uintptr_t *>(game + 0x10) : 0;
     if (!config || !report_service || !match_config) return JNI_FALSE;
 
@@ -972,17 +972,17 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeConfigu
     const size_t online_size = strlen(online);
     EngineString protocol_input{}, online_input{};
     const auto construct = entry<void (*)(EngineString *, const char *, size_t)>(
-        build_offset(0x2f3877c, 0x2f8378c));
+        build_offset(0x2f3877c, 0x2f84724));
     construct(&protocol_input, protocol, protocol_size);
     construct(&online_input, online, online_size);
     env->ReleaseStringUTFChars(online_options, online);
     env->ReleaseStringUTFChars(protocol_options, protocol);
 
     // CMD_GET_SERVER_ENV's success callback (11.1.1: 0x773d85c;
-    // 11.2.0: 0x78b51b4) applies these response fields in order.
-    entry<void (*)(uintptr_t, const EngineString *)>(build_offset(0x7e1d0fc, 0x7fdbb50))(
+    // 11.2.1: 0x78b7370) applies these response fields in order.
+    entry<void (*)(uintptr_t, const EngineString *)>(build_offset(0x7e1d0fc, 0x7fddd28))(
         report_service, &protocol_input);
-    entry<void (*)(uintptr_t, const EngineString *)>(build_offset(0x7e168a8, 0x7fd52f4))(
+    entry<void (*)(uintptr_t, const EngineString *)>(build_offset(0x7e168a8, 0x7fd74cc))(
         config, &online_input);
     destroy_string(online_input);
     destroy_string(protocol_input);
@@ -990,13 +990,13 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeConfigu
 
     // Same GameInfo settings container and clear/append calls as the
     // original server-environment callback.
-    const uintptr_t slowdown = entry<uintptr_t (*)(uintptr_t)>(build_offset(0x7abd550, 0x7c7b79c))(
+    const uintptr_t slowdown = entry<uintptr_t (*)(uintptr_t)>(build_offset(0x7abd550, 0x7c7d958))(
         match_config);
-    entry<void (*)(uintptr_t)>(build_offset(0x7abf708, 0x7c7d94c))(slowdown);
+    entry<void (*)(uintptr_t)>(build_offset(0x7abf708, 0x7c7fb08))(slowdown);
     for (jsize i = 0; i < threshold_count; ++i)
-        entry<void (*)(uintptr_t, jint)>(build_offset(0x7abf788, 0x7c7d9cc))(slowdown, thresholds[i]);
+        entry<void (*)(uintptr_t, jint)>(build_offset(0x7abf788, 0x7c7fb88))(slowdown, thresholds[i]);
 
-    const auto *timeouts = entry<const uint32_t *(*)(uintptr_t)>(build_offset(0x7e16e6c, 0x7fd58c0))(config);
+    const auto *timeouts = entry<const uint32_t *(*)(uintptr_t)>(build_offset(0x7e16e6c, 0x7fd7a98))(config);
     peerlink_journal("SERVER_ENV_APPLIED revisionCheck=%u protocolOptionsBytes=%zu onlineOptionsBytes=%zu alignAbnormalEndSec=%u alignReadySec=%u slowdownThresholdCount=%d",
         unsigned(revision_check == JNI_TRUE), protocol_size, online_size, timeouts[3], timeouts[4], threshold_count);
     return JNI_TRUE;
@@ -1050,7 +1050,7 @@ JNIEXPORT jstring JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeLoadingD
     // This detailed traversal uses several 11.1.1-only functions, globals,
     // and vtables. Do not dereference them on an unverified engine build.
 #ifdef PEERLINK_ENGINE_LAB
-    if (peerlink_engine_version() == PEERLINK_ENGINE_1120) {
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1121) {
         TaskLock lock;
         std::string text = "MATCH_LOADING_1120";
         text += " lock=" + std::to_string(lock.manager != 0);
@@ -1079,7 +1079,7 @@ JNIEXPORT jstring JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeLoadingD
             }
         }
         if (lock.manager && g_user_sync_task && !g_user_sync_complete) {
-            auto task = attached_task(lock.manager, g_user_sync_task, g_base + 0x9ba9370);
+            auto task = attached_task(lock.manager, g_user_sync_task, g_base + 0x9bab790);
             text += " userSyncState=" + std::to_string(task ? static_cast<int>(*reinterpret_cast<uint32_t *>(task + 0x70)) : -1);
         }
         return env->NewStringUTF(text.c_str());
@@ -1199,14 +1199,14 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativePrepare
         TaskLock lock;
         uintptr_t manager = session_manager();
         if (lock.manager && manager) {
-            entry<void (*)(uintptr_t)>(build_offset(0x2f39738, 0x2f84748))(manager);
+            entry<void (*)(uintptr_t)>(build_offset(0x2f39738, 0x2f856e0))(manager);
             uintptr_t session = *reinterpret_cast<uintptr_t *>(manager + 0x38);
             // GameDataConnection asks this session for its negotiated
             // configuration. Creating it while connecting yields an error
             // and the original model tears itself down on its next frame.
-            result = session && entry<uint32_t (*)(uintptr_t)>(build_offset(0x7cedee8, 0x7eac8c8))(session) == 4 ?
+            result = session && entry<uint32_t (*)(uintptr_t)>(build_offset(0x7cedee8, 0x7eaea98))(session) == 4 ?
                 prepare_channel_inputs(static_cast<uint32_t>(peer), path, static_cast<uint32_t>(home)) : -105;
-            entry<void (*)(uintptr_t)>(build_offset(0x8c1f0d0, 0x8e59c50))(manager + 8);
+            entry<void (*)(uintptr_t)>(build_offset(0x8c1f0d0, 0x8e5bf30))(manager + 8);
         }
     }
     env->ReleaseStringUTFChars(squad, path);
@@ -1219,7 +1219,7 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSetupMa
         jboolean extra_setup_time) {
     if (!valid(base) || !g_client || peer <= 0 || peer > 0xffffffffLL || peer == g_uid ||
         !squad || !context || !room_rules || g_match_stage) return JNI_FALSE;
-    const bool updated = peerlink_engine_version() == PEERLINK_ENGINE_1120;
+    const bool updated = peerlink_engine_version() == PEERLINK_ENGINE_1121;
 #ifndef PEERLINK_ENGINE_LAB
     // The updated match driver is not released or enabled in production.
     if (updated) return JNI_FALSE;
@@ -1237,11 +1237,11 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSetupMa
     int result = -100;
     {
         TaskLock lock;
-        uintptr_t root = entry<uintptr_t (*)()>(build_offset(0x7a87db8, 0x7c46718))();
+        uintptr_t root = entry<uintptr_t (*)()>(build_offset(0x7a87db8, 0x7c488d4))();
         if (lock.manager && root && *reinterpret_cast<uintptr_t *>(root + 0x20)) {
             result = prepare_channel_inputs(static_cast<uint32_t>(peer), squad_path, g_channel_home ? g_channel_home : g_uid);
             if (updated && result > 0) {
-                const auto model = *reinterpret_cast<const uintptr_t *>(g_base + 0xa877750);
+                const auto model = *reinterpret_cast<const uintptr_t *>(g_base + 0xa879b50);
                 // Same readiness gate as the independently exercised 11.2
                 // user-sync probe. Never start a second sync task.
                 if (g_user_sync_task || !model || *reinterpret_cast<const uint32_t *>(model + 0x7b8) != 5 ||
@@ -1249,11 +1249,11 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSetupMa
                     *reinterpret_cast<const uint8_t *>(model + 0x7f2)) result = -108;
             }
             if (result > 0) {
-                uintptr_t task = entry<uintptr_t (*)(const char *)>(build_offset(0x7b488c8, 0x7d0a9a8))("TaskSyncUserData");
+                uintptr_t task = entry<uintptr_t (*)(const char *)>(build_offset(0x7b488c8, 0x7d0cb64))("TaskSyncUserData");
                 uintptr_t task_root = *reinterpret_cast<uintptr_t *>(lock.manager + 0x118);
                 if (!task || !task_root) result = -103;
                 else {
-                    entry<void (*)(uintptr_t, uintptr_t)>(build_offset(0x822b6d0, 0x84639d0))(task_root, task);
+                    entry<void (*)(uintptr_t, uintptr_t)>(build_offset(0x822b6d0, 0x8465bf0))(task_root, task);
                     g_user_sync_task = task;
                     g_user_sync_started_ms = monotonic_ms();
                 }
@@ -1285,7 +1285,7 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSetupMa
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeAdvanceMatch(
         JNIEnv *env, jobject self, jlong base, jboolean controller_allowed) {
     if (!valid(base) || !g_match_stage) return -1;
-    if (peerlink_engine_version() == PEERLINK_ENGINE_1120) {
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1121) {
 #ifdef PEERLINK_ENGINE_LAB
         return advance_updated_match_lab(env, self, base, controller_allowed);
 #else
@@ -1434,29 +1434,29 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeBeforeK
 #ifdef PEERLINK_ENGINE_LAB
 // Called with the game task lock held, for room and diagnostics snapshots.
 static void read_room_overview_1120(jlong *state) {
-    state[0] = *reinterpret_cast<unsigned char *>(g_base + 0xa7f65a0);
-    state[20] = entry<uint32_t (*)()>(0x2f965cc)();
+    state[0] = *reinterpret_cast<unsigned char *>(g_base + 0xa7f89a0);
+    state[20] = entry<uint32_t (*)()>(0x2f97564)();
     const uintptr_t manager = session_manager();
     if (manager) {
-        entry<void (*)(uintptr_t)>(0x2f84748)(manager);
+        entry<void (*)(uintptr_t)>(0x2f856e0)(manager);
         const uintptr_t session = *reinterpret_cast<uintptr_t *>(manager + 0x38);
         if (session) {
-            state[2] = entry<uint32_t (*)(uintptr_t)>(0x7eac8c8)(session);
-            state[3] = entry<uint32_t (*)(uintptr_t, uint32_t)>(0x7eaca6c)(session, 14);
-            state[4] = entry<uint32_t (*)(uintptr_t, uint32_t)>(0x7eaca6c)(session, 15);
+            state[2] = entry<uint32_t (*)(uintptr_t)>(0x7eaea98)(session);
+            state[3] = entry<uint32_t (*)(uintptr_t, uint32_t)>(0x7eaec3c)(session, 14);
+            state[4] = entry<uint32_t (*)(uintptr_t, uint32_t)>(0x7eaec3c)(session, 15);
             const uintptr_t strategy = *reinterpret_cast<uintptr_t *>(session + 0x110);
             const uintptr_t type = strategy ? *reinterpret_cast<uintptr_t *>(strategy) : 0;
-            if (type == g_base + 0x9bcaac0) state[21] = 1;
-            else if (type == g_base + 0x9bcada8) state[21] = 2;
+            if (type == g_base + 0x9bccee0) state[21] = 1;
+            else if (type == g_base + 0x9bcd1c8) state[21] = 2;
         }
-        entry<void (*)(uintptr_t)>(0x8e59c50)(manager + 8);
+        entry<void (*)(uintptr_t)>(0x8e5bf30)(manager + 8);
     }
     const uintptr_t turn = turn_service();
-    if (turn) state[22] = entry<uint32_t (*)(uintptr_t)>(0x7fe21cc)(turn);
-    // The original 11.2 online-model tick at 0x7bce2f0 reads these
+    if (turn) state[22] = entry<uint32_t (*)(uintptr_t)>(0x7fe43f4)(turn);
+    // The original 11.2 online-model tick at 0x7bd04ac reads these
     // same phase/status fields; the signed-ELF test pins their layout.
-    const uintptr_t model = *reinterpret_cast<uintptr_t *>(g_base + 0xa877750);
-    state[23] = *reinterpret_cast<uint32_t *>(g_base + 0xa877760);
+    const uintptr_t model = *reinterpret_cast<uintptr_t *>(g_base + 0xa879b50);
+    state[23] = *reinterpret_cast<uint32_t *>(g_base + 0xa879b60);
     if (model) {
         state[5] = *reinterpret_cast<uint32_t *>(model + 0x7b8);
         state[6] = *reinterpret_cast<unsigned char *>(model + 0x7f1);
@@ -1501,19 +1501,19 @@ static bool read_match_snapshot_1120(jlong base, jlong (&state)[105], const jint
         if (!after_frame && g_lab_pre_menu_queued && state[8] == 21)
             state[32] = peerlink_halftime_menu_state(g_base);
         if (g_lab_pre_menu_queued && state[8] == 17) {
-            const auto owner = entry<uintptr_t (*)()>(0x847fb58)();
+            const auto owner = entry<uintptr_t (*)()>(0x8481d78)();
             const auto work = owner ? *reinterpret_cast<const uintptr_t *>(owner + 0x48) : 0;
             if (work) state[16] = *reinterpret_cast<const uint8_t *>(work + 0x6c4c0 + 0x102);
-            const auto sim = entry<uintptr_t (*)()>(0x6ae26e8)();
-            const auto settings = sim ? entry<uintptr_t (*)(uintptr_t)>(0x6ae7bac)(sim) : 0;
+            const auto sim = entry<uintptr_t (*)()>(0x6ae4898)();
+            const auto settings = sim ? entry<uintptr_t (*)(uintptr_t)>(0x6ae9d5c)(sim) : 0;
             if (settings) state[17] = *reinterpret_cast<const uint8_t *>(settings + 0xf3);
             uintptr_t command_service = 0;
             const auto controller = lab_command_controller(&command_service);
             if (controller) {
                 const auto frame = *reinterpret_cast<const uint32_t *>(controller + 0x30);
                 uint32_t reason = 0;
-                const auto waiting = frame ? entry<uint32_t (*)(uintptr_t, uint32_t *)>(0x7169184)(command_service, &reason) : ~0U;
-                const auto tick_gate = *reinterpret_cast<const uint8_t *>(g_base + 0xa7fc5c0);
+                const auto waiting = frame ? entry<uint32_t (*)(uintptr_t, uint32_t *)>(0x716b334)(command_service, &reason) : ~0U;
+                const auto tick_gate = *reinterpret_cast<const uint8_t *>(g_base + 0xa7fe9c0);
                 const auto pending_stop = *reinterpret_cast<const uint8_t *>(controller + 0x45);
                 const auto stopped = *reinterpret_cast<const uint8_t *>(controller + 0x49);
                 state[29] = frame && frame == state[30] && !waiting && tick_gate == 1 && !pending_stop && !stopped;
@@ -1526,25 +1526,25 @@ static bool read_match_snapshot_1120(jlong base, jlong (&state)[105], const jint
                 }
             }
             state[31] = g_channel_home && g_channel_home == g_uid;
-            const auto game = entry<uintptr_t (*)(uint32_t)>(0x7c46718)(1);
+            const auto game = entry<uintptr_t (*)(uint32_t)>(0x7c488d4)(1);
             const auto info = game ? *reinterpret_cast<const uintptr_t *>(game + 0x20) : 0;
-            const auto context = info ? entry<uintptr_t (*)(uintptr_t)>(0x7c17290)(info) : 0;
+            const auto context = info ? entry<uintptr_t (*)(uintptr_t)>(0x7c1944c)(info) : 0;
             if (context) {
                 const auto side = *reinterpret_cast<const uint32_t *>(context + 0x2c);
                 if (side < 2) state[35] = side;
             }
-            const auto cursors = sim ? entry<uintptr_t (*)(uintptr_t)>(0x6ae26f8)(sim) : 0;
+            const auto cursors = sim ? entry<uintptr_t (*)(uintptr_t)>(0x6ae48a8)(sim) : 0;
             if (cursors) {
                 state[37] = 1;
-                const auto pad = entry<unsigned (*)()>(0x845bb84)();
-                const auto slot = entry<unsigned (*)(uintptr_t, unsigned)>(0x6ae2700)(cursors, pad);
+                const auto pad = entry<unsigned (*)()>(0x845dda4)();
+                const auto slot = entry<unsigned (*)(uintptr_t, unsigned)>(0x6ae48b0)(cursors, pad);
                 if (slot < 24) {
-                    const auto cursor = entry<uintptr_t (*)(uintptr_t, unsigned)>(0x6ae29c8)(cursors, slot);
-                    const auto player = entry<unsigned (*)(uintptr_t)>(0x6ba08bc)(cursor);
+                    const auto cursor = entry<uintptr_t (*)(uintptr_t, unsigned)>(0x6ae4b78)(cursors, slot);
+                    const auto player = entry<unsigned (*)(uintptr_t)>(0x6ba2a6c)(cursor);
                     if (player < 22 && state[35] >= 0 && player / 11 == static_cast<unsigned>(state[35])) state[36] = player;
                 }
                 if (state[36] < 0 && state[35] >= 0) {
-                    const auto player = entry<unsigned (*)()>(0x6cc86d0)();
+                    const auto player = entry<unsigned (*)()>(0x6cca880)();
                     if (player < 22 && player / 11 == static_cast<unsigned>(state[35])) state[36] = player;
                 }
             }
@@ -1564,12 +1564,12 @@ static bool read_match_snapshot_1120(jlong base, jlong (&state)[105], const jint
                 }
                 const auto balls = *reinterpret_cast<const uintptr_t *>(g_base + peerlink::kMatchDiagnostic1120.player_bank + 0x168);
                 if (balls && *reinterpret_cast<const uintptr_t *>(balls) == g_base + peerlink::kMatchDiagnostic1120.ball_vtable) {
-                    const auto keeper = entry<unsigned (*)(uintptr_t, unsigned)>(0x7496f0c);
+                    const auto keeper = entry<unsigned (*)(uintptr_t, unsigned)>(0x74990bc);
                     const auto find_keeper = [&](unsigned team) -> jlong {
                         const unsigned live = keeper(balls + 0x58, team);
                         if (live < 22 && live / 11 == team) return live;
-                        if (!entry<uintptr_t (*)(uintptr_t)>(0x7420b34)(sim)) return -1;
-                        const unsigned fallback = entry<unsigned (*)(uintptr_t, unsigned)>(0x7496e90)(sim, team);
+                        if (!entry<uintptr_t (*)(uintptr_t)>(0x7422ce4)(sim)) return -1;
+                        const unsigned fallback = entry<unsigned (*)(uintptr_t, unsigned)>(0x7499040)(sim, team);
                         return fallback < 22 && fallback / 11 == team ? static_cast<jlong>(fallback) : -1;
                     };
                     state[90] = find_keeper(static_cast<unsigned>(state[35]));
@@ -1611,7 +1611,7 @@ static bool read_match_snapshot_1120(jlong base, jlong (&state)[105], const jint
                 for (unsigned player = 0; player < 22; ++player) {
                     const auto object = *reinterpret_cast<const uintptr_t *>(
                         g_base + peerlink::kMatchDiagnostic1120.player_bank + 0x170 + player * sizeof(uintptr_t));
-                    if (!object || *reinterpret_cast<const uintptr_t *>(object) != g_base + 0x9b490f8 ||
+                    if (!object || *reinterpret_cast<const uintptr_t *>(object) != g_base + 0x9b4b518 ||
                         *reinterpret_cast<const uint32_t *>(object + 0x18) != player) continue;
                     const auto *p = reinterpret_cast<const float *>(object + 0x5dc);
                     if (!std::isfinite(p[0]) || !std::isfinite(p[2]) || std::abs(p[0]) > 65 || std::abs(p[2]) > 48) continue;
@@ -1658,7 +1658,7 @@ static bool read_match_snapshot_1120(jlong base, jlong (&state)[105], const jint
 JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnapshot(
         JNIEnv *env, jobject, jlong base, jboolean passive) {
 #ifdef PEERLINK_ENGINE_LAB
-    if (peerlink_engine_version() == PEERLINK_ENGINE_1120) {
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1121) {
         jlong state[105]{};
         if (!read_match_snapshot_1120(base, state, nullptr)) return nullptr;
         jlongArray result = env->NewLongArray(105);
@@ -1790,7 +1790,7 @@ JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSnaps
 
 JNIEXPORT jintArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativePlayState(
         JNIEnv *env, jobject, jlong base, jint after_frame) {
-    if (peerlink_engine_version() == PEERLINK_ENGINE_1120) {
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1121) {
 #ifdef PEERLINK_ENGINE_LAB
         if (!valid(base) || !g_lab_drive_match || !g_match_stage || !g_settings_sync_complete) return nullptr;
         jlong raw[105]{};
@@ -1966,14 +1966,14 @@ JNIEXPORT jintArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativePlaySt
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeInputMotion(
         JNIEnv *env, jobject, jlong base, jfloat x, jfloat y, jfloat dash) {
 #ifndef PEERLINK_ENGINE_LAB
-    if (peerlink_engine_version() == PEERLINK_ENGINE_1120) return JNI_FALSE;
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1121) return JNI_FALSE;
 #endif
     if (!valid(base) || !g_match_stage || !g_settings_sync_complete ||
         !std::isfinite(x) || std::abs(x) > 1 || !std::isfinite(y) || std::abs(y) > 1 ||
         !std::isfinite(dash) || dash < 0 || dash > 1) return JNI_FALSE;
     if (x || y || dash) {
         TaskLock lock;
-        const uintptr_t match = *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa533ec0, 0xa7eec10));
+        const uintptr_t match = *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa533ec0, 0xa7f1010));
         if (!lock.manager || !match || *reinterpret_cast<uint8_t *>(match + 0x138) != 17 ||
             !input_readiness().ready()) return JNI_FALSE;
     }
@@ -1983,18 +1983,18 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeInputMo
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeHalftimeConfirm(
         JNIEnv *env, jobject, jlong base, jboolean presentation) {
 #ifndef PEERLINK_ENGINE_LAB
-    if (peerlink_engine_version() == PEERLINK_ENGINE_1120) return JNI_FALSE;
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1121) return JNI_FALSE;
 #endif
     if (!valid(base) || !g_settings_sync_complete) return JNI_FALSE;
     TaskLock lock;
-    const uintptr_t match = *reinterpret_cast<const uintptr_t *>(g_base + build_offset(0xa533ec0, 0xa7eec10));
+    const uintptr_t match = *reinterpret_cast<const uintptr_t *>(g_base + build_offset(0xa533ec0, 0xa7f1010));
     if (!lock.manager || !match || *reinterpret_cast<const uint8_t *>(match + 0x138) != 21) return JNI_FALSE;
     const int menu = peerlink_halftime_menu_state(g_base);
     // Recheck the exact action under the lock. A delayed presentation
     // button must never land on an unrelated menu or the second half.
     if (presentation == JNI_TRUE) {
 #if defined(PEERLINK_ENGINE_LAB) && !defined(PEERLINK_NATURAL_HALFTIME_TEST)
-        if (peerlink_engine_version() != PEERLINK_ENGINE_1120 || menu != 6) return JNI_FALSE;
+        if (peerlink_engine_version() != PEERLINK_ENGINE_1121 || menu != 6) return JNI_FALSE;
 #else
         return JNI_FALSE;
 #endif
@@ -2005,14 +2005,14 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeHalftim
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeInputKey(
         JNIEnv *env, jobject, jlong base, jint code, jint action) {
 #ifndef PEERLINK_ENGINE_LAB
-    if (peerlink_engine_version() == PEERLINK_ENGINE_1120) return JNI_FALSE;
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1121) return JNI_FALSE;
 #endif
     if (!valid(base) || !g_match_stage || !g_settings_sync_complete) return JNI_FALSE;
     peerlink::InputReadiness readiness;
     if (action == 0) {
         {
             TaskLock lock;
-            const uintptr_t match = *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa533ec0, 0xa7eec10));
+            const uintptr_t match = *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa533ec0, 0xa7f1010));
             if (lock.manager && match && *reinterpret_cast<uint8_t *>(match + 0x138) == 17)
                 readiness = input_readiness();
         }
@@ -2039,9 +2039,9 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeProbeCo
     if (!valid(base) || !g_core_ready) return JNI_FALSE;
     TaskLock lock;
 #ifdef PEERLINK_ENGINE_LAB
-    if (peerlink_engine_version() == PEERLINK_ENGINE_1120 && !lock.manager) return JNI_FALSE;
-    const auto scan = build_offset(0x6772fbc, 0x68c5a94);
-    const auto available = build_offset(0x6773d1c, 0x68c67f4);
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1121 && !lock.manager) return JNI_FALSE;
+    const auto scan = build_offset(0x6772fbc, 0x68c7c44);
+    const auto available = build_offset(0x6773d1c, 0x68c89a4);
 #else
     constexpr uintptr_t scan = 0x6772fbc;
     constexpr uintptr_t available = 0x6773d1c;
@@ -2289,16 +2289,16 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeEnableH
         JNIEnv *, jobject, jlong base, jboolean missing_match_resources) {
     if (!valid(base)) return JNI_FALSE;
 #ifdef PEERLINK_ENGINE_LAB
-    if (peerlink_engine_version() == PEERLINK_ENGINE_1120 && !peerlink_install_intro_handoff_lab(g_base))
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1121 && !peerlink_install_intro_handoff_lab(g_base))
         return JNI_FALSE;
 #ifndef PEERLINK_NATURAL_HALFTIME_TEST
-    if (peerlink_engine_version() == PEERLINK_ENGINE_1120 && !peerlink_install_halftime_handoff_lab(g_base))
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1121 && !peerlink_install_halftime_handoff_lab(g_base))
         return JNI_FALSE;
 #endif
 #endif
     if (!peerlink_install_null_client_rhi(g_base, missing_match_resources == JNI_TRUE)) return JNI_FALSE;
 #if defined(PEERLINK_ENGINE_LAB) && defined(__aarch64__)
-    if (peerlink_engine_version() == PEERLINK_ENGINE_1120) g_match_worker.headless();
+    if (peerlink_engine_version() == PEERLINK_ENGINE_1121) g_match_worker.headless();
 #endif
     return JNI_TRUE;
 }
@@ -2307,7 +2307,7 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeStartSingle
         JNIEnv *, jobject, jlong base) {
 #if defined(PEERLINK_ENGINE_LAB) && defined(__aarch64__)
     if (valid(base) && !g_core_ready && !g_client && !g_match_stage &&
-        peerlink_engine_version() == PEERLINK_ENGINE_1120) return g_match_worker.install(g_base);
+        peerlink_engine_version() == PEERLINK_ENGINE_1121) return g_match_worker.install(g_base);
 #else
     (void)base;
 #endif
@@ -2317,7 +2317,7 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeStartSingle
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSingleWorkerThread(
         JNIEnv *, jobject, jlong base, jint game) {
 #if defined(PEERLINK_ENGINE_LAB) && defined(__aarch64__)
-    if (valid(base) && peerlink_engine_version() == PEERLINK_ENGINE_1120)
+    if (valid(base) && peerlink_engine_version() == PEERLINK_ENGINE_1121)
         return g_match_worker.registeredThread(g_base, game);
 #else
     (void)base;
@@ -2341,7 +2341,7 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeConfigu
         JNIEnv *env, jobject, jlong base, jstring input) {
     if (!valid(base) || !g_core_ready || g_client || !input) return JNI_FALSE;
     const int version = peerlink_engine_version();
-    if (version != PEERLINK_ENGINE_1111 && version != PEERLINK_ENGINE_1120) return JNI_FALSE;
+    if (version != PEERLINK_ENGINE_1111 && version != PEERLINK_ENGINE_1121) return JNI_FALSE;
     const char *address = env->GetStringUTFChars(input, nullptr);
     if (!address) return JNI_FALSE;
     const bool local = strcmp(address, "127.0.0.80") == 0;
@@ -2353,13 +2353,13 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeConfigu
     // socket state. Getter 7e45354 selects it instead of the default hostname;
     // 7dffa28 copies it into the original NTL configuration before discovery.
     // The SDK still sends real UDP requests and parses real STUN responses.
-    auto *override = reinterpret_cast<EngineString *>(g_base + build_offset(0xa5da978, 0xa897618));
+    auto *override = reinterpret_cast<EngineString *>(g_base + build_offset(0xa5da978, 0xa899a18));
     destroy_string(*override);
     memset(override, 0, sizeof(*override));
-    entry<void (*)(void *, const char *, size_t)>(build_offset(0x2f3877c, 0x2f8378c))
+    entry<void (*)(void *, const char *, size_t)>(build_offset(0x2f3877c, 0x2f84724))
         (override, "127.0.0.80", 10);
     EngineString selected{};
-    entry<void (*)(void *)>(build_offset(0x7e45354, 0x8004030))(&selected);
+    entry<void (*)(void *)>(build_offset(0x7e45354, 0x8006258))(&selected);
     const unsigned char *bytes = reinterpret_cast<const unsigned char *>(&selected);
     const size_t count = bytes[0] & 1 ? selected.words[1] : bytes[0] >> 1;
     const char *value = bytes[0] & 1 ? reinterpret_cast<const char *>(selected.words[2]) :
@@ -2374,15 +2374,15 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeStart(
         JNIEnv *, jobject, jlong base, jlong uid) {
     if (!valid(base) || !g_core_ready || uid <= 0 || uid > 0xffffffffLL) return 0;
     const int version = peerlink_engine_version();
-    if (version != PEERLINK_ENGINE_1111 && version != PEERLINK_ENGINE_1120) return 0;
+    if (version != PEERLINK_ENGINE_1111 && version != PEERLINK_ENGINE_1121) return 0;
     ANativeActivity *activity = framework_activity();
     if (!activity || !activity->vm || !activity->instance) return 0;
     if (g_client) return g_uid == static_cast<uint32_t>(uid) ? static_cast<jlong>(g_client) : 0;
-    if (!entry<uintptr_t (*)()>(build_offset(0x7db9294, 0x7f77cb4))() ||
-        *reinterpret_cast<uint32_t *>(g_base + build_offset(0xa5d5c20, 0xa892890)) != 3) return 0;
-    uintptr_t client = entry<uintptr_t (*)()>(build_offset(0x7e02524, 0x7fc0f44))();
+    if (!entry<uintptr_t (*)()>(build_offset(0x7db9294, 0x7f79e84))() ||
+        *reinterpret_cast<uint32_t *>(g_base + build_offset(0xa5d5c20, 0xa894c90)) != 3) return 0;
+    uintptr_t client = entry<uintptr_t (*)()>(build_offset(0x7e02524, 0x7fc3114))();
     if (!client) return 0;
-    uintptr_t services = *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa5d9cd0, 0xa896940));
+    uintptr_t services = *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa5d9cd0, 0xa898d40));
     uintptr_t clock = services ? *reinterpret_cast<uintptr_t *>(services + 8) : 0;
     if (!clock) return 0;
     peerlink_observe_network_sockets(g_base);
@@ -2394,22 +2394,22 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeStart(
         peerlink_observe_match_stop(g_base);
     }
 #ifdef PEERLINK_ENGINE_LAB
-    else if (version == PEERLINK_ENGINE_1120) peerlink_observe_updated_match_result(g_base);
+    else if (version == PEERLINK_ENGINE_1121) peerlink_observe_updated_match_result(g_base);
 #endif
     peerlink_observe_match_frames(g_base);
     if (version == PEERLINK_ENGINE_1111)
         entry<void (*)(uintptr_t, uint32_t)>(0x7e14a38)(clock, static_cast<uint32_t>(time(nullptr)));
     else
-        entry<void (*)(uintptr_t, uint64_t)>(0x7fd3410)(clock, static_cast<uint64_t>(time(nullptr)));
+        entry<void (*)(uintptr_t, uint64_t)>(0x7fd55e0)(clock, static_cast<uint64_t>(time(nullptr)));
     // Five real arguments; the old four-argument trampoline left the last
     // argument undefined. Let the engine choose its real local UDP port.
     if (!(entry<uint32_t (*)(uintptr_t, uint32_t, uint32_t, int, unsigned char)>(
-            build_offset(0x7e02878, 0x7fc1298))(
+            build_offset(0x7e02878, 0x7fc3468))(
             client, 1, 0, 0, 0) & 1)) return 0;
-    entry<void (*)(uintptr_t, uint32_t)>(build_offset(0x7db9730, 0x7f78150))(0, static_cast<uint32_t>(uid));
+    entry<void (*)(uintptr_t, uint32_t)>(build_offset(0x7db9730, 0x7f7a320))(0, static_cast<uint32_t>(uid));
     if (*reinterpret_cast<uint32_t *>(client + 0x948) != static_cast<uint32_t>(uid)) return 0;
 #ifdef PEERLINK_ENGINE_LAB
-    if (version == PEERLINK_ENGINE_1120) {
+    if (version == PEERLINK_ENGINE_1121) {
         TaskLock lock;
         if (!lock.manager || bind_login_uid_1120(client, static_cast<uint32_t>(uid)) < 1) return 0;
     }
@@ -2433,9 +2433,9 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSetPeer
     env->GetByteArrayRegion(bytes, 0, 0x218, reinterpret_cast<jbyte *>(record));
     if (env->ExceptionCheck()) { free(record); return JNI_FALSE; }
     // This is an owned input interface object, not an internal connection slot.
-    *reinterpret_cast<uintptr_t *>(record) = g_base + build_offset(0x98da618, 0x9b71ea8);
+    *reinterpret_cast<uintptr_t *>(record) = g_base + build_offset(0x98da618, 0x9b742c8);
     uint32_t result = entry<uint32_t (*)(uintptr_t, const void *, uint32_t)>(
-        build_offset(0x7db96b4, 0x7f780d4))(0, record, 1);
+        build_offset(0x7db96b4, 0x7f7a2a4))(0, record, 1);
     free(record);
     return result & 1 ? JNI_TRUE : JNI_FALSE;
 }
@@ -2447,11 +2447,11 @@ JNIEXPORT jbyteArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeTurnR
     uintptr_t turn = turn_service();
     if (!lock.manager || !turn) return nullptr;
     // Both builds' original request preparers use these version-specific getters.
-    EngineString parameter = entry<EngineString (*)(uintptr_t)>(build_offset(0x7e23024, 0x7fe1b10))(turn);
+    EngineString parameter = entry<EngineString (*)(uintptr_t)>(build_offset(0x7e23024, 0x7fe3d38))(turn);
     const auto *raw = reinterpret_cast<const unsigned char *>(&parameter);
     size_t size = (raw[0] & 1) ? parameter.words[1] : raw[0] >> 1;
     const auto *text = (raw[0] & 1) ? reinterpret_cast<const unsigned char *>(parameter.words[2]) : raw + 1;
-    uint32_t limit = entry<uint32_t (*)(uintptr_t)>(build_offset(0x7e23220, 0x7fe1d0c))(turn);
+    uint32_t limit = entry<uint32_t (*)(uintptr_t)>(build_offset(0x7e23220, 0x7fe3f34))(turn);
     jbyteArray result = nullptr;
     if (text && size && size <= 1024) {
         std::vector<unsigned char> bytes(size + 4);
@@ -2496,14 +2496,14 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeConfigu
     // The original response callback takes these owned parsed response DTOs.
     // It copies the account/certificate and selects the original TLS endpoints.
     alignas(8) unsigned char account[0x850]{};
-    auto construct = entry<void (*)(void *, const char *, size_t)>(build_offset(0x2f3877c, 0x2f8378c));
+    auto construct = entry<void (*)(void *, const char *, size_t)>(build_offset(0x2f3877c, 0x2f84724));
     construct(account, id.data(), id.size());
     construct(account + 0x18, password.data(), password.size());
     construct(account + 0x30, origin.data(), origin.size());
     memcpy(account + 0x48, certificate.data(), certificate.size());
     *reinterpret_cast<uint32_t *>(account + 0x848) = 2048;
     *reinterpret_cast<uint32_t *>(account + 0x84c) = static_cast<uint32_t>(certificate.size());
-    entry<void (*)(const void *)>(build_offset(0x7e903dc, 0x804f1ec))(account);
+    entry<void (*)(const void *)>(build_offset(0x7e903dc, 0x8051414))(account);
     for (size_t offset : {size_t(0), size_t(0x18), size_t(0x30)})
         destroy_string(*reinterpret_cast<EngineString *>(account + offset));
     std::vector<TurnServerRow> rows(inputs.size());
@@ -2514,9 +2514,9 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeConfigu
         construct(&rows[i].address, inputs[i].address.data(), inputs[i].address.size());
     }
     TurnServerRow *begin = rows.data(), *end = begin + rows.size();
-    entry<void (*)(TurnServerRow **, TurnServerRow **)>(build_offset(0x7e902ec, 0x804f0fc))(&begin, &end);
+    entry<void (*)(TurnServerRow **, TurnServerRow **)>(build_offset(0x7e902ec, 0x8051324))(&begin, &end);
     for (auto &row : rows) destroy_string(row.address);
-    uintptr_t list = entry<uintptr_t (*)(uintptr_t)>(build_offset(0x7e23468, 0x7fe1f54))(turn);
+    uintptr_t list = entry<uintptr_t (*)(uintptr_t)>(build_offset(0x7e23468, 0x7fe417c))(turn);
     bool accepted = list && *reinterpret_cast<uintptr_t *>(list) != *reinterpret_cast<uintptr_t *>(list + 8);
     __android_log_print(ANDROID_LOG_INFO, TAG, "original TURN configuration accepted=%u", accepted);
     return accepted ? JNI_TRUE : JNI_FALSE;
@@ -2528,8 +2528,8 @@ JNIEXPORT jbyteArray JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeTurnA
     TaskLock lock;
     uintptr_t turn = turn_service();
     if (!lock.manager || !turn) return nullptr;
-    uint32_t count = entry<uint32_t (*)(uintptr_t)>(build_offset(0x7e236e0, 0x7fe21cc))(turn);
-    uintptr_t address = entry<uintptr_t (*)(uintptr_t)>(build_offset(0x7e236ac, 0x7fe2198))(turn);
+    uint32_t count = entry<uint32_t (*)(uintptr_t)>(build_offset(0x7e236e0, 0x7fe43f4))(turn);
+    uintptr_t address = entry<uintptr_t (*)(uintptr_t)>(build_offset(0x7e236ac, 0x7fe43c0))(turn);
     if (!address || !count || count > 2048) return nullptr;
     jbyteArray result = env->NewByteArray(static_cast<jsize>(count));
     if (result) env->SetByteArrayRegion(result, 0, static_cast<jsize>(count), reinterpret_cast<const jbyte *>(address));
@@ -2547,7 +2547,7 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativePeerTur
     TaskLock lock;
     uintptr_t turn = turn_service();
     if (!lock.manager || !turn) return JNI_FALSE;
-    entry<void (*)(uintptr_t, const void *, uint32_t)>(build_offset(0x7e23714, 0x7fe2200))
+    entry<void (*)(uintptr_t, const void *, uint32_t)>(build_offset(0x7e23714, 0x7fe4428))
         (turn, bytes.data(), static_cast<uint32_t>(count));
     return JNI_TRUE;
 }
@@ -2582,24 +2582,24 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeOpenSes
     if (!manager || *reinterpret_cast<uintptr_t *>(manager + 0x38)) return JNI_FALSE;
     auto *request = static_cast<unsigned char *>(calloc(1, 0x110));
     if (!request) return JNI_FALSE;
-    entry<void (*)(void *)>(build_offset(0x7cebe78, 0x7eaa858))(request);
+    entry<void (*)(void *)>(build_offset(0x7cebe78, 0x7eaca28))(request);
     auto *config = request + 0x20;
     *reinterpret_cast<uint32_t *>(config) = 1; // Owned P2P input enum.
     append_identity(config + 0x10, g_uid);
     append_identity(config + 0x28, static_cast<uint32_t>(peer));
     uint32_t accepted = 0;
-    if (entry<uint32_t (*)(const void *)>(build_offset(0x7d52c14, 0x7f115f8))(config) & 1) {
+    if (entry<uint32_t (*)(const void *)>(build_offset(0x7d52c14, 0x7f137c8))(config) & 1) {
         if (begin_introduction(static_cast<uint32_t>(peer), static_cast<uint32_t>(connecting_start))) {
-            uintptr_t holder = *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa535738, 0xa7f0488));
+            uintptr_t holder = *reinterpret_cast<uintptr_t *>(g_base + build_offset(0xa535738, 0xa7f2888));
             uintptr_t provider = holder ? *reinterpret_cast<uintptr_t *>(holder) : 0;
             // TaskMatchSession enters through OnlineSystemMultiplay, which
             // prepares its transport provider before creating the session.
             // Calling only the inner session factory bypasses that setup.
             if (provider) accepted = entry<uint32_t (*)(uintptr_t, const void *)>(
-                build_offset(0x7cc4608, 0x7e82fe8))(provider, config);
+                build_offset(0x7cc4608, 0x7e851b8))(provider, config);
         }
     }
-    entry<void (*)(void *)>(build_offset(0x7b33bf8, 0x7cf5c84))(config);
+    entry<void (*)(void *)>(build_offset(0x7b33bf8, 0x7cf7e40))(config);
     free(request);
     __android_log_print(ANDROID_LOG_INFO, TAG, "original provider session accepted=%u", accepted & 1);
     return accepted & 1 ? JNI_TRUE : JNI_FALSE;
@@ -2642,10 +2642,10 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeBuildBlock
 // initialization. The original engine is pinned for this process lifetime.
 static jlong load_updated_engine(JNIEnv* env, jobject self, jstring path) {
     if (g_base) {
-        if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return 0;
+        if (peerlink_engine_version() != PEERLINK_ENGINE_1121) return 0;
     } else {
         if (!Java_com_peerlink_app_bot_EngineRuntime_nativeLoad(env, self, path)) return 0;
-        g_engine_version.store(PEERLINK_ENGINE_1120, std::memory_order_relaxed);
+        g_engine_version.store(PEERLINK_ENGINE_1121, std::memory_order_relaxed);
     }
     peerlink_prepare_bot_media(g_bot_library, reinterpret_cast<void*>(g_base));
     return static_cast<jlong>(g_base);
@@ -2693,14 +2693,14 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTe
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labDatabaseHasStadiums(
         JNIEnv *, jobject, jlong base) {
-    if (!valid(base) || !g_core_ready || peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
+    if (!valid(base) || !g_core_ready || peerlink_engine_version() != PEERLINK_ENGINE_1121) return JNI_FALSE;
     TaskLock lock;
     return lock.manager && peerlink_game_database_has_stadiums(g_base) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labDatabaseImportUsed(
         JNIEnv *, jobject, jlong base) {
-    return valid(base) && peerlink_engine_version() == PEERLINK_ENGINE_1120 && g_lab_database_import_used
+    return valid(base) && peerlink_engine_version() == PEERLINK_ENGINE_1121 && g_lab_database_import_used
         ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -2710,7 +2710,7 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTe
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labApplyUpdatedArchive(
         JNIEnv *, jobject, jlong base, jint expected_players) {
     if (!valid(base) || !g_core_ready || g_client || g_match_stage || expected_players <= 0 ||
-        peerlink_engine_version() != PEERLINK_ENGINE_1120) return -1;
+        peerlink_engine_version() != PEERLINK_ENGINE_1121) return -1;
     enum class Phase { Register, Archive, Data, Database };
     Phase phase = Phase::Register;
     uint32_t binding = 0;
@@ -2719,14 +2719,14 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_l
         {
             TaskLock lock;
             if (!lock.manager) return -1;
-            const uintptr_t owner = entry<uintptr_t (*)()>(0x847fb58)();
+            const uintptr_t owner = entry<uintptr_t (*)()>(0x8481d78)();
             if (!owner) return -1;
             const uint32_t stage = *reinterpret_cast<const uint32_t *>(owner + 0x30);
             switch (phase) {
                 case Phase::Register: {
-                    const auto binder = *reinterpret_cast<const uintptr_t *>(g_base + 0xa7f33d0);
+                    const auto binder = *reinterpret_cast<const uintptr_t *>(g_base + 0xa7f57d0);
                     if (stage != 4 || !binder) return -1;
-                    binding = entry<uint32_t (*)(uintptr_t, const char *, const char *)>(0x844b9ec)(
+                    binding = entry<uint32_t (*)(uintptr_t, const char *, const char *)>(0x844dc0c)(
                         binder, "dt870", "dt870_mobile_and.cpk");
                     if (!binding) return -2;
                     phase = Phase::Archive;
@@ -2734,18 +2734,18 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_l
                 }
                 case Phase::Archive: {
                     unsigned status = 0;
-                    const int result = entry<int (*)(uint32_t, unsigned *)>(0x8e57590)(binding, &status);
+                    const int result = entry<int (*)(uint32_t, unsigned *)>(0x8e59870)(binding, &status);
                     if (result != 0 || status > 2) return -3;
                     if (status == 2) {
-                        entry<void (*)(uint32_t)>(0x8427f14)(1);
-                        entry<void (*)(uint32_t)>(0x8427e60)(1);
+                        entry<void (*)(uint32_t)>(0x842a134)(1);
+                        entry<void (*)(uint32_t)>(0x842a080)(1);
                         phase = Phase::Data;
                     }
                     break;
                 }
                 case Phase::Data:
-                    if ((entry<uint32_t (*)(uint32_t)>(0x8427fc8)(1) & 1) != 0) {
-                        if (stage != 4 || (entry<uint32_t (*)(uintptr_t, uint32_t)>(0x847fc68)(owner, 0) & 1) == 0)
+                    if ((entry<uint32_t (*)(uint32_t)>(0x842a1e8)(1) & 1) != 0) {
+                        if (stage != 4 || (entry<uint32_t (*)(uintptr_t, uint32_t)>(0x8481e88)(owner, 0) & 1) == 0)
                             return -4;
                         phase = Phase::Database;
                     }
@@ -2762,10 +2762,10 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_l
                     // downloaded Player.bin. Counts alone do not identify it.
                     struct PlayerIdentity { uint32_t id, padding; uint64_t key; };
                     const uintptr_t player = work + 29 * 0x1d0;
-                    const auto identity = entry<PlayerIdentity (*)(uintptr_t)>(0x6a5135c)(player);
+                    const auto identity = entry<PlayerIdentity (*)(uintptr_t)>(0x6a5350c)(player);
                     if (identity.key != 15431) return -5;
-                    const uintptr_t consumer = entry<uintptr_t (*)()>(0x7d1b9b8)();
-                    if (consumer) entry<void (*)(uintptr_t)>(0x7d1ba58)(consumer);
+                    const uintptr_t consumer = entry<uintptr_t (*)()>(0x7d1db74)();
+                    if (consumer) entry<void (*)(uintptr_t)>(0x7d1dc14)(consumer);
                     __android_log_print(ANDROID_LOG_INFO, TAG,
                         "LAB_UPDATED_ARCHIVE_VERIFIED players=%u appearances=%u samplePlayer=verified", players, appearances);
                     return 1;
@@ -2785,20 +2785,20 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeLoadUpdate
 }
 
 static bool matches_updated_database_lab(uint32_t expected_players) {
-    const uintptr_t owner = entry<uintptr_t (*)()>(0x847fb58)();
+    const uintptr_t owner = entry<uintptr_t (*)()>(0x8481d78)();
     if (!owner || *reinterpret_cast<const uint32_t *>(owner + 0x30) != 4) return false;
     const uintptr_t work = *reinterpret_cast<const uintptr_t *>(owner + 0x40);
     const uintptr_t edit = *reinterpret_cast<const uintptr_t *>(owner + 0x50);
     if (!work || !edit || *reinterpret_cast<const uint32_t *>(work + 0x2686098) != expected_players ||
         *reinterpret_cast<const uint32_t *>(edit + 0x66b0c4) != expected_players) return false;
     struct PlayerIdentity { uint32_t id, padding; uint64_t key; };
-    return entry<PlayerIdentity (*)(uintptr_t)>(0x6a5135c)(work + 29 * 0x1d0).key == 15431;
+    return entry<PlayerIdentity (*)(uintptr_t)>(0x6a5350c)(work + 29 * 0x1d0).key == 15431;
 }
 
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeApplyUpdatedDatabaseLab(
         JNIEnv *env, jobject self, jlong base, jint expected_players) {
     if (!valid(base) || !g_core_ready || g_client || g_match_stage || expected_players <= 0 ||
-        peerlink_engine_version() != PEERLINK_ENGINE_1120) return -1;
+        peerlink_engine_version() != PEERLINK_ENGINE_1121) return -1;
     if (g_saved_database_ready) {
         TaskLock lock;
         return lock.manager && matches_updated_database_lab(static_cast<uint32_t>(expected_players)) ? 1 : -5;
@@ -2814,7 +2814,7 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeApplyUpdate
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeVerifyUpdatedDatabaseLab(
         JNIEnv *, jobject, jlong base, jint expected_players) {
     if (!valid(base) || !g_saved_database_ready || !g_client || g_match_stage || expected_players <= 0 ||
-        peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
+        peerlink_engine_version() != PEERLINK_ENGINE_1121) return JNI_FALSE;
     TaskLock lock;
     return lock.manager && matches_updated_database_lab(static_cast<uint32_t>(expected_players)) ? JNI_TRUE : JNI_FALSE;
 }
@@ -2823,27 +2823,27 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeVerifyU
 // match setup. It neither starts the match nor writes a completion state.
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeUserSyncLab(
         JNIEnv *, jobject, jlong base, jboolean start) {
-    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client ||
+    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1121 || !g_client ||
         !g_channel_peer || (g_match_stage && (start || lab_match_blocked()))) return -1;
     TaskLock lock;
     if (!lock.manager) return -2;
     if (start) {
         if (g_user_sync_task) return -3;
-        const uintptr_t model = *reinterpret_cast<uintptr_t *>(g_base + 0xa877750);
+        const uintptr_t model = *reinterpret_cast<uintptr_t *>(g_base + 0xa879b50);
         if (!model || *reinterpret_cast<uint32_t *>(model + 0x7b8) != 5 ||
             !*reinterpret_cast<unsigned char *>(model + 0x7f1) ||
             *reinterpret_cast<unsigned char *>(model + 0x7f2)) return -4;
         const uintptr_t task_root = *reinterpret_cast<uintptr_t *>(lock.manager + 0x118);
         if (!task_root) return -5;
-        const uintptr_t task = entry<uintptr_t (*)(const char *)>(0x7d0a9a8)("TaskSyncUserData");
+        const uintptr_t task = entry<uintptr_t (*)(const char *)>(0x7d0cb64)("TaskSyncUserData");
         if (!task) return -6;
-        entry<void (*)(uintptr_t, uintptr_t)>(0x84639d0)(task_root, task);
+        entry<void (*)(uintptr_t, uintptr_t)>(0x8465bf0)(task_root, task);
         g_user_sync_task = task;
         g_user_sync_started_ms = monotonic_ms();
         return 1;
     }
     if (!g_user_sync_task) return -3;
-    const uintptr_t task = attached_task(lock.manager, g_user_sync_task, g_base + 0x9ba9370);
+    const uintptr_t task = attached_task(lock.manager, g_user_sync_task, g_base + 0x9bab790);
     return task ? static_cast<jint>(*reinterpret_cast<uint32_t *>(task + 0x70)) : -7;
 }
 
@@ -2855,46 +2855,46 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_l
 // Exercise the real setup entry point only in the isolated test app.
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labNormalSetup(
         JNIEnv *env, jobject self, jlong base, jlong peer, jstring squad, jstring context, jstring rules) {
-    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1121) return JNI_FALSE;
     return Java_com_peerlink_app_bot_EngineRuntime_nativeSetupMatch(env, self, base, peer, squad, context, rules, JNI_FALSE);
 }
 
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labNormalAdvance(
         JNIEnv *env, jobject self, jlong base) {
-    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return -1;
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1121) return -1;
     return Java_com_peerlink_app_bot_EngineRuntime_nativeAdvanceMatch(env, self, base, JNI_TRUE);
 }
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labNormalInput(
         JNIEnv *env, jobject self, jlong base, jint key, jboolean down) {
-    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1121) return JNI_FALSE;
     return Java_com_peerlink_app_bot_EngineRuntime_nativeInputKey(env, self, base, key, down ? 0 : 1);
 }
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labNormalMotion(
         JNIEnv *env, jobject self, jlong base, jfloat x, jfloat y, jfloat dash) {
-    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1121) return JNI_FALSE;
     return Java_com_peerlink_app_bot_EngineRuntime_nativeInputMotion(env, self, base, x, y, dash);
 }
 
 JNIEXPORT jintArray JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labNormalPlayState(
         JNIEnv *env, jobject self, jlong base, jint after_frame) {
-    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return nullptr;
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1121) return nullptr;
     return Java_com_peerlink_app_bot_EngineRuntime_nativePlayState(env, self, base, after_frame);
 }
 
 // Report only presence and identity-consistency bits, never account data.
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeContextProbeLab(
         JNIEnv *, jobject, jlong base) {
-    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client || !g_uid) return -1;
+    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1121 || !g_client || !g_uid) return -1;
     TaskLock lock;
     if (!lock.manager) return -2;
     int flags = *reinterpret_cast<uint32_t *>(g_client + 0x948) == g_uid ? 1 : 0;
-    const uintptr_t services = entry<uintptr_t (*)()>(0x7fc99b8)();
+    const uintptr_t services = entry<uintptr_t (*)()>(0x7fcbb88)();
     const uintptr_t login = services ? *reinterpret_cast<uintptr_t *>(services + 8) : 0;
     if (login) {
         flags |= 2;
-        const uint32_t login_uid = entry<uint32_t (*)(uintptr_t)>(0x7fd41ac)(login);
+        const uint32_t login_uid = entry<uint32_t (*)(uintptr_t)>(0x7fd637c)(login);
         if (login_uid == g_uid) flags |= 4;
         if (!login_uid) flags |= 8;
     }
@@ -2910,7 +2910,7 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_l
 // original login object. Never replace a nonzero different identity.
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeBindLoginUidLab(
         JNIEnv *, jobject, jlong base) {
-    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client || !g_uid || g_match_stage) return -1;
+    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1121 || !g_client || !g_uid || g_match_stage) return -1;
     TaskLock lock;
     return lock.manager ? bind_login_uid_1120(g_client, g_uid) : -2;
 }
@@ -2924,15 +2924,15 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_l
 // mapped 11.2 routines and the disposable engine's own input queue.
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeMatchResourcesLab(
         JNIEnv *env, jobject, jlong base) {
-    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client ||
+    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1121 || !g_client ||
         !g_channel_peer || !g_user_sync_task || lab_match_blocked()) return -1;
     TaskLock lock;
     if (!lock.manager) return -2;
-    const uintptr_t task = attached_task(lock.manager, g_user_sync_task, g_base + 0x9ba9370);
+    const uintptr_t task = attached_task(lock.manager, g_user_sync_task, g_base + 0x9bab790);
     if (!task || *reinterpret_cast<uint32_t *>(task + 0x70) != 4) return -3;
     if (g_lab_match_resources_ready) return 2;
-    entry<void (*)()>(0x6bf0b58)();
-    entry<void (*)()>(0x68c5a94)();
+    entry<void (*)()>(0x6bf2d08)();
+    entry<void (*)()>(0x68c7c44)();
     if (env->ExceptionCheck() || !neutral_event(env)) return -4;
     g_controller_scanned = true;
     g_lab_match_resources_ready = true;
@@ -2948,14 +2948,14 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_l
 // this test does not claim a server-authorized game ID or start a match.
 JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeMatchContextLab(
         JNIEnv *env, jobject, jlong base, jstring path) {
-    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client ||
+    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1121 || !g_client ||
         !g_channel_peer || !g_user_sync_task || !g_lab_match_resources_ready || lab_match_blocked() || !path) return -100;
     const char *file = env->GetStringUTFChars(path, nullptr);
     if (!file) return -101;
     long result = -102;
     {
         TaskLock lock;
-        const uintptr_t task = lock.manager ? attached_task(lock.manager, g_user_sync_task, g_base + 0x9ba9370) : 0;
+        const uintptr_t task = lock.manager ? attached_task(lock.manager, g_user_sync_task, g_base + 0x9bab790) : 0;
         if (task && *reinterpret_cast<uint32_t *>(task + 0x70) == 4)
             result = peerlink_live_match_context_input(g_base, file);
         if (result == 1) g_lab_match_context_ready = true;
@@ -2973,7 +2973,7 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_
 // setters after the context input. The normal match remains unstarted.
 JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeMatchRulesLab(
         JNIEnv *env, jobject, jlong base, jstring path) {
-    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client ||
+    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1121 || !g_client ||
         !g_channel_peer || !g_lab_match_context_ready || lab_match_blocked() || !path || g_squad_path.empty()) return -100;
     const char *file = env->GetStringUTFChars(path, nullptr);
     if (!file) return -101;
@@ -2983,9 +2983,9 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeMatchRules
         if (lock.manager) {
             if (g_lab_match_rules_ready) result = 2;
             else {
-                entry<void (*)()>(0x7cec0ec)();
-                const uintptr_t commissioner = entry<uintptr_t (*)()>(0x7cec434)();
-                if (!commissioner || *reinterpret_cast<uintptr_t *>(commissioner) != g_base + 0x9ba73c8) result = -103;
+                entry<void (*)()>(0x7cee2a8)();
+                const uintptr_t commissioner = entry<uintptr_t (*)()>(0x7cee5f0)();
+                if (!commissioner || *reinterpret_cast<uintptr_t *>(commissioner) != g_base + 0x9ba97e8) result = -103;
                 else {
                     result = peerlink_room_rules_input(g_base, file);
                     if (result == 1 && peerlink_squad_metadata_install_1120_lab(g_base, 0, g_uid, g_squad_path.c_str()) <= 0)
@@ -3008,18 +3008,18 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_
 // original tick owns all state transitions; completion is never fabricated.
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSettingsSyncLab(
         JNIEnv *, jobject, jlong base, jboolean start) {
-    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client ||
+    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1121 || !g_client ||
         !g_channel_peer || !g_lab_match_rules_ready || lab_match_blocked()) return -1;
     TaskLock lock;
     if (!lock.manager) return -2;
-    const uintptr_t table = g_base + 0x9ba8120;
+    const uintptr_t table = g_base + 0x9baa540;
     if (start) {
-        if (g_lab_settings_sync_task || *reinterpret_cast<uintptr_t *>(g_base + 0xa884b28)) return -3;
-        const uintptr_t commissioner = entry<uintptr_t (*)()>(0x7cec434)();
-        if (!attached_task(lock.manager, commissioner, g_base + 0x9ba73c8)) return -4;
-        if (*reinterpret_cast<uintptr_t *>(table) != g_base + 0x7d011cc) return -5;
-        const uintptr_t task = entry<uintptr_t (*)()>(0x7d0034c)();
-        if (!task || *reinterpret_cast<uintptr_t *>(g_base + 0xa884b28) != task) return -6;
+        if (g_lab_settings_sync_task || *reinterpret_cast<uintptr_t *>(g_base + 0xa886f28)) return -3;
+        const uintptr_t commissioner = entry<uintptr_t (*)()>(0x7cee5f0)();
+        if (!attached_task(lock.manager, commissioner, g_base + 0x9ba97e8)) return -4;
+        if (*reinterpret_cast<uintptr_t *>(table) != g_base + 0x7d03388) return -5;
+        const uintptr_t task = entry<uintptr_t (*)()>(0x7d02508)();
+        if (!task || *reinterpret_cast<uintptr_t *>(g_base + 0xa886f28) != task) return -6;
         if (!attached_task(lock.manager, task, table)) return -7;
         const uint32_t state = *reinterpret_cast<uint32_t *>(task + 0x70);
         if (state >= 4) return -8 - static_cast<jint>(state);
@@ -3035,7 +3035,7 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeSettingsSyn
     if (!g_lab_settings_sync_task) return -3;
     const uint32_t state = g_lab_settings_sync_state.load(std::memory_order_acquire);
     if (state >= 4) return static_cast<jint>(state);
-    if (*reinterpret_cast<uintptr_t *>(g_base + 0xa884b28) != g_lab_settings_sync_task ||
+    if (*reinterpret_cast<uintptr_t *>(g_base + 0xa886f28) != g_lab_settings_sync_task ||
         !attached_task(lock.manager, g_lab_settings_sync_task,
             reinterpret_cast<uintptr_t>(g_lab_settings_sync_vtable.data() + 2))) return -7;
     return static_cast<jint>(state);
@@ -3051,12 +3051,12 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_l
 // create its own child tasks and advance itself after the queued state.
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeMatchReportingLab(
         JNIEnv *, jobject, jlong base, jboolean start) {
-    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client ||
+    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1121 || !g_client ||
         !g_channel_peer || !g_lab_match_rules_ready || !g_lab_settings_sync_task || lab_match_blocked()) return -1;
     TaskLock lock;
     if (!lock.manager) return -2;
-    const uintptr_t commissioner = entry<uintptr_t (*)()>(0x7cec434)();
-    if (!attached_task(lock.manager, commissioner, g_base + 0x9ba73c8)) return -3;
+    const uintptr_t commissioner = entry<uintptr_t (*)()>(0x7cee5f0)();
+    if (!attached_task(lock.manager, commissioner, g_base + 0x9ba97e8)) return -3;
     auto &state = *reinterpret_cast<uint32_t *>(commissioner + 0xac);
     if (!start) {
         if (!g_lab_reporting_queued) return -4;
@@ -3069,24 +3069,24 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeMatchReport
     if (g_lab_reporting_queued || state != 0) return -5;
     const uint32_t sync_state = g_lab_settings_sync_state.load(std::memory_order_acquire);
     if (sync_state >= 5) return -6;
-    if (sync_state < 4 && (*reinterpret_cast<uintptr_t *>(g_base + 0xa884b28) != g_lab_settings_sync_task ||
+    if (sync_state < 4 && (*reinterpret_cast<uintptr_t *>(g_base + 0xa886f28) != g_lab_settings_sync_task ||
         !attached_task(lock.manager, g_lab_settings_sync_task,
             reinterpret_cast<uintptr_t>(g_lab_settings_sync_vtable.data() + 2)))) return -14;
     for (uintptr_t offset : {0x80u, 0x88u, 0x90u, 0x98u, 0xa0u})
         if (*reinterpret_cast<uintptr_t *>(commissioner + offset)) return -7;
     if (*reinterpret_cast<unsigned char *>(commissioner + 0xc1) ||
         *reinterpret_cast<unsigned char *>(commissioner + 0xc2)) return -8;
-    const uintptr_t root = entry<uintptr_t (*)()>(0x7c46718)();
+    const uintptr_t root = entry<uintptr_t (*)()>(0x7c488d4)();
     if (!root || !*reinterpret_cast<uintptr_t *>(root + 0x20)) return -9;
-    const uintptr_t online = entry<uintptr_t (*)()>(0x7bccdf0)();
+    const uintptr_t online = entry<uintptr_t (*)()>(0x7bcefac)();
     if (!online) return -10;
-    entry<void (*)(uintptr_t)>(0x7bd3bbc)(online);
-    if (!entry<uintptr_t (*)()>(0x800645c)()) {
-        const uintptr_t task_root = entry<uintptr_t (*)(uintptr_t, uint32_t)>(0x8461a2c)(lock.manager, 0);
+    entry<void (*)(uintptr_t)>(0x7bd5d78)(online);
+    if (!entry<uintptr_t (*)()>(0x8008684)()) {
+        const uintptr_t task_root = entry<uintptr_t (*)(uintptr_t, uint32_t)>(0x8463c4c)(lock.manager, 0);
         if (!task_root) return -11;
-        const uintptr_t service = entry<uintptr_t (*)()>(0x8006308)();
+        const uintptr_t service = entry<uintptr_t (*)()>(0x8008530)();
         if (!service) return -12;
-        entry<void (*)(uintptr_t, uintptr_t)>(0x84639d0)(task_root, service);
+        entry<void (*)(uintptr_t, uintptr_t)>(0x8465bf0)(task_root, service);
     }
     state = 7;
     g_lab_reporting_queued = true;
@@ -3112,18 +3112,18 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_l
 // observes the original scene; it does not click through or alter its state.
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativePreMenuLab(
         JNIEnv *, jobject, jlong base, jboolean start) {
-    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client ||
+    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1121 || !g_client ||
         !g_channel_peer || !g_lab_reporting_queued || lab_match_blocked()) return -1;
     TaskLock lock;
     if (!lock.manager) return -2;
-    const uintptr_t flow = *reinterpret_cast<uintptr_t *>(g_base + 0xa7f6438);
+    const uintptr_t flow = *reinterpret_cast<uintptr_t *>(g_base + 0xa7f8838);
     if (!flow) return -4;
     if (start) {
         if (g_lab_pre_menu_queued) return 2;
-        const uintptr_t commissioner = entry<uintptr_t (*)()>(0x7cec434)();
-        if (!attached_task(lock.manager, commissioner, g_base + 0x9ba73c8) ||
+        const uintptr_t commissioner = entry<uintptr_t (*)()>(0x7cee5f0)();
+        if (!attached_task(lock.manager, commissioner, g_base + 0x9ba97e8) ||
             *reinterpret_cast<uint32_t *>(commissioner + 0xac) != 8) return -3;
-        entry<void (*)(uintptr_t, const char *)>(0x6bf9944)(flow + 0x118, "Online/Match/MatchProcessPreMenu");
+        entry<void (*)(uintptr_t, const char *)>(0x6bfbaf4)(flow + 0x118, "Online/Match/MatchProcessPreMenu");
         g_lab_pre_menu_queued = true;
         return 1;
     }
@@ -3169,7 +3169,7 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_l
 // has reached it with verified user data. Never set engine progress fields.
 JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativePreviewLab(
         JNIEnv *, jobject, jlong base, jboolean diagnostics) {
-    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client ||
+    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1121 || !g_client ||
         !g_channel_peer || !g_lab_match_context_ready || !g_lab_match_rules_ready ||
         !g_lab_pre_menu_queued || !g_lab_match_resources_ready || lab_match_blocked()) return -1;
     TaskLock lock;
@@ -3192,7 +3192,7 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_
 // host's headless introduction action on the mapped updated flow.
 JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativeIntroLab(
         JNIEnv *, jobject, jlong base, jboolean diagnostics, jboolean startPitch) {
-    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_client ||
+    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1121 || !g_client ||
         !g_channel_peer || !g_lab_pre_menu_queued || !g_lab_match_rules_ready || lab_match_blocked() ||
         g_lab_settings_sync_state.load(std::memory_order_acquire) != 4) return -1;
     TaskLock lock;
@@ -3223,27 +3223,26 @@ JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_
 }
 
 // The stock 11.2 launch path resolves the server room category and uses
-// 0x7d12570 to map it to a game mode. The headless path starts later and
+// 0x7d1472c to map it to a game mode. The headless path starts later and
 // previously left that mode at 1. Test the original helper for the observed
 // category 10 only; do not synthesize a restart result or patch the branch.
 static bool initialize_original_room_mode_lab() {
-    constexpr uint8_t build[] = {0xfc,0x7a,0x6e,0x42,0x48,0x3e,0xda,0x80,
-        0x87,0x2b,0x78,0x4c,0x69,0xf7,0xb5,0xe4};
+    constexpr uint8_t build[] = {0x17,0xf4,0xe4,0x1c,0xd1,0xe4,0xb8,0xc9,0x25,0x3b,0x8d,0xc6,0x5a,0x21,0xd2,0x10};
     constexpr uint32_t helper[] = {0xa9be7bfd,0xa9014ff4,0x910003fd,
         0x7100901f,0x540000e8,0x2a0003f3};
     if (!g_base || std::memcmp(reinterpret_cast<const void *>(g_base + 0x318), build, sizeof(build)) ||
-        std::memcmp(reinterpret_cast<const void *>(g_base + 0x7d12570), helper, sizeof(helper))) return false;
-    const uintptr_t root = entry<uintptr_t (*)()>(0x7c46718)();
+        std::memcmp(reinterpret_cast<const void *>(g_base + 0x7d1472c), helper, sizeof(helper))) return false;
+    const uintptr_t root = entry<uintptr_t (*)()>(0x7c488d4)();
     const uintptr_t model = root ? *reinterpret_cast<const uintptr_t *>(root + 0x20) : 0;
-    const uintptr_t context = entry<uintptr_t (*)()>(0x845e5b0)();
+    const uintptr_t context = entry<uintptr_t (*)()>(0x84607d0)();
     if (!model || !context) return false;
     const uint32_t category = *reinterpret_cast<const uint32_t *>(model + 0x30);
     if (category != 10) return false; // guard the table read before indexing
     const uint8_t before = *reinterpret_cast<const uint8_t *>(context);
-    const uint8_t mapped = *reinterpret_cast<const uint8_t *>(g_base + 0xc8d1f0 + category);
+    const uint8_t mapped = *reinterpret_cast<const uint8_t *>(g_base + 0xc8d9f8 + category);
     if (!peerlink::room_mode_lab::allowed(category, before, mapped)) return false;
-    if (before != mapped) entry<void (*)(uint32_t)>(0x7d12570)(category);
-    const uintptr_t after_context = entry<uintptr_t (*)()>(0x845e5b0)();
+    if (before != mapped) entry<void (*)(uint32_t)>(0x7d1472c)(category);
+    const uintptr_t after_context = entry<uintptr_t (*)()>(0x84607d0)();
     if (after_context != context || *reinterpret_cast<const uint8_t *>(context) != mapped) return false;
     peerlink_journal("LAB_ORIGINAL_ROOM_MODE category=%u before=%u after=%u", category,
                      unsigned(before), unsigned(mapped));
@@ -3261,7 +3260,7 @@ static jint advance_updated_match_lab(JNIEnv *env, jobject self, jlong base, jbo
 #ifndef PEERLINK_NATURAL_HALFTIME_TEST
         peerlink_halftime_handoff_poll_lab(g_base);
 #endif
-        const auto model = *reinterpret_cast<const uintptr_t *>(g_base + 0xa877750);
+        const auto model = *reinterpret_cast<const uintptr_t *>(g_base + 0xa879b50);
         if (model && *reinterpret_cast<const uint8_t *>(model + 0x7f2)) return -201;
     }
     if (!g_user_sync_complete) {
@@ -3351,17 +3350,17 @@ static jint advance_updated_match_lab(JNIEnv *env, jobject self, jlong base, jbo
         const auto match = *reinterpret_cast<const uintptr_t *>(g_base + peerlink::kMatchDiagnostic1120.match);
         const unsigned phase = match ? *reinterpret_cast<const uint8_t *>(match + 0x138) : 0;
         if (phase >= 7 && phase <= 17 && phase != 14 && phase != 15) {
-            const auto owner = entry<uintptr_t (*)()>(0x847fb58)();
+            const auto owner = entry<uintptr_t (*)()>(0x8481d78)();
             const auto work = owner ? *reinterpret_cast<const uintptr_t *>(owner + 0x48) : 0;
-            const auto sim = entry<uintptr_t (*)()>(0x6ae26e8)();
-            const auto settings_root = sim ? entry<uintptr_t (*)(uintptr_t)>(0x6ae7bac)(sim) : 0;
+            const auto sim = entry<uintptr_t (*)()>(0x6ae4898)();
+            const auto settings_root = sim ? entry<uintptr_t (*)(uintptr_t)>(0x6ae9d5c)(sim) : 0;
             if (work) {
                 const auto source = work + 0x6c4c0;
                 if (*reinterpret_cast<const uint8_t *>(source + 0x102) != 1)
-                    entry<void (*)(uintptr_t, uint32_t)>(0x84cd2d8)(source, 1);
+                    entry<void (*)(uintptr_t, uint32_t)>(0x84cf4f8)(source, 1);
             }
             if (settings_root && *reinterpret_cast<const uint8_t *>(settings_root + 0xf3) != 1)
-                entry<void (*)(uintptr_t, uint32_t)>(0x7443d90)(settings_root, 1);
+                entry<void (*)(uintptr_t, uint32_t)>(0x7445f40)(settings_root, 1);
         }
     }
     return peerlink_match_check_failed() ? -214 : g_match_stage;
@@ -3371,7 +3370,7 @@ static jint advance_updated_match_lab(JNIEnv *env, jobject self, jlong base, jbo
 // engine still decides whether it takes effect and transmits its commands.
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativePassLab(
         JNIEnv *env, jobject, jlong base, jboolean down) {
-    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !g_controller_scanned ||
+    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1121 || !g_controller_scanned ||
         !g_lab_pre_menu_queued || !g_channel_home || !g_uid || g_match_stage ||
         g_lab_settings_sync_state.load(std::memory_order_acquire) != 4) return JNI_FALSE;
     if (down) {
@@ -3384,8 +3383,8 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativePassLab
         if (!controller) return JNI_FALSE;
         const auto frame = *reinterpret_cast<const uint32_t *>(controller + 0x30);
         uint32_t reason = 0;
-        const auto waiting = frame ? entry<uint32_t (*)(uintptr_t, uint32_t *)>(0x7169184)(service, &reason) : ~0U;
-        const unsigned tick_gate = *reinterpret_cast<const uint8_t *>(g_base + 0xa7fc5c0);
+        const auto waiting = frame ? entry<uint32_t (*)(uintptr_t, uint32_t *)>(0x716b334)(service, &reason) : ~0U;
+        const unsigned tick_gate = *reinterpret_cast<const uint8_t *>(g_base + 0xa7fe9c0);
         const unsigned pending_stop = *reinterpret_cast<const uint8_t *>(controller + 0x45);
         const unsigned stopped = *reinterpret_cast<const uint8_t *>(controller + 0x49);
         __android_log_print(ANDROID_LOG_INFO, TAG, "LAB_PASS home=%u frame=%u waiting=%u tickGate=%u pendingStop=%u stopped=%u",
@@ -3393,16 +3392,16 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_EngineRuntime_nativePassLab
         if (!frame || waiting || tick_gate != 1 || pending_stop || stopped) return JNI_FALSE;
         // The old host applied both original controller setters after the
         // pitch loaded. This test is called only for a room that permits it.
-        const auto owner = entry<uintptr_t (*)()>(0x847fb58)();
+        const auto owner = entry<uintptr_t (*)()>(0x8481d78)();
         const auto work = owner ? *reinterpret_cast<const uintptr_t *>(owner + 0x48) : 0;
         if (!work) return JNI_FALSE;
         const auto source = work + 0x6c4c0;
-        const auto root = entry<uintptr_t (*)()>(0x6ae26e8)();
-        const auto settings = root ? entry<uintptr_t (*)(uintptr_t)>(0x6ae7bac)(root) : 0;
+        const auto root = entry<uintptr_t (*)()>(0x6ae4898)();
+        const auto settings = root ? entry<uintptr_t (*)(uintptr_t)>(0x6ae9d5c)(root) : 0;
         const unsigned prior_source = *reinterpret_cast<const uint8_t *>(source + 0x102);
         const int prior_settings = settings ? *reinterpret_cast<const uint8_t *>(settings + 0xf3) : -1;
-        if (prior_source != 1) entry<void (*)(uintptr_t, uint32_t)>(0x84cd2d8)(source, 1);
-        if (settings && prior_settings != 1) entry<void (*)(uintptr_t, uint32_t)>(0x7443d90)(settings, 1);
+        if (prior_source != 1) entry<void (*)(uintptr_t, uint32_t)>(0x84cf4f8)(source, 1);
+        if (settings && prior_settings != 1) entry<void (*)(uintptr_t, uint32_t)>(0x7445f40)(settings, 1);
         __android_log_print(ANDROID_LOG_INFO, TAG, "LAB_PASS_CONTROLLER source=%u settings=%d",
                             prior_source, prior_settings);
     }
@@ -3421,13 +3420,13 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTe
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labConfigureLocalDiscovery(
         JNIEnv *env, jobject self, jlong base, jstring address) {
-    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1121) return JNI_FALSE;
     return Java_com_peerlink_app_bot_EngineRuntime_nativeConfigureLocalDiscovery(env, self, base, address);
 }
 
 JNIEXPORT jlong JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labStartClient(
         JNIEnv *env, jobject self, jlong base, jlong uid) {
-    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return 0;
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1121) return 0;
     return Java_com_peerlink_app_bot_EngineRuntime_nativeStart(env, self, base, uid);
 }
 
@@ -3438,7 +3437,7 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTe
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labOpenRestart(
         JNIEnv *env, jobject, jstring path) {
-    if (peerlink_engine_version() != PEERLINK_ENGINE_1120 || !path) return JNI_FALSE;
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1121 || !path) return JNI_FALSE;
     const char *value = env->GetStringUTFChars(path, nullptr);
     if (!value) return JNI_FALSE;
     const bool opened = peerlink_open_restart_journal(value);
@@ -3448,19 +3447,19 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTe
 
 JNIEXPORT jbyteArray JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labTurnRequest(
         JNIEnv *env, jobject self, jlong base) {
-    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return nullptr;
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1121) return nullptr;
     return Java_com_peerlink_app_bot_EngineRuntime_nativeTurnRequest(env, self, base);
 }
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labConfigureTurn(
         JNIEnv *env, jobject self, jlong base, jbyteArray input) {
-    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1121) return JNI_FALSE;
     return Java_com_peerlink_app_bot_EngineRuntime_nativeConfigureTurn(env, self, base, input);
 }
 
 JNIEXPORT jbyteArray JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labBuildBlock(
         JNIEnv *env, jobject, jlong base, jint family, jstring address, jint port) {
-    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1120 || !address) return nullptr;
+    if (!valid(base) || peerlink_engine_version() != PEERLINK_ENGINE_1121 || !address) return nullptr;
     const char *text = env->GetStringUTFChars(address, nullptr);
     if (!text) return nullptr;
     unsigned char block[0x80]{};
@@ -3474,44 +3473,44 @@ JNIEXPORT jbyteArray JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhone
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labSetPeers(
         JNIEnv *env, jobject self, jlong base, jbyteArray record) {
-    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1121) return JNI_FALSE;
     return Java_com_peerlink_app_bot_EngineRuntime_nativeSetPeers(env, self, base, record);
 }
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labBeginIntroduction(
         JNIEnv *env, jobject self, jlong base, jlong peer, jlong connecting_start) {
-    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1121) return JNI_FALSE;
     return Java_com_peerlink_app_bot_EngineRuntime_nativeBeginIntroduction(env, self, base, peer, connecting_start);
 }
 
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labTransportIoReady(
         JNIEnv *env, jobject self, jlong base) {
-    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return -1;
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1121) return -1;
     return Java_com_peerlink_app_bot_EngineRuntime_nativeTransportIoReady(env, self, base);
 }
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labOpenSession(
         JNIEnv *env, jobject self, jlong base, jlong peer, jlong connecting_start) {
-    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1121) return JNI_FALSE;
     return Java_com_peerlink_app_bot_EngineRuntime_nativeOpenSession(env, self, base, peer, connecting_start);
 }
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labPrepareChannels(
         JNIEnv *env, jobject self, jlong base, jlong peer, jlong home, jstring squad) {
-    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1121) return JNI_FALSE;
     return Java_com_peerlink_app_bot_EngineRuntime_nativePrepareChannels(env, self, base, peer, home, squad);
 }
 
 JNIEXPORT jlongArray JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labSnapshot(
         JNIEnv *env, jobject self, jlong base) {
-    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return nullptr;
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1121) return nullptr;
     return Java_com_peerlink_app_bot_EngineRuntime_nativeSnapshot(env, self, base, JNI_TRUE);
 }
 
 JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labConfigureServerSettings(
         JNIEnv *env, jobject self, jlong base, jboolean revision, jstring protocol,
         jstring online, jintArray thresholds) {
-    if (peerlink_engine_version() != PEERLINK_ENGINE_1120) return JNI_FALSE;
+    if (peerlink_engine_version() != PEERLINK_ENGINE_1121) return JNI_FALSE;
     return Java_com_peerlink_app_bot_EngineRuntime_nativeConfigureServerSettings(
         env, self, base, revision, protocol, online, thresholds);
 }
@@ -3520,18 +3519,18 @@ JNIEXPORT jboolean JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTe
 // entry point is absent from production builds and does not create a room.
 JNIEXPORT jintArray JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labServerSettingsState(
         JNIEnv *env, jobject, jlong base) {
-    if (!valid(base) || !g_client || peerlink_engine_version() != PEERLINK_ENGINE_1120) return nullptr;
+    if (!valid(base) || !g_client || peerlink_engine_version() != PEERLINK_ENGINE_1121) return nullptr;
     std::array<jint, 4> result{};
     size_t count = 0;
     {
         TaskLock lock;
         if (!lock.manager) return nullptr;
-        const uintptr_t services = entry<uintptr_t (*)()>(0x7fc99b8)();
+        const uintptr_t services = entry<uintptr_t (*)()>(0x7fcbb88)();
         const uintptr_t config = services ? *reinterpret_cast<uintptr_t *>(services + 0x10) : 0;
-        const uintptr_t game = entry<uintptr_t (*)(uint32_t)>(0x7c46718)(1);
+        const uintptr_t game = entry<uintptr_t (*)(uint32_t)>(0x7c488d4)(1);
         const uintptr_t match = game ? *reinterpret_cast<uintptr_t *>(game + 0x10) : 0;
         if (!config || !match) return nullptr;
-        const uintptr_t list = entry<uintptr_t (*)(uintptr_t)>(0x7c7b79c)(match);
+        const uintptr_t list = entry<uintptr_t (*)(uintptr_t)>(0x7c7d958)(match);
         const uintptr_t begin = *reinterpret_cast<const uintptr_t *>(list + 8);
         const uintptr_t end = *reinterpret_cast<const uintptr_t *>(list + 0x10);
         if (end < begin || (end - begin) % sizeof(jint) != 0 ||
@@ -3549,7 +3548,7 @@ JNIEXPORT jintArray JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneT
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labVerifySquadMetadata(
         JNIEnv *env, jobject, jlong base, jint account, jstring path) {
     if (!valid(base) || !g_core_ready || g_client || g_match_stage || account <= 0 || !path ||
-        peerlink_engine_version() != PEERLINK_ENGINE_1120) return -1;
+        peerlink_engine_version() != PEERLINK_ENGINE_1121) return -1;
     const char *file = env->GetStringUTFChars(path, nullptr);
     if (!file) return -2;
     const int result = peerlink_squad_metadata_verify_1120(g_base, static_cast<uint32_t>(account), file);
@@ -3560,7 +3559,7 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_l
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labVerifySquadParameters(
         JNIEnv *env, jobject, jlong base, jint account, jstring path) {
     if (!valid(base) || !g_core_ready || g_client || g_match_stage || account <= 0 || !path ||
-        peerlink_engine_version() != PEERLINK_ENGINE_1120) return -1;
+        peerlink_engine_version() != PEERLINK_ENGINE_1121) return -1;
     const char *file = env->GetStringUTFChars(path, nullptr);
     if (!file) return -2;
     const int result = peerlink_squad_parameters_verify_1120(g_base, static_cast<uint32_t>(account), file);
@@ -3571,7 +3570,7 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_l
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labLiveSquadMetadata(
         JNIEnv *env, jobject, jlong base, jint side, jint account, jstring path, jboolean install) {
     if (!valid(base) || !g_core_ready || g_client || g_match_stage || account <= 0 || side < 0 || side > 1 ||
-        !path || peerlink_engine_version() != PEERLINK_ENGINE_1120) return -1;
+        !path || peerlink_engine_version() != PEERLINK_ENGINE_1121) return -1;
     const char *file = env->GetStringUTFChars(path, nullptr);
     if (!file) return -2;
     int result = -8;
@@ -3590,7 +3589,7 @@ JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_l
 JNIEXPORT jint JNICALL Java_com_peerlink_app_bot_UpdatedEngineStartupPhoneTest_labLivePlayerCache(
         JNIEnv *env, jobject, jlong base, jint account, jstring path, jboolean install) {
     if (!valid(base) || !g_core_ready || g_client || g_match_stage || account <= 0 || !path ||
-        peerlink_engine_version() != PEERLINK_ENGINE_1120) return -1;
+        peerlink_engine_version() != PEERLINK_ENGINE_1121) return -1;
     const char *file = env->GetStringUTFChars(path, nullptr);
     if (!file) return -2;
     int result = -7;

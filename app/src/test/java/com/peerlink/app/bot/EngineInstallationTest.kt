@@ -26,6 +26,22 @@ class EngineInstallationTest {
         }
     }
 
+    @Test fun patchNeedsBothTheExpectedNameAndPlayBuildCode() {
+        val current = installed.copy(versionName = "11.2.1", versionCode = 311020101)
+        assertSame(current, EngineBridge.requireSupportedInstallation(current, updatedLab = true))
+        assertThrows(EngineBridge.InstallationUnavailable::class.java) {
+            EngineBridge.requireSupportedInstallation(current)
+        }
+        for (candidate in listOf(current.copy(versionCode = 311020001), current.copy(versionName = "11.2.0"),
+                current.copy(versionCode = 311020102), current.copy(versionName = "11.2.2"))) {
+            assertThrows(EngineBridge.InstallationUnavailable::class.java) {
+                EngineBridge.requireSupportedInstallation(candidate, updatedLab = true)
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) { GateProtocol.forGameVersion(current.versionName) }
+        assertNotEquals(current.versionName, GameDatabaseUpdate.updated.engineVersion)
+    }
+
     @Test fun updatedEngineIsRestrictedToExplicitlyEnabledTestPackages() {
         for (name in listOf("com.peerlink.app.enginetest", "com.peerlink.app.preview.enginetest")) {
             assertTrue(EngineBridge.isUpdatedRoomLabPackage(true, name))

@@ -159,7 +159,7 @@ void peerlink_clear_current_restart() {
 
 void peerlink_record_current_restart(uintptr_t base, uintptr_t controller, uint32_t localPad) {
     CurrentFrame sample;
-    if (base && controller && peerlink_engine_version() == PEERLINK_ENGINE_1120) {
+    if (base && controller && peerlink_engine_version() == PEERLINK_ENGINE_1121) {
         const auto &layout = peerlink::kMatchDiagnostic1120;
         const auto &restart = peerlink::kRestart1120;
         const uintptr_t match = pointer(base + layout.match);

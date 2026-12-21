@@ -309,7 +309,7 @@ int peerlink_player_cache_import(uintptr_t base, u32 account, const char *path)
 #ifdef PEERLINK_ENGINE_LAB
 #include <string.h>
 
-/* DTO version 2 is a separate 11.2.0 local diagnostic format. */
+/* DTO version 2 is a separate 11.2.1 local diagnostic format. */
 enum { PARAMETERS_1120 = 149 };
 typedef struct { u32 id, uniform; u64 serial; u32 parameters[PARAMETERS_1120], padding; } UpdatedPlayer;
 _Static_assert(sizeof(UpdatedPlayer) == 616, "updated player DTO size");
@@ -363,13 +363,13 @@ static int updated_player_parameters_valid(const UpdatedPlayer *player)
 }
 
 /* Lab-only round trip through the signed 11.2 loader and reader. Original
- * 0x7d89458 reads exactly 149 u32 values. Its setter at 0x84e2424 and the
- * getter at 0x84e1854 access a standalone 0x38-byte packed parameter bank.
+ * 0x7d8b614 reads exactly 149 u32 values. Its setter at 0x84e47ec and the
+ * getter at 0x84e3c1c access a standalone 0x38-byte packed parameter bank.
  * This entry point never installs a team or inserts a cache record. */
 __attribute__((visibility("default")))
 int peerlink_squad_parameters_verify_1120(uintptr_t base, u32 account, const char *path)
 {
-    if (!base || !account || !path || peerlink_engine_version() != PEERLINK_ENGINE_1120) return -1;
+    if (!base || !account || !path || peerlink_engine_version() != PEERLINK_ENGINE_1121) return -1;
     SquadHeader header;
     UpdatedPlayer *players;
     int result = read_updated_squad_dto(path, account, &header, &players);
@@ -383,11 +383,11 @@ int peerlink_squad_parameters_verify_1120(uintptr_t base, u32 account, const cha
         uintptr_t parameters[3] = {(uintptr_t)values, (uintptr_t)(values + PARAMETERS_1120),
                                   (uintptr_t)(values + PARAMETERS_1120)};
         _Alignas(u64) u32 packed[0x38 / sizeof(u32)] = {0};
-        ((LoadParameters)(base + 0x7d89458))(parameters, packed, 0);
+        ((LoadParameters)(base + 0x7d8b614))(parameters, packed, 0);
         for (u32 j = 0; j < PARAMETERS_1120; ++j) {
             u32 value = 0;
-            if (!((GetParameter)(base + 0x84e1854))(packed, j, &value) || value != values[j]) {
-                dprintf(2, "SQUAD_PARAMETER_MISMATCH version=11.2.0 player=%u parameter=%u value=%u/%u\n",
+            if (!((GetParameter)(base + 0x84e3c1c))(packed, j, &value) || value != values[j]) {
+                dprintf(2, "SQUAD_PARAMETER_MISMATCH version=11.2.1 player=%u parameter=%u value=%u/%u\n",
                         i, j, value, values[j]);
                 result = -7;
                 break;
@@ -396,7 +396,7 @@ int peerlink_squad_parameters_verify_1120(uintptr_t base, u32 account, const cha
         if (result < 0) break;
     }
     if (result > 0)
-        dprintf(2, "SQUAD_PARAMETERS_VERIFIED version=11.2.0 players=%u parameters_each=%u\n",
+        dprintf(2, "SQUAD_PARAMETERS_VERIFIED version=11.2.1 players=%u parameters_each=%u\n",
                 header.count, PARAMETERS_1120);
     free(players);
     return result;
@@ -538,16 +538,16 @@ static int updated_team_metadata_roundtrip(const UpdatedTeamApi *api, unsigned c
 static UpdatedTeamApi updated_team_api(uintptr_t base)
 {
     return (UpdatedTeamApi) {
-        .construct = (void (*)(void *))(base + 0x6bedb0c),
-        .destroy = (void (*)(void *))(base + 0x6bedd38),
-        .copy = (void *(*)(void *, const void *))(base + 0x6b1579c),
-        .set_club = (void (*)(void *, const u32 *, const u32 *))(base + 0x6a58808),
-        .set_identity = (void (*)(void *, u64, u64))(base + 0x6a4b088),
-        .set_role = (void (*)(void *, u32, u32))(base + 0x84f06f4),
-        .position = (void (*)(void *, u32, u32))(base + 0x720aa00),
-        .set_position = (void (*)(void *, u32, const void *))(base + 0x84f070c),
-        .get_role = (u32 (*)(const void *, u32))(base + 0x84f0728),
-        .get_position = (const unsigned char *(*)(const void *, u32))(base + 0x84f0748),
+        .construct = (void (*)(void *))(base + 0x6befcbc),
+        .destroy = (void (*)(void *))(base + 0x6befee8),
+        .copy = (void *(*)(void *, const void *))(base + 0x6b1794c),
+        .set_club = (void (*)(void *, const u32 *, const u32 *))(base + 0x6a5a9b8),
+        .set_identity = (void (*)(void *, u64, u64))(base + 0x6a4d238),
+        .set_role = (void (*)(void *, u32, u32))(base + 0x84f2abc),
+        .position = (void (*)(void *, u32, u32))(base + 0x720cbb0),
+        .set_position = (void (*)(void *, u32, const void *))(base + 0x84f2ad4),
+        .get_role = (u32 (*)(const void *, u32))(base + 0x84f2af0),
+        .get_position = (const unsigned char *(*)(const void *, u32))(base + 0x84f2b10),
     };
 }
 
@@ -558,7 +558,7 @@ static UpdatedTeamApi updated_team_api(uintptr_t base)
 __attribute__((visibility("default")))
 int peerlink_squad_metadata_verify_1120(uintptr_t base, u32 account, const char *path)
 {
-    if (!base || !account || !path || peerlink_engine_version() != PEERLINK_ENGINE_1120) return -1;
+    if (!base || !account || !path || peerlink_engine_version() != PEERLINK_ENGINE_1121) return -1;
     SquadHeader header;
     UpdatedPlayer *players;
     int result = read_updated_squad_dto(path, account, &header, &players);
@@ -576,7 +576,7 @@ int peerlink_squad_metadata_verify_1120(uintptr_t base, u32 account, const char 
     result = updated_team_metadata_roundtrip(&api, teams, teams + UPDATED_TEAM_SIZE, &header, players)
         ? (int)header.count : -7;
     if (result > 0)
-        dprintf(2, "SQUAD_METADATA_SCRATCH_VERIFIED version=11.2.0 players=%u positions=44 order_slots=40\n",
+        dprintf(2, "SQUAD_METADATA_SCRATCH_VERIFIED version=11.2.1 players=%u positions=44 order_slots=40\n",
                 header.count);
     free(teams);
     free(players);
@@ -584,12 +584,12 @@ int peerlink_squad_metadata_verify_1120(uintptr_t base, u32 account, const char 
 }
 
 /* Test-only installation into an already initialized disposable 11.2 engine.
- * The two slots and size are read from original function 0x7ced9bc; the
+ * The two slots and size are read from original function 0x7cefb78; the
  * destination is owned by the engine and must not be destroyed here. */
 __attribute__((visibility("default")))
 int peerlink_squad_metadata_install_1120_lab(uintptr_t base, u32 side, u32 account, const char *path)
 {
-    if (!base || side > 1 || !account || !path || peerlink_engine_version() != PEERLINK_ENGINE_1120) return -1;
+    if (!base || side > 1 || !account || !path || peerlink_engine_version() != PEERLINK_ENGINE_1121) return -1;
     SquadHeader header;
     UpdatedPlayer *players;
     int result = read_updated_squad_dto(path, account, &header, &players);
@@ -598,7 +598,7 @@ int peerlink_squad_metadata_install_1120_lab(uintptr_t base, u32 side, u32 accou
     unsigned char *team = calloc(1, UPDATED_TEAM_SIZE);
     if (!team) { free(players); return -4; }
     const UpdatedTeamApi api = updated_team_api(base);
-    uintptr_t owner = ((uintptr_t (*)(void))(base + 0x847fb58))();
+    uintptr_t owner = ((uintptr_t (*)(void))(base + 0x8481d78))();
     uintptr_t work = owner ? *(uintptr_t *)(owner + 0x40) : 0;
     if (!work) {
         result = -8;
@@ -617,14 +617,14 @@ int peerlink_squad_metadata_install_1120_lab(uintptr_t base, u32 side, u32 accou
 __attribute__((visibility("default")))
 int peerlink_squad_metadata_verify_live_1120_lab(uintptr_t base, u32 side, u32 account, const char *path)
 {
-    if (!base || side > 1 || !account || !path || peerlink_engine_version() != PEERLINK_ENGINE_1120) return -1;
+    if (!base || side > 1 || !account || !path || peerlink_engine_version() != PEERLINK_ENGINE_1121) return -1;
     SquadHeader header;
     UpdatedPlayer *players;
     int result = read_updated_squad_dto(path, account, &header, &players);
     if (result < 0) return result;
     if (!updated_team_metadata_valid(&header, players)) { free(players); return -6; }
     const UpdatedTeamApi api = updated_team_api(base);
-    uintptr_t owner = ((uintptr_t (*)(void))(base + 0x847fb58))();
+    uintptr_t owner = ((uintptr_t (*)(void))(base + 0x8481d78))();
     uintptr_t work = owner ? *(uintptr_t *)(owner + 0x40) : 0;
     if (!work) result = -8;
     else {
@@ -642,7 +642,7 @@ __attribute__((visibility("default")))
 int peerlink_player_cache_1120_lab(uintptr_t base, u32 account, const char *path, int install)
 {
     if (!base || !account || !path || (install != 0 && install != 1) ||
-        peerlink_engine_version() != PEERLINK_ENGINE_1120) return -1;
+        peerlink_engine_version() != PEERLINK_ENGINE_1121) return -1;
     SquadHeader header;
     UpdatedPlayer *players;
     int result = read_updated_squad_dto(path, account, &header, &players);
@@ -652,17 +652,17 @@ int peerlink_player_cache_1120_lab(uintptr_t base, u32 account, const char *path
         if (!updated_player_parameters_valid(&players[i])) { free(players); return -6; }
 
     typedef uintptr_t (*Get)(void);
-    uintptr_t root = ((Get)(base + 0x7c46718))();
+    uintptr_t root = ((Get)(base + 0x7c488d4))();
     if (!root) { free(players); return -7; }
     if (!*(uintptr_t *)(root + 0x28) && install) {
         const u32 slots[] = {0x38, 0x40, 0xb8, 0xc0, 0xa8, 0xd0, 0xe0,
                              0x108, 0x130, 0x138, 0x158, 0x168, 0x170};
         for (u32 i = 0; i < sizeof(slots) / sizeof(slots[0]); ++i)
             if (*(uintptr_t *)(root + slots[i])) { free(players); return -8; }
-        ((void (*)(uintptr_t))(base + 0x7c5c274))(root);
+        ((void (*)(uintptr_t))(base + 0x7c5e430))(root);
     }
     uintptr_t data = *(uintptr_t *)(root + 0x28);
-    uintptr_t cache = data ? ((uintptr_t (*)(uintptr_t))(base + 0x7c312e0))(data) : 0;
+    uintptr_t cache = data ? ((uintptr_t (*)(uintptr_t))(base + 0x7c3349c))(data) : 0;
     if (!cache) { free(players); return -9; }
     typedef struct { u32 id, padding; u64 serial, extra; } CacheKey;
     typedef struct { u32 id, padding; u64 serial; } Identity;
@@ -678,13 +678,13 @@ int peerlink_player_cache_1120_lab(uintptr_t base, u32 account, const char *path
         if (!record) { free(players); return -4; }
         for (u32 i = 0; i < header.count; ++i) {
             CacheKey key = {players[i].id, 0, players[i].serial, 0};
-            ((void (*)(void *))(base + 0x71f4950))(record);
-            ((void (*)(void *, u64, u64))(base + 0x8478ddc))(record, key.id, key.serial);
+            ((void (*)(void *))(base + 0x71f6b00))(record);
+            ((void (*)(void *, u64, u64))(base + 0x847affc))(record, key.id, key.serial);
             uintptr_t values[3] = {(uintptr_t)players[i].parameters,
                                    (uintptr_t)(players[i].parameters + PARAMETERS_1120),
                                    (uintptr_t)(players[i].parameters + PARAMETERS_1120)};
-            ((LoadParameters)(base + 0x7d89458))(values, record, 0);
-            ((Insert)(base + 0x7c3a374))(cache, record, &key);
+            ((LoadParameters)(base + 0x7d8b614))(values, record, 0);
+            ((Insert)(base + 0x7c3c530))(cache, record, &key);
         }
         free(record);
     }
@@ -692,18 +692,18 @@ int peerlink_player_cache_1120_lab(uintptr_t base, u32 account, const char *path
     result = (int)header.count;
     for (u32 i = 0; i < header.count; ++i) {
         CacheKey key = {players[i].id, 0, players[i].serial, 0};
-        uintptr_t found = ((Lookup)(base + 0x7c3a74c))(cache, &key);
+        uintptr_t found = ((Lookup)(base + 0x7c3c908))(cache, &key);
         if (!found || found == cache + 0x330) { result = -10; break; }
-        Identity identity = ((GetIdentity)(base + 0x6a5135c))((void *)found);
+        Identity identity = ((GetIdentity)(base + 0x6a5350c))((void *)found);
         if (identity.id != key.id || identity.serial != key.serial) { result = -11; break; }
         for (u32 j = 0; j < PARAMETERS_1120; ++j) {
             u32 value = 0;
-            if (!((GetParameter)(base + 0x84e1854))((void *)found, j, &value) ||
+            if (!((GetParameter)(base + 0x84e3c1c))((void *)found, j, &value) ||
                 value != players[i].parameters[j]) { result = -12; break; }
         }
         if (result < 0) break;
         key.extra = 1;
-        if (((Lookup)(base + 0x7c3a74c))(cache, &key) != cache + 0x330) { result = -13; break; }
+        if (((Lookup)(base + 0x7c3c908))(cache, &key) != cache + 0x330) { result = -13; break; }
     }
     free(players);
     return result;

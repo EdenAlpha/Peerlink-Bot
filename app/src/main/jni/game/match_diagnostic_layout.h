@@ -14,14 +14,14 @@ inline constexpr MatchDiagnosticLayout kMatchDiagnostic1111{
     0xa533ec0, 0x9899d50, 0x989a160, 0xa58de28, 0xa5909a0,
 };
 inline constexpr MatchDiagnosticLayout kMatchDiagnostic1120{
-    0x9cf6bd8, 0x9b45790, 0x9b45b90,
-    0xa7eec10, 0x9b30aa0, 0x9b30f10, 0xa848b98, 0xa84b710,
+    0x9cf8fc8, 0x9b47bb0, 0x9b47fb0,
+    0xa7f1010, 0x9b32ec0, 0x9b33330, 0xa84af98, 0xa84db10,
 };
 
 inline const MatchDiagnosticLayout *match_diagnostic_layout(int version) {
     switch (version) {
         case PEERLINK_ENGINE_1111: return &kMatchDiagnostic1111;
-        case PEERLINK_ENGINE_1120: return &kMatchDiagnostic1120;
+        case PEERLINK_ENGINE_1121: return &kMatchDiagnostic1120;
         default: return nullptr;
     }
 }

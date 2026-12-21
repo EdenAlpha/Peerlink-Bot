@@ -26,7 +26,7 @@ T symbol(void* library, void* image, const char* name) {
 // The host pins this exact library for the lifetime of its own bot process.
 // Do not search the entire linker namespace or open another library.
 void peerlink_prepare_bot_media(void* library, void* image) {
-    if (!library || !image || peerlink_engine_version()!=PEERLINK_ENGINE_1120) return;
+    if (!library || !image || peerlink_engine_version()!=PEERLINK_ENGINE_1121) return;
     std::lock_guard<std::mutex> lock(gate);
     if (bound) return;
 #define BIND(field, name) field = symbol<decltype(field)>(library,image,#name)
@@ -57,14 +57,14 @@ void peerlink_prepare_bot_media(void* library, void* image) {
 extern "C" JNIEXPORT jint JNICALL
 Java_com_peerlink_app_bot_EngineRuntime_nativeBotMediaBindings(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lock(gate);
-    if (!bound || peerlink_engine_version()!=PEERLINK_ENGINE_1120) return -1;
+    if (!bound || peerlink_engine_version()!=PEERLINK_ENGINE_1121) return -1;
     return audioBindings | (videoBindings << 8);
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_peerlink_app_bot_EngineRuntime_nativeBotMedia(JNIEnv*, jobject, jboolean active) {
     std::lock_guard<std::mutex> lock(gate);
-    if (!bound || peerlink_engine_version()!=PEERLINK_ENGINE_1120) return active ? -1 : 0;
+    if (!bound || peerlink_engine_version()!=PEERLINK_ENGINE_1121) return active ? -1 : 0;
     if (!active) return trim.release(audio,video) ? 0 : -1;
     const auto s = trim.sample(audio,video);
     if (s.failed) return -2;

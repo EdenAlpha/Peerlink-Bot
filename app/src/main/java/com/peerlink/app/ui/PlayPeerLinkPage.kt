@@ -45,6 +45,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.peerlink.app.bot.MatchPower
 import com.peerlink.app.BuildConfig
+import com.peerlink.app.bot.BotBuildCheck
 import com.peerlink.app.bot.BotPacketCounts
 import com.peerlink.app.godmode.BotRoomProtection
 import com.peerlink.app.play.PlayRoomController
@@ -151,6 +152,7 @@ internal fun PlayPeerLinkContent(
         }
     }
 
+    val checking = room.canEditGameData && (data.localOnly || data.unavailable != null)
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("bot-match-page"),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 32.dp),
@@ -159,10 +161,45 @@ internal fun PlayPeerLinkContent(
         item(key = "heading") {
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text("YOUR MATCH", color = PL.gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
-                Text("Play the bot", color = PL.ink, fontSize = 30.sp, lineHeight = 34.sp,
+                Text(if (checking) "PeerLink Bot" else "Play the bot", color = PL.ink, fontSize = 30.sp, lineHeight = 34.sp,
                     fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp)
-                Text("One phone. Your game. A new opponent.", color = PL.inkSoft, fontSize = 14.sp, lineHeight = 20.sp)
+                Text(if (checking) data.unavailable ?: BotBuildCheck.ROOM_STATUS else "One phone. Your game. A new opponent.", color = PL.inkSoft, fontSize = 14.sp, lineHeight = 20.sp)
             }
+        }
+        if (checking) {
+            item(key = "build-check") {
+                Column(Modifier.fillMaxWidth().testTag("bot-compatibility"),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (data.localOnly) {
+                        Text("Check your game files", color = PL.ink, fontWeight = FontWeight.SemiBold, fontSize = 19.sp)
+                        Text("Compare this installation and your saved match files. No login, account transfer or download.",
+                            color = PL.inkSoft, fontSize = 14.sp, lineHeight = 20.sp)
+                        data.matchFilesStatus?.takeIf { data.localResult == null }?.let {
+                            Text(it, color = PL.muted, fontSize = 13.sp)
+                        }
+                        if (data.busy != null) {
+                            LinearProgressIndicator(Modifier.fillMaxWidth(), color = PL.gold)
+                            Text(data.busy, color = PL.inkSoft, fontSize = 14.sp)
+                        }
+                        data.error?.let { Text(it, color = PL.red, fontSize = 14.sp) }
+                        data.localResult?.let { Text(it, color = PL.ink, fontSize = 14.sp, lineHeight = 20.sp) }
+                        MatchPrimaryButton("Check installed files", Icons.Rounded.FolderOpen,
+                            Modifier.testTag("bot-check-install"), enabled = data.busy == null) {
+                            BotDataSelection.checkBuild(ctx)
+                        }
+                        Text("Keep your previous 2 GB import. You don’t need to download it again for this check.",
+                            color = PL.muted, fontSize = 13.sp, lineHeight = 18.sp)
+                        MatchSecondaryButton("Import existing match files", Icons.Rounded.FolderOpen,
+                            enabled = data.busy == null, onClick = onChooseMatchFiles)
+                    } else {
+                        MatchPrimaryButton("Check again", Icons.Rounded.Refresh, enabled = data.busy == null) {
+                            BotDataSelection.retryLoad(ctx)
+                        }
+                    }
+                    TextButton(onClick = onExportLogs, enabled = data.busy == null) { Text("Export diagnostics") }
+                }
+            }
+            return@LazyColumn
         }
         item(key = "room") {
             MatchRoomCard(room, onCopyRoom = copyRoom, onOpenGame = openGame, onExportLogs = onExportLogs,
@@ -435,7 +472,7 @@ private fun GameDataPanel(data: BotDataState, onChoose: () -> Unit, onUseInstall
             data.matchFilesStatus?.let { Text(it, color = PL.inkSoft, fontSize = 13.sp) }
             MatchSecondaryButton("Import match files", Icons.Rounded.FolderOpen,
                 enabled = data.busy == null, onClick = onChooseMatchFiles)
-            Text("For eFootball 11.2.0. The ZIP is about 2 GB; importing it needs about 2 GB more free storage.",
+            Text("The previous ZIP needs about 2 GB of free space to import.",
                 color = PL.inkSoft, fontSize = 11.5.sp)
         }
         if (pack != null || data.invalid) TextButton(enabled = data.busy == null, onClick = onUseInstalled) {

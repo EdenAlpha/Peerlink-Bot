@@ -251,7 +251,7 @@ class UpdatedEngineStartupPhoneTest {
 
         System.loadLibrary("peerlinkbackend")
         val base = labLoad(engine.absolutePath)
-        assertNotEquals("Could not load the 11.2.0 engine", 0L, base)
+        assertNotEquals("Could not load the 11.2.1 engine", 0L, base)
         val enabled = labEnableHeadless(base)
         assertTrue("Graphics-free setup failed: ${labHeadlessDiagnostics()}", enabled)
         assertTrue(labConfigureFiles(base, File(files.root, "assets").absolutePath))

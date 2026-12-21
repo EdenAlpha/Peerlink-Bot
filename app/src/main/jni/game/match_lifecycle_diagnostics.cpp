@@ -23,8 +23,8 @@ constexpr uintptr_t kStartGameReply = 0x77ce750;
 constexpr uintptr_t kBinaryStartGameReply = 0x77cf3d0;
 constexpr uintptr_t kMatchResult = 0x76e2ebc;
 constexpr uintptr_t kBinaryMatchResult = 0x76e3020;
-constexpr uintptr_t kUpdatedMatchResult = 0x785735c;
-constexpr uintptr_t kUpdatedBinaryMatchResult = 0x78574c0;
+constexpr uintptr_t kUpdatedMatchResult = 0x7859518;
+constexpr uintptr_t kUpdatedBinaryMatchResult = 0x785967c;
 constexpr uintptr_t kConfigureResultPoll = 0x76e246c;
 constexpr uintptr_t kResultPollComplete = 0x7514e10;
 constexpr uintptr_t kScoreReply = 0x766fb6c;
@@ -320,8 +320,7 @@ void peerlink_reset_match_result() {
 void peerlink_observe_updated_match_result(uintptr_t base) {
     if (!base || image_base) return;
     const int saved_errno = errno;
-    constexpr uint8_t build[] = {0xfc,0x7a,0x6e,0x42,0x48,0x3e,0xda,0x80,
-        0x87,0x2b,0x78,0x4c,0x69,0xf7,0xb5,0xe4};
+    constexpr uint8_t build[] = {0x17,0xf4,0xe4,0x1c,0xd1,0xe4,0xb8,0xc9,0x25,0x3b,0x8d,0xc6,0x5a,0x21,0xd2,0x10};
     const long page_size = sysconf(_SC_PAGESIZE);
     if (page_size < 4096 || page_size > 65536 || (page_size & (page_size - 1)) ||
         std::memcmp(reinterpret_cast<const void *>(base + 0x318), build, sizeof(build))) {
@@ -330,9 +329,9 @@ void peerlink_observe_updated_match_result(uintptr_t base) {
         return;
     }
     image_base = base;
-    const bool json = install_slot(0x9b71ce8, kUpdatedMatchResult,
+    const bool json = install_slot(0x9b74108, kUpdatedMatchResult,
         reinterpret_cast<uintptr_t>(&observe_updated_match_result<kUpdatedMatchResult>), size_t(page_size));
-    const bool binary = install_slot(0x9b71cf8, kUpdatedBinaryMatchResult,
+    const bool binary = install_slot(0x9b74118, kUpdatedBinaryMatchResult,
         reinterpret_cast<uintptr_t>(&observe_updated_match_result<kUpdatedBinaryMatchResult>), size_t(page_size));
     peerlink_journal("MATCH_RESULT_OBSERVER_1120 json=%u binary=%u", unsigned(json), unsigned(binary));
     errno = saved_errno;

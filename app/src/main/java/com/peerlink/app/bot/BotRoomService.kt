@@ -29,9 +29,18 @@ import com.peerlink.app.ui.MainActivity
  */
 object BotRoomService : BotRoomBackend {
 
+    // Local file support and a working online room are separate capabilities.
+    internal fun requireRoomBuild(context: Context): EngineBridge.GameInstallation {
+        val installation = EngineBridge.requireSupportedInstallation(context)
+        if (GateProtocol.forGameVersionOrNull(installation.versionName) == null) {
+            throw EngineBridge.InstallationUnavailable(BotBuildCheck.ROOM_STATUS)
+        }
+        return installation
+    }
+
     override suspend fun createRoom(ctx: Context, allowResourceDownload: Boolean, verifyEngine: ((Int) -> Unit)?,
                                     onMatchStarting: (() -> Unit)?, phoneNetwork: Boolean): String {
-        val installation = EngineBridge.requireSupportedInstallation(ctx)
+        val installation = requireRoomBuild(ctx)
         val protocol = GateProtocol.forGameVersion(installation.versionName)
         var roomOpened = false
         var botServiceStarted = false

@@ -106,10 +106,10 @@ bool preview_leaf(uptr base, unsigned &flow_state) {
 // setter on the engine thread so the normal proceed action can be queued there.
 uptr lab_intro_base = 0;
 void lab_intro_state_change(uptr controller, unsigned state) {
-    reinterpret_cast<void (*)(uptr, unsigned)>(lab_intro_base + 0x6bf5138)(controller, state);
+    reinterpret_cast<void (*)(uptr, unsigned)>(lab_intro_base + 0x6bf72e8)(controller, state);
     if (state != 7 || demo_sent.load(std::memory_order_acquire) ||
         !peerlink_intro_lab_ready(lab_intro_base) || !peerlink_null_client_rhi_ready(lab_intro_base)) return;
-    const uptr flow = *reinterpret_cast<const uptr *>(lab_intro_base + 0xa7f6438);
+    const uptr flow = *reinterpret_cast<const uptr *>(lab_intro_base + 0xa7f8838);
     unsigned observed = 0;
     if (!flow || controller != flow + 0x118 ||
         !flow_leaf(lab_intro_base, "Match/Enter/MatchEnterDemoOnline", observed) || observed != 7) return;
@@ -118,7 +118,7 @@ void lab_intro_state_change(uptr controller, unsigned state) {
     dprintf(2, "LAB_INTRO_PROCEED_ON_TRANSITION result=%ld gameThreadTid=%d\n", result, gettid());
 }
 
-constexpr uptr kIntroCallSites[] = {0x6bf8ea0, 0x6bf93cc, 0x6bf93f4};
+constexpr uptr kIntroCallSites[] = {0x6bfb050, 0x6bfb57c, 0x6bfb5a4};
 constexpr uptr kIntroBranchRange = 1U << 27;
 uint32_t intro_branch(uptr from, uptr to) {
     const auto delta = static_cast<intptr_t>(to) - static_cast<intptr_t>(from);
@@ -136,7 +136,7 @@ bool install_intro_handoff(uptr base) {
     for (uptr offset : kIntroCallSites) {
         const auto *call = reinterpret_cast<const uint32_t *>(base + offset);
         if (call[-2] != 0xaa1303e0 || call[-1] != 0x528000e1 ||
-            *call != intro_branch(offset, 0x6bf5138)) return false;
+            *call != intro_branch(offset, 0x6bf72e8)) return false;
     }
     const long page_size = sysconf(_SC_PAGESIZE);
     if (page_size < 4096 || page_size > 65536 || (page_size & (page_size - 1))) return false;
@@ -504,7 +504,7 @@ extern "C" bool peerlink_install_intro_handoff_lab(uptr base) {
     static bool attempted = false, installed = false;
     if (!attempted) {
         attempted = true;
-        installed = base && peerlink_engine_version() == PEERLINK_ENGINE_1120 && install_intro_handoff(base);
+        installed = base && peerlink_engine_version() == PEERLINK_ENGINE_1121 && install_intro_handoff(base);
         __android_log_print(ANDROID_LOG_INFO, "PeerlinkEngineHost", "LAB_INTRO_TRANSITION_HOOK installed=%d", installed);
     }
     return installed;

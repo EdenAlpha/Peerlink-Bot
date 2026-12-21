@@ -166,9 +166,10 @@ object EngineBridge {
     internal fun requireSupportedInstallation(installation: GameInstallation?, updatedLab: Boolean = false): GameInstallation {
         val game = installation ?: throw InstallationUnavailable("Install eFootball before creating a bot room.")
         if (game.versionName != GameDatabaseSchema.LEGACY_VERSION &&
-            !(updatedLab && game.versionName == GameDatabaseSchema.CURRENT_VERSION)) {
-            throw InstallationUnavailable("Installed eFootball ${game.versionName ?: "version unknown"} is unsupported for bot rooms. " +
-                "This version of PeerLink supports eFootball ${GameDatabaseSchema.LEGACY_VERSION}.")
+            !(updatedLab && game.versionName == GameDatabaseSchema.CURRENT_VERSION &&
+              game.versionCode == GameDatabaseSchema.CURRENT_CODE)) {
+            val version = game.versionName ?: "unknown"
+            throw InstallationUnavailable("eFootball $version (build ${game.versionCode}) has no matching engine in this build of PeerLink.")
         }
         return game
     }

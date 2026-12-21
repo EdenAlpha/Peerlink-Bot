@@ -55,9 +55,9 @@ int main() {
     assert(selected.registeredThread(image, 10) == 0);
     constexpr uintptr_t l = 0x1000, o = 0x2000, p = 0x3000, b = 0x4000, t = 0x5000;
     put(initialized, 1); put(linkSlot, image+l); put(l, image+o);
-    put(o, image+0x9b2a588); put(o+0x48, image+p); put(p, image+l);
+    put(o, image+0x9b2c9a8); put(o+0x48, image+p); put(p, image+l);
     put(p+0x10, image+b); put(p+0x18, image+b+16); put(b, image+t);
-    put(t, image+0x9b2a528); put(t+0x48, image+l); put(t+0x58, image+p);
+    put(t, image+0x9b2c948); put(t+0x48, image+l); put(t+0x58, image+p);
     put(t+0x64, 30);
     assert(selected.registeredThread(image, 10) == 0);
     put(o+0x18, uintptr_t(1));

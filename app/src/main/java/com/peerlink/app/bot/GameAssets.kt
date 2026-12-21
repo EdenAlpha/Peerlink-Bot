@@ -74,7 +74,8 @@ internal object GameAssets {
         val tableStrides = GameDatabaseSchema.stridesFor(engineVersion)
         val legacy = engineVersion == GameDatabaseSchema.LEGACY_VERSION
         val installed = checkNotNull(EngineBridge.installedGame(owner)) { "Installed eFootball package files are unavailable" }
-        check(installed.versionName == engineVersion) {
+        check(installed.versionName == engineVersion &&
+            (legacy || installed.versionCode == GameDatabaseSchema.CURRENT_CODE)) {
             "Installed eFootball ${installed.versionName} does not match the verified $engineVersion engine"
         }
         val game = owner.createPackageContext("jp.konami.pesam", Context.CONTEXT_IGNORE_SECURITY)

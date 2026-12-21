@@ -1,9 +1,11 @@
 package com.peerlink.app.bot
 
-/** Record layouts from the verified 11.1.1 and 11.2.0 Android executables. */
+/** Record layouts from the verified 11.1.1 and 11.2.1 Android executables. */
 internal object GameDatabaseSchema {
     const val LEGACY_VERSION = "11.1.1"
-    const val CURRENT_VERSION = "11.2.0"
+    const val PREVIOUS_VERSION = "11.2.0"
+    const val CURRENT_VERSION = "11.2.1"
+    const val CURRENT_CODE = 311020101L
 
     val strides = linkedMapOf(
         "Ball.bin" to 188,

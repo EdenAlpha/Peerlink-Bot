@@ -377,7 +377,7 @@ object EngineHost {
     fun check(): Long = if (!isReady) 0 else runCatching { request(EngineProtocol.CHECK).getLong("verdict") }.getOrDefault(0)
     fun setupMatch(peer: Long, gameId: Long, sid: String, squad: ByteArray, roomRules: ByteArray): Boolean {
         val installation = engineInstallation ?: return false
-        val protocol = GateProtocol.forGameVersion(installation.versionName)
+        val protocol = GateProtocol.forGameVersionOrNull(installation.versionName) ?: return false
         val owner = context ?: return false
         return request(EngineProtocol.SETUP_MATCH, Bundle().apply {
             putBoolean("detailedChecks", BotHeapRecording.enabledForRooms(owner))

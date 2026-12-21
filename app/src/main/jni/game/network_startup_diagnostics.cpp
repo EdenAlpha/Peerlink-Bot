@@ -16,7 +16,7 @@ using Resolve = uint32_t (*)(uintptr_t, uint32_t, int, void *, size_t *, const c
 struct ResolveSites { uintptr_t slot, function; };
 // Both builds have this RELATIVE relocation at platform vtable + 0xd0.
 constexpr ResolveSites kResolve1111{0x9931a30, 0x7dfc590};
-constexpr ResolveSites kResolve1120{0x9bcdf80, 0x7fbafb0};
+constexpr ResolveSites kResolve1120{0x9bd03a0, 0x7fbd180};
 constexpr uint32_t kSuccess = 0x0e000001;
 std::atomic<Resolve> original_resolve{nullptr};
 std::atomic<int> observer_state{0}; // 0 unavailable, 1 installed, -1 unsupported.
@@ -87,9 +87,9 @@ void resolution_text(const Resolution &record, const char *family, char *text, s
 
 void peerlink_observe_network_startup(uintptr_t base) {
     const int version = peerlink_engine_version();
-    if (!base || (version != PEERLINK_ENGINE_1111 && version != PEERLINK_ENGINE_1120) ||
+    if (!base || (version != PEERLINK_ENGINE_1111 && version != PEERLINK_ENGINE_1121) ||
         observer_state.load(std::memory_order_acquire)) return;
-    const auto &sites = version == PEERLINK_ENGINE_1120 ? kResolve1120 : kResolve1111;
+    const auto &sites = version == PEERLINK_ENGINE_1121 ? kResolve1120 : kResolve1111;
     auto *slot = reinterpret_cast<uintptr_t *>(base + sites.slot);
     const uintptr_t expected = base + sites.function;
     if (__atomic_load_n(slot, __ATOMIC_ACQUIRE) != expected ||
@@ -116,7 +116,7 @@ void peerlink_network_startup_diagnostics(uintptr_t client, char *text, size_t s
         return;
     }
     const int version = peerlink_engine_version();
-    if (version != PEERLINK_ENGINE_1111 && version != PEERLINK_ENGINE_1120) {
+    if (version != PEERLINK_ENGINE_1111 && version != PEERLINK_ENGINE_1121) {
         snprintf(text, size, "networkStartup=unsupported_engine");
         return;
     }

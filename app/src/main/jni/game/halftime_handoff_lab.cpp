@@ -21,9 +21,9 @@ extern "C" bool peerlink_intro_lab_ready(uintptr_t);
 
 namespace {
 using namespace peerlink::halftime_lab;
-constexpr uintptr_t kPostCall = 0x6bd5cf4, kPost = 0x6bd8cd4;
-constexpr uintptr_t kTickCall = 0x6b9ba38, kTick = 0x6bcb7e8;
-constexpr uintptr_t kSignal = 0x753d240, kMatch = 0xa7eec10;
+constexpr uintptr_t kPostCall = 0x6bd7ea4, kPost = 0x6bdae84;
+constexpr uintptr_t kTickCall = 0x6b9dbe8, kTick = 0x6bcd998;
+constexpr uintptr_t kSignal = 0x753f3f0, kMatch = 0xa7f1010;
 constexpr intptr_t kBranchRange = 1 << 27;
 uintptr_t engine = 0;
 State state;
@@ -89,12 +89,11 @@ bool words(uintptr_t address, const uint32_t *expected, size_t count) {
     return std::memcmp(reinterpret_cast<const void *>(address), expected, count * sizeof(uint32_t)) == 0;
 }
 bool install(uintptr_t base) {
-    constexpr uint8_t build[] = {0xfc,0x7a,0x6e,0x42,0x48,0x3e,0xda,0x80,
-        0x87,0x2b,0x78,0x4c,0x69,0xf7,0xb5,0xe4};
+    constexpr uint8_t build[] = {0x17,0xf4,0xe4,0x1c,0xd1,0xe4,0xb8,0xc9,0x25,0x3b,0x8d,0xc6,0x5a,0x21,0xd2,0x10};
     constexpr uint32_t post[] = {0xaa1303e0, 0x94000bf8};
     constexpr uint32_t tick[] = {0xaa1403e0, 0xaa1303e1, 0x9400bf6c};
-    constexpr uint32_t signal[] = {0xa9bf7bfd,0x910003fd,0x2a1f03e0,0x943c90fc,
-        0x52801f41,0xaa1f03e2,0x72a020a1,0x943c91f7};
+    constexpr uint32_t signal[] = {0xa9bf7bfd,0x910003fd,0x2a1f03e0,0x943c9118,
+        0x52801f41,0xaa1f03e2,0x72a020a1,0x943c9213};
     if (std::memcmp(reinterpret_cast<const void *>(base + 0x318), build, sizeof(build)) ||
         !words(base + kPostCall - 4, post, 2) || !words(base + kTickCall - 8, tick, 3) ||
         !words(base + kSignal, signal, 8)) return false;
@@ -136,7 +135,7 @@ extern "C" bool peerlink_install_halftime_handoff_lab(uintptr_t base) {
     static bool attempted = false, installed = false;
     if (!attempted) {
         attempted = true;
-        installed = base && peerlink_engine_version() == PEERLINK_ENGINE_1120 && install(base);
+        installed = base && peerlink_engine_version() == PEERLINK_ENGINE_1121 && install(base);
         peerlink_journal("LAB_HALFTIME_HANDOFF installed=%u", unsigned(installed));
     }
     return installed;
