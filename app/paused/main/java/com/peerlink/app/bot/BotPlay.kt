@@ -52,6 +52,10 @@ internal data class BotPlayState(
         val inReach = reported != null && reported.distance(ball) <= (if (keeperHasReach) 3.2f else 2.8f)
         // A named player can remain in the native field after the ball has moved away.
         // Only infer a new carrier for a slow, reachable ball with clear separation.
+        // Known selection with confirmed or loose possession needs no
+        // full-roster availability scan. Preserve missing-player fallback.
+        val selectedKnown = players.getOrNull(selected) != null
+        if (selectedKnown && (inReach || owner == -1)) return this
         val complete = players.all { it != null }
         val carrier = when {
             inReach -> owner
@@ -60,7 +64,7 @@ internal data class BotPlayState(
             else -> -2
         }
         val controlled = when {
-            players.getOrNull(selected) != null -> selected
+            selectedKnown -> selected
             !complete -> -1
             carrier in ownPlayers -> carrier
             else -> {
@@ -542,8 +546,12 @@ internal class BotBrain {
         var bestLength = 0f
         var bestClearance = 0f
         var bestScore = Float.NEGATIVE_INFINITY
-        // Forward, diagonal, lateral, and a short turn out on either shoulder.
-        for (lane in -3..3) {
+        // Evaluate the highest-progress lanes first. A clean forward
+        // lane can rule out several alternatives before testing defenders.
+        // Exact ties must still favor the original lowest lane number.
+        var bestLane = Int.MAX_VALUE
+        for (order in 0..6) {
+            val lane = if (order % 2 == 0) order / 2 else -(order + 1) / 2
             val side = lane.compareTo(0)
             val forward = when (abs(lane)) { 0 -> 10f; 1 -> 7f; 2 -> 1.5f; else -> -4f }
             val sideways = when (abs(lane)) { 0 -> 0f; 1 -> 5.5f; 2 -> 6.5f; else -> 4.5f }
@@ -555,7 +563,8 @@ internal class BotBrain {
             val progress = dx * attackDirection
             val edgePenalty = (abs(tz) - 27f).coerceAtLeast(0f) * 0.23f
             // A completely unmarked run is the upper bound for this lane.
-            if (7f + 8f * 0.55f + progress * 0.30f - edgePenalty <= bestScore) continue
+            val maximum = 7f + 8f * 0.55f + progress * 0.30f - edgePenalty
+            if (maximum < bestScore || maximum == bestScore && lane >= bestLane) continue
             val length = sqrt(squared)
             if (length < 1.5f) continue
             // Measure both distances on one visit to each defender. A chaser
@@ -579,7 +588,8 @@ internal class BotBrain {
             val laneSpace = sqrt(laneSquared)
             val score = minOf(laneSpace, 7f) + minOf(sqrt(endSquared), 8f) * 0.55f +
                 progress * 0.30f - edgePenalty
-            if (score > bestScore) {
+            if (score > bestScore || score == bestScore && lane < bestLane) {
+                bestLane = lane
                 bestScore = score
                 bestX = tx
                 bestZ = tz

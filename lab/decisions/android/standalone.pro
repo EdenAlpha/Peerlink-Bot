@@ -1,0 +1,10 @@
+-keep public class com.peerlink.app.bot.DecisionCore { public *; }
+-keep public class com.peerlink.app.bot.DecisionCore$Recommendation { public *; }
+-keepclassmembers enum com.peerlink.app.bot.BotAction { *; }
+-keep public class com.peerlink.test.Replay { public static void main(java.lang.String[]); }
+-dontwarn org.jetbrains.annotations.**
+-dontwarn kotlin.jvm.internal.unsafe.**
+-keep public class reference.DecisionCore { public *; }
+-keep public class reference.DecisionCore$Recommendation { public *; }
+-keepclassmembers enum reference.BotAction { *; }
+-keep public class com.peerlink.test.Paired { public static void main(java.lang.String[]); }
