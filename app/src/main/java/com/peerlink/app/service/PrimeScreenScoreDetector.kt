@@ -13,6 +13,7 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.peerlink.app.core.AppState
 import com.peerlink.app.core.MatchStats
 import com.peerlink.app.godmode.PrimeClient
+import com.peerlink.app.godmode.PrimeMatchDisplay
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -63,9 +64,12 @@ object PrimeScreenScoreDetector {
     }
 
     /** Capture only. Kept separate so the 4 Hz producer is not blocked by reads. */
-    fun captureFrame(context: Context): CapturedFrame? {
+    fun captureFrame(context: Context, automatic: Boolean = false): CapturedFrame? {
         ScoreCaptureDump.init(context)
-        PrimeClient.captureFullFrame()?.let { frame ->
+        val guarded = automatic && PrimeClient.protocolVersion >= 8
+        if (automatic && !guarded && PrimeClient.isPackageForeground(PrimeMatchDisplay.GAME) != true) return null
+        PrimeClient.captureFullFrame(gameOnly = guarded)?.let { frame ->
+            if (automatic && !guarded && PrimeClient.isPackageForeground(PrimeMatchDisplay.GAME) != true) return null
             val bitmap = BitmapFactory.decodeByteArray(frame.bytes, 0, frame.bytes.size)
             if (bitmap == null) {
                 AppState.appendLog("[MATCH-CAP ] fullcap decode failed bytes=${frame.bytes.size} ${frame.width}x${frame.height}")
@@ -81,6 +85,9 @@ object PrimeScreenScoreDetector {
             )
         }
 
+        // A refused foreground-only capture must never fall through to an
+        // unrestricted screenshot (the user may just have switched apps).
+        if (automatic) return null
         val png = PrimeClient.captureScreenPng() ?: captureViaLegacyPrime(context)
         if (png != null) {
             val source = BitmapFactory.decodeByteArray(png, 0, png.size)

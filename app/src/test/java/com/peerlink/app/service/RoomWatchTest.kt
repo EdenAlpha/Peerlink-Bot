@@ -14,19 +14,17 @@ class RoomWatchTest {
         RoomScreen.Reading(RoomScreen.View(kind, row), code)
 
     @Test fun stillWakesAfterSixMinutesOrAnHourWithoutTraffic() {
-        val watch = RoomWatch(0)
-        assertEquals(0L, watch.delayMs(0, -1))
-        watch.finished(359_000, false)
-        assertTrue(watch.delayMs(360_000, -1) > 0)
-        assertEquals(0L, watch.delayMs(360_000, 360_000))
-        watch.finished(360_100, false)
-        assertTrue(watch.delayMs(360_400, 360_000) > 0)
-        assertEquals(0L, watch.delayMs(360_700, 360_000))
-        watch.finished(3_600_000, false)
-        assertTrue(watch.delayMs(3_601_000, 360_000) > 0)
-        assertEquals(0L, watch.delayMs(3_605_500, 360_000))
-        watch.finished(3_605_550, true)
-        assertEquals(0L, watch.delayMs(3_606_150, 360_000))
+        val watch = RoomWatch()
+        assertEquals(0L, watch.delayMs(0))
+        watch.finished(359_000, 359_100, false)
+        assertEquals(1L, watch.delayMs(359_999))
+        assertEquals(0L, watch.delayMs(360_000))
+        watch.finished(3_600_000, 3_600_110, false)
+        assertEquals(0L, watch.delayMs(3_601_000))
+        watch.finished(3_601_000, 3_601_200, true)
+        assertEquals(0L, watch.delayMs(3_601_600))
+        watch.finished(3_601_600, 3_603_000, true)
+        assertEquals(100L, watch.delayMs(3_603_000))
     }
 
     @Test fun recordedBurstsAndNoDependenceOnExactRequestSize() {
@@ -46,7 +44,7 @@ class RoomWatchTest {
         }
     }
 
-    @Test fun slowerRepeatStillWakesReaderWhenOtherRequestsIntervene() {
+    @Test fun networkRepeatDoesNotControlReader() {
         val w = RoomTraffic.Window()
         val flow = RoomTraffic(w)
         flow.accept(699, true, 100)
@@ -55,9 +53,9 @@ class RoomWatchTest {
         flow.accept(887, true, 18100)
         flow.accept(699, true, 19500)
         assertEquals(8300L, w.lastCueMs)
-        val watch = RoomWatch(0)
-        watch.finished(21000, false)
-        assertEquals(0L, watch.delayMs(21900, w.lastCueMs))
+        val watch = RoomWatch()
+        watch.finished(21000, 21100, false)
+        assertEquals(100L, watch.delayMs(21900))
         // Do not infer a side even if this happens to be a real join.
         assertNull(RoomEvidence().proof(21900))
     }

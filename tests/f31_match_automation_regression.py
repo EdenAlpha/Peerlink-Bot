@@ -27,7 +27,7 @@ models = 'app/src/main/java/com/peerlink/app/tunnel/NativeBackendModels.kt'
 native_kt = 'app/src/main/java/com/peerlink/app/tunnel/NativePeerLinkBackend.kt'
 
 has(engine, 'SIDE_PROMPT_PACKET_THRESHOLD = 200L', 'H/A prompt waits for 200 tunneled packets')
-has(engine, 'GAMEPLAY_PPS_MIN = 24', 'gameplay floor is 24 pps')
+has(engine, 'GAMEPLAY_PPS_MIN = 22', 'gameplay floor is 22 pps')
 has(engine, 'GAMEPLAY_PPS_MAX = 27', 'gameplay ceiling is 27 pps')
 window = engine.replace('MatchAutomationEngine', 'ResultWindow')
 consensus = engine.replace('MatchAutomationEngine', 'FinalBoardConsensus')
@@ -40,7 +40,8 @@ has(window, 'Cue.LOW_RATE -> 10_000L', 'bounded low-rate check')
 has(engine, 'saveDiagnostic = false', 'automatic checks do not persist images')
 has(consensus, 'it.finalScreen && it.source == "f33:board"', 'only a final board can vote')
 has(consensus, 'best.value >= 2', 'statistics need corroboration')
-has(engine, 'OpeningRoles.corroborate(guess, timing)', 'opening alone cannot decide sides')
+lacks(engine, 'OpeningRoles.infer(', 'packet order cannot decide sides')
+has(engine, 'val proof = evidence.proof(now)', 'automatic sides require room screen evidence')
 
 # Old F31 20pps/20s trigger fully removed
 lacks(engine, 'CAPTURE_TRIGGER_PPS', 'old 20pps trigger constant is gone')

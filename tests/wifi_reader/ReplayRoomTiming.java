@@ -28,7 +28,7 @@ public final class ReplayRoomTiming {
         totals.sessions++;
         events.sort(Comparator.comparingLong(Event::at));
         var window = new RoomTraffic.Window();
-        var watch = new RoomWatch(0);
+        var watch = new RoomWatch();
         var flows = new HashMap<Integer, RoomTraffic>();
         var starts = new TreeSet<Long>();
         var cues = new TreeSet<Long>();
@@ -45,16 +45,16 @@ public final class ReplayRoomTiming {
                 }
                 if (window.getLastCueMs() >= 0) cues.add(window.getLastCueMs());
             }
-            long sleep = watch.delayMs(time, window.getLastCueMs());
+            long sleep = watch.delayMs(time);
             if (sleep > 0) {
                 time += sleep;
                 continue;
             }
             starts.add(time);
             time += captureMs;
-            // Isolate the network trigger. A real recognized frame would keep
+            // Use the slower non-room interval. A real recognized frame would keep
             // the faster cadence active even without additional packets.
-            watch.finished(time, false);
+            watch.finished(time - captureMs, time, false);
         }
         for (long join : joins) {
             totals.joins++;

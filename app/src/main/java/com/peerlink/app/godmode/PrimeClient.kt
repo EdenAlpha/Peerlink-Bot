@@ -2,6 +2,7 @@ package com.peerlink.app.godmode
 
 import android.content.Context
 import com.peerlink.app.core.AppState
+import com.peerlink.app.service.MatchScreenProbe
 import org.json.JSONObject
 import java.io.File
 import java.net.InetSocketAddress
@@ -38,7 +39,9 @@ object PrimeClient {
                 }.toString() + "\n"
                 s.getOutputStream().write(req.toByteArray(Charsets.UTF_8))
                 s.getOutputStream().flush()
-                val line = readUtf8LineLimited(s.getInputStream(), 4 * 1024 * 1024) ?: return null
+                // Lobby replies can include a small lossless number strip.
+                // Read a block per socket call, not one syscall for every byte.
+                val line = readUtf8LineLimited(s.getInputStream().buffered(), 4 * 1024 * 1024) ?: return null
                 JSONObject(line)
             }
         } catch (_: Exception) {
@@ -50,7 +53,7 @@ object PrimeClient {
         val response = request("__health__", timeoutMs) ?: return false
         val output = response.optString("output", "")
         val version = output.removePrefix("prime_ok_v").toIntOrNull() ?: 0
-        val alive = response.optBoolean("ok", false) && version in 2..7
+        val alive = response.optBoolean("ok", false) && version in 2..8
         protocolVersion = if (alive) version else 0
         return alive
     }
@@ -176,6 +179,22 @@ object PrimeClient {
         }
     }
 
+    // Never issue new commands to a resident server that predates them.
+    internal fun matchClock(): MatchScreenProbe.Sample? {
+        if (protocolVersion < 8) return null
+        val result = request(PrimeMatchDisplay.CLOCK, 2_800) ?: return null
+        if (!result.optBoolean("ok")) return null
+        return MatchScreenProbe.Sample(
+            result.optInt("minute", -1).takeIf { it in 0..130 },
+            result.optBoolean("possibleBoard"), result.optBoolean("slow")
+        )
+    }
+
+    internal fun matchLobby(): JSONObject? {
+        if (protocolVersion < 8) return null
+        return request(PrimeMatchDisplay.LOBBY, 2_800)?.takeIf { it.optBoolean("ok") }
+    }
+
     data class FullCaptureFrame(val bytes: ByteArray, val width: Int, val height: Int)
 
     /**
@@ -183,7 +202,8 @@ object PrimeClient {
      * pre-v6 resident PrimeServer; callers then fall back to the composite
      * band capture (score only, no statistics table).
      */
-    fun captureFullFrame(timeoutMs: Int = 4_000): FullCaptureFrame? {
+    fun captureFullFrame(timeoutMs: Int = 4_000, gameOnly: Boolean = false): FullCaptureFrame? {
+        if (gameOnly && protocolVersion < 8) return null
         val token = PrimeAuth.tokenOrNull() ?: return null
         return try {
             Socket().use { s ->
@@ -191,7 +211,7 @@ object PrimeClient {
                 s.connect(InetSocketAddress(HOST, PORT), minOf(timeoutMs, 1_000))
                 val req = JSONObject().apply {
                     put("token", token)
-                    put("cmd", "__fullcap_jpeg__")
+                    put("cmd", if (gameOnly) PrimeMatchDisplay.RESULT else "__fullcap_jpeg__")
                 }.toString() + "\n"
                 val output = s.getOutputStream()
                 output.write(req.toByteArray(Charsets.UTF_8))

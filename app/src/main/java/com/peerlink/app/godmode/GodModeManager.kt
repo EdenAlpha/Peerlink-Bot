@@ -918,7 +918,11 @@ object GodModeManager {
             try {
                 commandGate.withPermit {
                     var alive = PrimeClient.isAlive(timeoutMs = 2_000)
-                    if (alive && PrimeClient.protocolVersion < 5) {
+                    val reader = appContext.getSharedPreferences("peerlink_prefs", Context.MODE_PRIVATE)
+                    val upgradeReader = PrimeClient.protocolVersion < 8 &&
+                        reader.getBoolean(com.peerlink.app.service.OpeningRoles.ENABLED, false) &&
+                        !reader.getBoolean(com.peerlink.app.service.OpeningRoles.NETWORK_ONLY, false)
+                    if (alive && (PrimeClient.protocolVersion < 5 || upgradeReader)) {
                         if (PrimeGameplayTracker.isMatchProtected()) {
                             setState(State.ERROR, "Finish the match before upgrading the Prime engine")
                             publishAction("activate", PrimeActionPhase.ERROR, _status.value)

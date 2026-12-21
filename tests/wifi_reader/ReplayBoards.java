@@ -1,5 +1,6 @@
 import android.graphics.Bitmap;
 import com.peerlink.app.service.ScoreBoardDetector;
+import com.peerlink.app.service.MatchScreenProbe;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
@@ -58,6 +59,15 @@ public final class ReplayBoards {
     }
 
     private static boolean check(BufferedImage image, String[] expected) {
+        int h = Math.min(image.getHeight(), 540);
+        int w = image.getWidth() * h / image.getHeight();
+        var preview = scale(image, new int[]{w, h});
+        int rows = h * 34 / 100;
+        var sample = MatchScreenProbe.INSTANCE.read(preview.getRGB(0, 0, w, rows, null, 0, w), w, rows);
+        if (sample.getMinute() != null || (expected[1].equals("STATS_BOARD") && !sample.getPossibleBoard())) {
+            System.err.println("Missed header or misread clock " + sample);
+            return false;
+        }
         var reader = ScoreBoardDetector.INSTANCE;
         var result = reader.analyze(new Bitmap(image), ScoreBoardDetector.Geometry.Full.INSTANCE);
         boolean board = result != null && result.getType() == ScoreBoardDetector.ScreenType.STATS_BOARD;

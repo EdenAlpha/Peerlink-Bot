@@ -140,12 +140,19 @@ object PrimeServer {
             val cmd = req.optString("cmd", "").trim()
             if (cmd.isEmpty()) return
 
-            if (cmd == SCREENSHOT_CMD || cmd == SCORE_SCREENSHOT_CMD || cmd == FULLCAP_CMD) {
+            val match = cmd == PrimeMatchDisplay.CLOCK || cmd == PrimeMatchDisplay.LOBBY || cmd == PrimeMatchDisplay.RESULT
+            if (match || cmd == SCREENSHOT_CMD || cmd == SCORE_SCREENSHOT_CMD || cmd == FULLCAP_CMD) {
                 if (!screenshotBusy.compareAndSet(false, true)) {
                     writer.println(JSONObject().put("ok", false).put("error", "capture_busy"))
                     return
                 }
                 try {
+                    if (match) {
+                        // This connection worker exits after the reply.
+                        runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+                        matchScreen(cmd, writer, socket)
+                        return
+                    }
                     if (cmd == FULLCAP_CMD) {
                         // v6: full display JPEG for the statistics-table reader.
                         val fastSource = captureDisplayFull()
@@ -378,7 +385,7 @@ object PrimeServer {
             }
 
             val output = when {
-                cmd == HEALTH_CMD -> "prime_ok_v7"
+                cmd == HEALTH_CMD -> "prime_ok_v8"
                 cmd == SHUTDOWN_CMD -> "prime_stopping"
                 cmd.startsWith(PrimeMatchNetwork.COMMAND) -> PrimeMatchNetwork.command(cmd.removePrefix(PrimeMatchNetwork.COMMAND))
                 else -> runShell(cmd, req.optLong("timeoutMs", DEFAULT_CMD_TIMEOUT_MS).coerceIn(250L, 120_000L))
@@ -565,6 +572,70 @@ object PrimeServer {
     }.onFailure { e ->
         log("SurfaceControl score capture unavailable: ${e.javaClass.simpleName}: ${e.message}")
     }.getOrNull()
+
+    /** Authenticated, foreground-only screen checks. Lobby and clock
+     * recognition happen here so the app does not decode a whole display
+     * for each poll. No frame is written to storage or sent to the peer. */
+    private fun matchScreen(cmd: String, writer: PrintWriter, socket: Socket) {
+        fun unavailable() = writer.println(JSONObject().put("ok", false))
+        var slow = false
+        fun game(): Boolean {
+            PrimeMatchDisplay.foreground()?.let { return it }
+            slow = true
+            val resumed = runShell("dumpsys activity activities | grep -E 'mResumedActivity|[tT]opResumedActivity'", 800L)
+            return PrimeForegroundParser.resumedPackages(resumed)?.distinct()?.singleOrNull() == PrimeMatchDisplay.GAME
+        }
+        if (!game()) return unavailable()
+        val direct = PrimeMatchDisplay.read(cmd)
+        val frame = direct ?: run {
+            slow = true
+            captureDisplayFull() ?: run {
+                if (!game()) return unavailable()
+                val bytes = runBinaryCommand(listOf("/system/bin/screencap", "-p"), MAX_SCREENSHOT_BYTES, 2_000L)
+                    ?: return unavailable()
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return unavailable()
+            }
+        }
+        try {
+            if (frame.width <= frame.height || !game()) return unavailable()
+            val reply = JSONObject().put("ok", true).put("slow", slow)
+            when (cmd) {
+                PrimeMatchDisplay.CLOCK -> {
+                    val sample = PrimeMatchDisplay.clock(frame, direct != null)
+                    writer.println(reply.put("minute", sample.minute ?: -1).put("possibleBoard", sample.possibleBoard))
+                }
+                PrimeMatchDisplay.LOBBY -> {
+                    val view = PrimeMatchDisplay.lobby(frame)
+                    if (view == null) {
+                        // A visible running clock can switch readers even on
+                        // links whose packet rate never reaches the usual band.
+                        PrimeMatchDisplay.clock(frame, false).minute?.let { reply.put("minute", it) }
+                    } else {
+                        reply.put("kind", view.kind.name)
+                        view.readyRow?.let { reply.put("row", it.name) }
+                        view.number?.let { area ->
+                            val band = Bitmap.createBitmap(frame, area.x, area.y, area.width, area.height)
+                            try {
+                                val output = java.io.ByteArrayOutputStream()
+                                if (band.compress(Bitmap.CompressFormat.PNG, 100, output)) {
+                                    reply.put("band", android.util.Base64.encodeToString(output.toByteArray(), android.util.Base64.NO_WRAP))
+                                }
+                            } finally { if (band !== frame) band.recycle() }
+                        }
+                    }
+                    writer.println(reply)
+                }
+                PrimeMatchDisplay.RESULT -> {
+                    val jpeg = makeFullFrame(frame) ?: return unavailable()
+                    writer.println(reply.put("fullFrame", true).put("width", jpeg.width)
+                        .put("height", jpeg.height).put("binaryBytes", jpeg.bytes.size))
+                    writer.flush()
+                    socket.outputStream.write(jpeg.bytes)
+                    socket.outputStream.flush()
+                }
+            }
+        } finally { frame.recycle() }
+    }
 
     private fun captureDisplayFull(): Bitmap? = runCatching {
         val surfaceControl = Class.forName("android.view.SurfaceControl")

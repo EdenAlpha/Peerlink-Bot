@@ -1,22 +1,27 @@
 package com.peerlink.app.service
 
-/** Monotonic schedule. Poll only the in-memory timestamp while idle.
- * A recognized room keeps the fast cadence without a fixed expiry. */
-internal class RoomWatch(startedAt: Long) {
-    private var lastRead = -1L
-    private var quickUntil = startedAt + 5_000L
-
-    fun delayMs(now: Long, latestCue: Long): Long {
-        if (latestCue in 0L..now) quickUntil = maxOf(quickUntil, latestCue + 16_000L)
-        if (lastRead < 0L) return 0L
-        val gap = if (now < quickUntil) 600L else 5_500L
-        return (lastRead + gap - now).coerceIn(0L, 350L)
+/** One foreground check per second even when no network requests are
+ * visible. Recheck a recognized room quickly enough to catch a Ready mark. */
+internal class RoomWatch {
+    private var next = 0L
+    fun delayMs(now: Long) = (next - now).coerceAtLeast(0L)
+    fun finished(start: Long, now: Long, sawRoom: Boolean) {
+        next = maxOf(now + 100L, start + if (sawRoom) 600L else 1_000L)
     }
+}
 
-    fun finished(now: Long, sawRoom: Boolean) {
-        lastRead = now
-        if (sawRoom) quickUntil = maxOf(quickUntil, now + 4_000L)
+/** Require two consecutive plausible HUD readings. A single leftover frame
+ * after an app switch, or an old clock from the previous room, cannot start play. */
+internal class VisibleKickoff {
+    private var last = -1
+    private var at = -1L
+    private var confirmed = false
+    fun observe(minute: Int?, now: Long) {
+        confirmed = minute != null && last >= 0 && minute in last..last+2 && now-at in 250..3_500L
+        last = minute ?: -1
+        at = now
     }
+    fun seen(now: Long) = confirmed && now-at in 0..3_500L
 }
 
 /** A quiet link can mean many things. Probe only during unconfirmed setup,

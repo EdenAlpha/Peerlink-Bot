@@ -8,7 +8,7 @@ import com.peerlink.app.tunnel.NativeBackendStats
  * match lock. Packet clocks use CLOCK_MONOTONIC, deadlines use elapsedRealtime.
  */
 internal class ResultWindow {
-    enum class Cue { RUNNING_MENU, CLOSING, BOTH_QUIET, LOW_RATE }
+    enum class Cue { SCREEN, RUNNING_MENU, CLOSING, BOTH_QUIET, LOW_RATE }
     var cue: Cue? = null
         private set
     private var opened = 0L

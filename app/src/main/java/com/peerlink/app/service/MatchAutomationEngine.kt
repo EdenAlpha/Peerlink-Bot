@@ -11,7 +11,6 @@ import com.peerlink.app.core.MatchPhase
 import com.peerlink.app.core.MatchTracker
 import com.peerlink.app.godmode.PrimeClient
 import com.peerlink.app.tunnel.NativeBackendStats
-import com.peerlink.app.tunnel.RoomTraffic
 import com.peerlink.app.tunnel.PassthroughRecorder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -19,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
@@ -37,7 +37,7 @@ internal object MatchAutomationEngine : MatchControlChannel.Listener {
     private const val EFOOTBALL_PACKAGE = PeerLinkVpnService.EFOOTBALL_PACKAGE
 
     private const val SIDE_PROMPT_PACKET_THRESHOLD = 200L
-    private const val GAMEPLAY_PPS_MIN = 24
+    private const val GAMEPLAY_PPS_MIN = 22
     private const val GAMEPLAY_PPS_MAX = 27
 
     private const val GAMEPLAY_ARM_SAMPLES = 15
@@ -50,6 +50,16 @@ internal object MatchAutomationEngine : MatchControlChannel.Listener {
 
     private val lock = Any()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // One capture in flight, plus at most one result reader. Neither runs
+    // on the tunnel, main thread or the backend statistics callback.
+    private fun background(name: String) = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
+        Thread({
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+            task.run()
+        }, name).apply { isDaemon = true }
+    }.asCoroutineDispatcher()
+    private val screens = background("pl-screen")
+    private val results = background("pl-results")
     private val main = Handler(Looper.getMainLooper())
 
     @Volatile private var appContext: Context? = null
@@ -84,14 +94,14 @@ internal object MatchAutomationEngine : MatchControlChannel.Listener {
     private var resultWindow = ResultWindow()
     private var newRoomSeen = false
     private var autoEnabled = false
-    private var networkOnly = false
+    private var openingFlow = 0
+    private var kickoff = VisibleKickoff()
     private var opening: RoomOpening? = null
     private var roomEvidence = RoomEvidence()
     private var roomWatch: Job? = null
     private var setupReturn = SetupReturn()
     private var setupProbe = false
     private var roomPacketBase = 0L
-    private var lastOpeningMs = 0L
 
     private var localSide: MatchControlChannel.Side? = null
     private var localSideConfirmed = false
@@ -120,10 +130,11 @@ internal object MatchAutomationEngine : MatchControlChannel.Listener {
             appContext = context.applicationContext
             started = true
             val prefs = context.getSharedPreferences("peerlink_prefs", Context.MODE_PRIVATE)
-            autoEnabled = prefs.getBoolean(OpeningRoles.ENABLED, false) &&
+            // A prior network-only opt-in did not authorize lobby/clock images.
+            autoEnabled = AppState.isGodModeActive.get() && prefs.getBoolean(OpeningRoles.ENABLED, false) &&
+                !prefs.getBoolean(OpeningRoles.NETWORK_ONLY, false) &&
                 (AppState.activeTransportMode.get() == "wifi_udp" ||
                     (AppState.activeTransportMode.get() == "none" && AppState.connectionMode == "hotspot"))
-            networkOnly = autoEnabled && prefs.getBoolean(OpeningRoles.NETWORK_ONLY, false)
             resetSessionLocked()
             startRoomWatchLocked()
         }
@@ -131,7 +142,7 @@ internal object MatchAutomationEngine : MatchControlChannel.Listener {
         MatchMarkerOverlay.setWaiting()
         MatchMarkerOverlay.show(context)
         ScoreCaptureDump.init(context)
-        AppState.appendLog("[MATCH-AUTO] Started: capture only after first 24-27pps T0, ${GAMEPLAY_ARM_SAMPLES}s kickoff, and H/A lock")
+        AppState.appendLog("[MATCH-AUTO] Started screenReader=$autoEnabled, 22-27pps, result requires H/A lock")
     }
 
     fun stop() {
@@ -172,29 +183,37 @@ internal object MatchAutomationEngine : MatchControlChannel.Listener {
             lastStatsAtMs = now
             stunSeen = stunSeen || stats.stunInterceptedIpv4 > 0L || stats.stunInterceptedIpv6 > 0L
 
-            // Use elapsed time to wake the reader. Wall time remains an
-            // advisory suggestion only, since either player can check again.
+            // Legacy manual suggestions only. Screen sessions never exchange timing guesses.
             val stunCount = stats.stunInterceptedIpv4 + stats.stunInterceptedIpv6
             if (stunCount > lastStunCountSeen) {
                 val freshBurst = lastStunCountSeen == 0L ||
                     now - lastStunChangeAtMs >= STUN_BURST_QUIET_MS
                 lastStunCountSeen = stunCount
                 lastStunChangeAtMs = now
-                if (freshBurst) {
-                    RoomTraffic.active?.signal(RoomTraffic.Cue.CONNECTIVITY, now)
+                if (freshBurst && !autoEnabled) {
                     localFirstStunMs = System.currentTimeMillis()
                     sendStunTime = true
                     localStunLog = "[MATCH-ROLE] Local matchmaking call recorded (t=$localFirstStunMs)"
                 }
             }
 
-            if (!sideSelectionStarted && stunSeen &&
+            // Use sustained play only to switch readers. A packet pattern
+            // cannot determine Home or Away. Some Wi-Fi paths have no STUN.
+            if (autoEnabled && !sideSelectionStarted && previous != null && now > previousAt) {
+                val dt = now - previousAt
+                val outRate = normalizePps(stats.tunnelOutPackets - previous.tunnelOutPackets, dt)
+                val inRate = normalizePps(stats.tunnelInPackets - previous.tunnelInPackets, dt)
+                openingFlow = if (outRate in GAMEPLAY_PPS_MIN..GAMEPLAY_PPS_MAX ||
+                    inRate in GAMEPLAY_PPS_MIN..GAMEPLAY_PPS_MAX) openingFlow+1 else 0
+            }
+            val hud = autoEnabled && kickoff.seen(now)
+            val prepared = if (autoEnabled) openingFlow >= 2 || hud else stunSeen
+            if (!sideSelectionStarted && prepared &&
                 stats.totalTunneledPackets - roomPacketBase >= SIDE_PROMPT_PACKET_THRESHOLD) {
                 sideSelectionStarted = true
                 startSidePrompt = !beginOpeningLocked(stats, now)
                 detectTopology = true
-                // (Re)send our time so the peer has it when the card renders.
-                sendStunTime = true
+                sendStunTime = !autoEnabled
             }
 
             opening?.let { attempt ->
@@ -234,8 +253,8 @@ internal object MatchAutomationEngine : MatchControlChannel.Listener {
                         stats.closingOutMs == previous.closingOutMs && stats.closingInMs == previous.closingInMs)) {
                     newRoomSeen = true
                 }
-                if (newRoomSeen && now - scoreConfirmedAtMs >= REMATCH_MIN_GAP_MS &&
-                    minOf(outPps, inPps) >= GAMEPLAY_PPS_MIN && maxOf(outPps, inPps) <= 32) {
+                if ((newRoomSeen || hud) && now - scoreConfirmedAtMs >= REMATCH_MIN_GAP_MS &&
+                    (hud || minOf(outPps, inPps) >= GAMEPLAY_PPS_MIN && maxOf(outPps, inPps) <= 32)) {
                     rematchNormalSamples++
                     if (rematchNormalSamples >= 2) resetRematch = true
                 } else {
@@ -248,9 +267,7 @@ internal object MatchAutomationEngine : MatchControlChannel.Listener {
                 val probe = setupReturn.sample(now, stats.backendRunning && !disconnectResolved, outPps, inPps)
                 if (probe && !setupProbe) startRoomWatchLocked(probe = true)
                 if (!probe && setupProbe) stopRoomWatchLocked()
-                val newEntry = probe && networkOnly &&
-                    RoomTraffic.active?.fingerprint?.inspect(now)?.followUpAt != null
-                if (probe && (newEntry || setupReturn.verified())) {
+                if (probe && setupReturn.verified()) {
                     // The players backed out before sustained kickoff. Keep the
                     // new evidence, discard old tickets and count only new packets.
                     resetSessionLocked()
@@ -269,12 +286,13 @@ internal object MatchAutomationEngine : MatchControlChannel.Listener {
 
             if (gameplayT0Ms == 0L) {
                 // Do not let unrelated pre-game/passthrough traffic define the
-                // match clock. T0 can only be established after the STUN-backed
+                // match clock. T0 can only be established after the Wi-Fi
                 // session has crossed the 200-tunneled-packet preparation gate.
                 if (!sideSelectionStarted) return@synchronized
                 ppsDirection = when {
                     outPps in GAMEPLAY_PPS_MIN..GAMEPLAY_PPS_MAX -> PpsDirection.OUTBOUND
                     inPps in GAMEPLAY_PPS_MIN..GAMEPLAY_PPS_MAX -> PpsDirection.INBOUND
+                    hud -> if (outPps >= inPps) PpsDirection.OUTBOUND else PpsDirection.INBOUND
                     else -> null
                 }
                 if (ppsDirection != null) {
@@ -292,12 +310,14 @@ internal object MatchAutomationEngine : MatchControlChannel.Listener {
                 gameplayBandHits++
                 if (!captureArmed && gameplayBandHits >= GAMEPLAY_ARM_SAMPLES) {
                     captureArmed = true
-                    logT0 = "[MATCH-AUTO] Capture armed after ${gameplayBandHits}s of 24-27pps kickoff flow"
+                    logT0 = "[MATCH-AUTO] Capture armed after ${gameplayBandHits}s of 22-27pps kickoff flow"
                 }
             }
 
-            if (captureArmed && rolesLocked && stats.backendRunning) {
-                val next = resultWindow.update(now, stats, outPps, inPps)
+            val visual = autoEnabled && !setupProbe && rolesLocked && stats.backendRunning
+            if (visual || captureArmed && rolesLocked && stats.backendRunning) {
+                val next = if (visual) ResultWindow.Cue.SCREEN else resultWindow.update(now, stats, outPps, inPps)
+                if (visual && captureJob == null) startProducer = true
                 if (next != captureMode) {
                     val previousCue = captureMode
                     if (next == null) {
@@ -315,7 +335,7 @@ internal object MatchAutomationEngine : MatchControlChannel.Listener {
                 resultWindow = ResultWindow()
             }
             // A screen check cannot decide or accelerate disconnect handling.
-            if (signal < GAMEPLAY_PPS_MIN && captureMode == null) {
+            if (signal < GAMEPLAY_PPS_MIN && (captureMode == null || captureMode == ResultWindow.Cue.SCREEN)) {
                 if (lowFlowSinceMs == 0L) lowFlowSinceMs = now
                 if (!disconnectResolved && now - lowFlowSinceMs >= DISCONNECT_CONFIRM_MS) {
                     disconnectResolved = true
@@ -390,42 +410,46 @@ internal object MatchAutomationEngine : MatchControlChannel.Listener {
         stopRoomWatchLocked()
         if (!autoEnabled || !started) return
         val target = roomEvidence
-        val window = RoomTraffic.Window(networkOnly)
-        RoomTraffic.active = window
         setupProbe = probe
-        if (networkOnly) {
-            AppState.appendLog("[MATCH-ROLE] Network-only check active setupProbe=$probe")
-            return
-        }
+        kickoff = VisibleKickoff()
         AppState.appendLog("[MATCH-ROLE] Automatic Wi-Fi room check active setupProbe=$probe")
-        roomWatch = scope.launch {
-            val watch = RoomWatch(SystemClock.elapsedRealtime())
+        roomWatch = scope.launch(screens) {
+            val watch = RoomWatch()
+            PrimeClient.isAlive()
             while (isActive) {
                 val wait = synchronized(lock) {
                     if (!isActive || !started || roomEvidence !== target) return@launch
                     val now = SystemClock.elapsedRealtime()
                     val pending = opening?.takeIf { it.waitingForRead }
                     if (pending?.expired(now) == true) return@launch
-                    watch.delayMs(now, pending?.started ?: window.lastCueMs)
+                    watch.delayMs(now)
                 }
                 if (wait > 0L) {
                     delay(wait)
                     continue
                 }
-                val reading = try { RoomCapture.read() } catch (_: Exception) { null }
+                if (!AppState.isGodModeActive.get()) {
+                    delay(1_000L)
+                    continue
+                }
+                val began = SystemClock.elapsedRealtime()
+                val observed = try { RoomCapture.read() } catch (_: Exception) { null }
+                val reading = observed?.room
                 synchronized(lock) {
                     if (!isActive || !started || roomEvidence !== target) return@launch
                     val now = SystemClock.elapsedRealtime()
                     val pending = opening?.takeIf { it.waitingForRead }
                     if (pending?.expired(now) == true) return@launch
+                    kickoff.observe(observed?.minute, now)
                     if (reading == null) target.missedFrame() else target.record(reading, now)
+                    if (scoreConfirmed && target.proof(now) != null) newRoomSeen = true
                     if (setupProbe) setupReturn.picture(reading, now)
                     if (pending != null && pending.finishRead(target.proof(now), now)) {
                         AppState.appendLog("[MATCH-ROLE] Recovered late room evidence after ${now - pending.started}ms ${target.summary()}")
                         stopRoomWatchLocked()
                         return@launch
                     }
-                    watch.finished(now, reading != null)
+                    watch.finished(began, now, reading != null)
                 }
             }
         }
@@ -438,7 +462,6 @@ internal object MatchAutomationEngine : MatchControlChannel.Listener {
 
     private fun stopRoomWatchLocked() {
         if (opening?.waitingForRead == true) opening = null
-        RoomTraffic.active = null
         roomWatch?.cancel()
         roomWatch = null
         setupProbe = false
@@ -447,44 +470,30 @@ internal object MatchAutomationEngine : MatchControlChannel.Listener {
 
     private fun beginOpeningLocked(stats: NativeBackendStats, now: Long): Boolean {
         val evidence = roomEvidence
-        val cues = RoomTraffic.active
-        // Stop watching traffic immediately. An unfinished screenshot is
-        // independent of forwarding and can still complete on its worker.
-        RoomTraffic.active = null
         if (!autoEnabled || !stats.backendRunning) {
             stopRoomWatchLocked()
             return false
         }
-        val proof = if (networkOnly) {
-            val seen = cues?.fingerprint?.inspect(now)
-            val role = RoomEvidence.Proof.fromTraffic(seen, now)
-            AppState.appendLog("[MATCH-ROLE] Network action=${seen?.action} followUp=${seen?.followUpAt != null} setupAgeMs=${seen?.setupAt?.let { now - it }} eligible=${role != null}")
-            role
-        } else evidence.proof(now)
-        val retry = !networkOnly && proof == null && !evidence.conflict && roomWatch?.isActive == true
+        val proof = evidence.proof(now)
+        val retry = proof == null && !evidence.conflict && roomWatch?.isActive == true
         if (!retry) stopRoomWatchLocked()
-        AppState.appendLog("[MATCH-ROLE] ${evidence.summary()} cues=${cues?.summary()}")
-        // Keep the old estimate for diagnostics. It can never confirm a side.
-        val guess = OpeningRoles.infer(stats, lastOpeningMs)
-        val timing = computeSuggestionLocked()
-        val estimate = OpeningRoles.corroborate(guess, timing)
-        lastOpeningMs = stats.sampleMonoMs
+        AppState.appendLog("[MATCH-ROLE] Screen evidence ${evidence.summary()}")
         if (proof == null && !retry) {
-            AppState.appendLog("[MATCH-ROLE] No verified room evidence, confirm manually (estimate=$estimate)")
+            AppState.appendLog("[MATCH-ROLE] No verified room evidence, confirm manually")
             return false
         }
         opening = RoomOpening(now, proof)
         if (proof == null) {
             AppState.appendLog("[MATCH-ROLE] Waiting up to 3s for room evidence within the side check")
         } else {
-            AppState.appendLog("[MATCH-ROLE] Checking room signal=${proof.signal} hasNumber=${proof.number != null} estimate=$estimate")
+            AppState.appendLog("[MATCH-ROLE] Checking room signal=${proof.signal} hasNumber=${proof.number != null}")
         }
         return true
     }
 
     override fun onPeerRoom(message: RoomExchange.Message) {
         synchronized(lock) {
-            if (!started || scoreConfirmed || rolesLocked || !sideSelectionStarted) return
+            if (!started || scoreConfirmed || rolesLocked || !sideSelectionStarted || message.signal.network) return
             opening?.receive(message, SystemClock.elapsedRealtime())
         }
     }
@@ -601,10 +610,7 @@ internal object MatchAutomationEngine : MatchControlChannel.Listener {
 
     override fun onPeerStunTime(epochMs: Long) {
         synchronized(lock) {
-            if (!started || epochMs <= 0L) return
-            if (peerFirstStunMs != epochMs) {
-                RoomTraffic.active?.signal(RoomTraffic.Cue.CONNECTIVITY, SystemClock.elapsedRealtime())
-            }
+            if (!started || autoEnabled || epochMs <= 0L) return
             peerFirstStunMs = epochMs
         }
         refreshSuggestion()
@@ -648,7 +654,7 @@ internal object MatchAutomationEngine : MatchControlChannel.Listener {
     }
 
     private fun computeSuggestionLocked(): MatchControlChannel.Side? =
-        if (networkOnly) null else SideSuggestion.compute(localFirstStunMs, peerFirstStunMs, suggestionSwapped)
+        if (autoEnabled) null else SideSuggestion.compute(localFirstStunMs, peerFirstStunMs, suggestionSwapped)
 
     /**
      * Tap on the suggestion card: accept the suggested side in one step.
@@ -810,7 +816,7 @@ internal object MatchAutomationEngine : MatchControlChannel.Listener {
             autoCandidateHits = 0
             sessionGeneration to ++captureGeneration
         }
-        val job = scope.launch(start = CoroutineStart.LAZY) {
+        val job = scope.launch(screens, start = CoroutineStart.LAZY) {
             if ((1..3).none { attempt ->
                     if (attempt > 1) delay(650L)
                     PrimeClient.isAlive(timeoutMs = 500)
@@ -830,7 +836,7 @@ internal object MatchAutomationEngine : MatchControlChannel.Listener {
             var dropped = 0
             var analyzed = 0
             val quickRecheck = java.util.concurrent.atomic.AtomicBoolean(false)
-            val ocrJob = launch {
+            val ocrJob = launch(results) {
                 val boards = FinalBoardConsensus()
                 for (frame in frames) {
                     try {
@@ -838,7 +844,8 @@ internal object MatchAutomationEngine : MatchControlChannel.Listener {
                         val score = PrimeScreenScoreDetector.detectFrame(frame, saveDiagnostic = false)
                         val stillValid = synchronized(lock) {
                             started && sessionGeneration == generation && !scoreConfirmed &&
-                                captureGeneration == burst && captureJob != null && captureMode != null
+                                captureGeneration == burst && captureJob != null && captureMode != null &&
+                                (!autoEnabled || AppState.isGodModeActive.get())
                         }
                         if (!stillValid) {
                             AppState.appendLog("[MATCH-OCR ] drop stale frame score=${score?.home}-${score?.away}")
@@ -870,6 +877,13 @@ internal object MatchAutomationEngine : MatchControlChannel.Listener {
             }
 
             val startedAt = SystemClock.elapsedRealtime()
+            val schedule = MatchScanSchedule()
+            var checks = 0
+            var clocks = 0
+            var unavailable = 0
+            var slow = 0
+            var maxCheckMs = 0L
+            var lastPeriod = -1L
             try {
                 while (isActive) {
                     val cue = synchronized(lock) {
@@ -877,11 +891,35 @@ internal object MatchAutomationEngine : MatchControlChannel.Listener {
                             captureGeneration != burst || scoreConfirmed || captureJob == null
                         ) null else captureMode
                     } ?: break
-                    if (SystemClock.elapsedRealtime() - startedAt > 85_000L) break
-                    // Check the foreground before reading the screen as well as
-                    // before committing. Never save automatic probe images.
-                    if (!manualCaptureBusy.get() && PrimeClient.isPackageForeground(EFOOTBALL_PACKAGE) == true) {
-                        val frame = PrimeScreenScoreDetector.captureFrame(context)
+                    val at = SystemClock.elapsedRealtime()
+                    val visual = cue == ResultWindow.Cue.SCREEN
+                    if (!visual && at - startedAt > 85_000L) break
+                    if (visual && !AppState.isGodModeActive.get()) {
+                        delay(1_000L)
+                        continue
+                    }
+                    if (manualCaptureBusy.get()) {
+                        delay(300L)
+                        continue
+                    }
+                    val recheck = quickRecheck.getAndSet(false)
+                    val plan = if (visual) {
+                        val sample = try { RoomCapture.clock() } catch (_: Exception) { null }
+                        checks++
+                        if (sample?.minute != null) clocks++
+                        if (sample?.slow == true) slow++
+                        if (sample == null) unavailable++
+                        maxCheckMs = maxOf(maxCheckMs, SystemClock.elapsedRealtime()-at)
+                        schedule.observe(at, sample, recheck).also {
+                            if (lastPeriod != it.intervalMs && (lastPeriod < 0 || it.intervalMs <= 300 || lastPeriod <= 300)) {
+                                AppState.appendLog("[MATCH-CLOCK] minute=${schedule.minute} cadenceMs=${it.intervalMs} prime=${PrimeClient.protocolVersion} slow=${sample?.slow}")
+                            }
+                            lastPeriod = it.intervalMs
+                        }
+                    } else null
+                    if (isActive && !manualCaptureBusy.get() &&
+                        (plan == null || plan.readBoard && AppState.isGodModeActive.get())) {
+                        val frame = PrimeScreenScoreDetector.captureFrame(context, automatic = true)
                         captured++
                         if (frame != null) {
                             capturedOk++
@@ -895,11 +933,14 @@ internal object MatchAutomationEngine : MatchControlChannel.Listener {
                         }
                     }
                     val interval = when {
-                        quickRecheck.getAndSet(false) -> CAPTURE_INTERVAL_MS
+                        plan != null -> plan.intervalMs
+                        recheck -> CAPTURE_INTERVAL_MS
                         cue == ResultWindow.Cue.RUNNING_MENU -> 900L
                         else -> 500L
                     }
-                    delay(interval)
+                    // A slow capture consumes its budget. Do not queue another
+                    // while blocked, or try to repay skipped intervals.
+                    delay(maxOf(100L, interval - (SystemClock.elapsedRealtime()-at)))
                 }
             } finally {
                 withContext(NonCancellable) {
@@ -912,6 +953,9 @@ internal object MatchAutomationEngine : MatchControlChannel.Listener {
                         val leftover = frames.tryReceive().getOrNull() ?: break
                         leftover.recycle()
                     }
+                    if (checks > 0) AppState.appendLog(
+                        "[MATCH-CLOCK] checks=$checks read=$clocks slow=$slow unavailable=$unavailable maxProbeMs=$maxCheckMs lastMinute=${schedule.minute}"
+                    )
                     AppState.appendLog(
                         "[MATCH-CAP ] Capture burst ended captured=$captured ok=$capturedOk null=$capturedNull dropped=$dropped analyzed=$analyzed " +
                             "scoreConfirmed=${synchronized(lock) { scoreConfirmed }} last=${lastAutoCandidate?.home}-${lastAutoCandidate?.away} hits=$autoCandidateHits"
@@ -1020,7 +1064,8 @@ internal object MatchAutomationEngine : MatchControlChannel.Listener {
         captureArmed = false
         currentPps = 0
         newRoomSeen = false
-        lastOpeningMs = 0L
+        openingFlow = 0
+        kickoff = VisibleKickoff()
         localTopology = Topology.UNKNOWN
         peerTopology = Topology.UNKNOWN
         resetRolesLocked()
@@ -1064,7 +1109,7 @@ internal object MatchAutomationEngine : MatchControlChannel.Listener {
         // alike — fail silently for the whole match.
         MatchTracker.markGameplayStarted()
         PassthroughRecorder.note("rematch_ha_reset")
-        AppState.appendLog("[MATCH-AUTO] New sustained 24-27pps flow after result -> rematch T0 and H/A reset")
+        AppState.appendLog("[MATCH-AUTO] New sustained 22-27pps flow after result -> rematch T0 and H/A reset")
     }
 
     private fun normalizePps(delta: Long, dtMs: Long): Int {

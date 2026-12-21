@@ -1069,9 +1069,10 @@ private fun SettingsPage(
     }
     val roomPrefs = remember(ctx) { ctx.getSharedPreferences("peerlink_prefs", Context.MODE_PRIVATE) }
     val autoSideKey = com.peerlink.app.service.OpeningRoles.ENABLED
-    var autoSides by remember { mutableStateOf(roomPrefs.getBoolean(autoSideKey, false)) }
     val networkSideKey = com.peerlink.app.service.OpeningRoles.NETWORK_ONLY
-    var networkSides by remember { mutableStateOf(roomPrefs.getBoolean(networkSideKey, false)) }
+    var autoSides by remember {
+        mutableStateOf(roomPrefs.getBoolean(autoSideKey, false) && !roomPrefs.getBoolean(networkSideKey, false))
+    }
     var wifiDisplay by remember(ctx) { mutableStateOf(roomPrefs.getBoolean(OffscreenRoomProtection.ENABLED, true)) }
     var recordPackets by remember(ctx) { mutableStateOf(roomPrefs.getBoolean(WifiMatchSupport.CAPTURE, false)) }
     val sustainedKey = com.peerlink.app.godmode.RoomDisplayActivity.SUSTAINED_MATCH_PREF
@@ -1114,18 +1115,10 @@ private fun SettingsPage(
             SettingsGroup {
                 SettingsActionRow(Icons.Rounded.BatterySaver, "Battery settings", "Help PeerLink stay available in the background", onBatterySettings)
                 HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 34.dp))
-                MatchSetting(Icons.Rounded.SwapHoriz, "Automatic Home and Away",
-                    "Use the same settings on both phones before connecting over Wi-Fi. Keep match markers on for manual selection if needed.", autoSides) {
+                MatchSetting(Icons.Rounded.SwapHoriz, "Automatic screen reader",
+                    "With Prime Mode, read Home and Away, the clock and final stats from eFootball on screen. Images stay on this phone. Enable on both phones before connecting over Wi-Fi.", autoSides) {
                     autoSides = it
-                    roomPrefs.edit().putBoolean(autoSideKey, it).apply()
-                }
-                if (autoSides) {
-                    HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 34.dp))
-                    MatchSetting(Icons.Rounded.SwapHoriz, "Network only for sides",
-                        "Experimental. Both phones check room traffic without screenshots. Predictions can be wrong. Leave off to use Prime’s room reader.", networkSides) {
-                        networkSides = it
-                        roomPrefs.edit().putBoolean(networkSideKey, it).apply()
-                    }
+                    roomPrefs.edit().putBoolean(autoSideKey, it).remove(networkSideKey).apply()
                 }
                 HorizontalDivider(color = PL.line, modifier = Modifier.padding(start = 34.dp))
                 Row(Modifier.fillMaxWidth().padding(vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
