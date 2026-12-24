@@ -5,8 +5,18 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class PreAccountAssetPolicyTest {
+    @Test fun startupProbeUsesTheNormalHeadlessEngineArguments() {
+        val project = File("/probe/project/PesMobile")
+        val ordinary = GameAssets.startupCommand(project, false)
+        assertTrue(ordinary.contains("-nosound -unattended -NoSplash"))
+        assertTrue(ordinary.contains("-ResX=320 -ResY=180 -ProjectDir=${project.absolutePath}/"))
+        assertFalse(ordinary.contains("-norenderthread"))
+        assertTrue(GameAssets.startupCommand(project, true).startsWith("-norenderthread -norhithread "))
+    }
+
     @Test fun absentCorePacksAreAllowedOnlyForTheHeadlessIsolatedHostProbe() {
         for (hostOnly in listOf(false, true)) for (lab in listOf(false, true)) for (headless in listOf(false, true)) {
             assertEquals(hostOnly && lab && headless, GameAssets.mayProbeWithoutCorePacks(hostOnly, lab, headless))

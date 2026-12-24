@@ -62,6 +62,24 @@ internal object GameAssets {
     internal fun mayProbeWithoutCorePacks(hostOnly: Boolean, lab: Boolean, headless: Boolean): Boolean =
         hostOnly && lab && headless
 
+    internal fun startupCommand(project: File, serialRender: Boolean): String {
+        val render = if (serialRender) "-norenderthread -norhithread " else ""
+        return render + "-opengl -nosound -unattended -NoSplash -culture=en -featureleveles31 " +
+            "-ResX=320 -ResY=180 -ProjectDir=${project.absolutePath}/\n"
+    }
+
+    private fun writeStartupCommand(owner: Context, root: File, prepared: Prepared,
+                                    integrity: GameFileIntegrity, engineVersion: String, lightGraphics: Boolean) {
+        val serialRender = lightGraphics && com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB &&
+            engineVersion == GameDatabaseSchema.CURRENT_VERSION && BotRendering.headless(owner) &&
+            android.app.Application.getProcessName() == owner.packageName + ":botengine"
+        val command = startupCommand(prepared.project, serialRender)
+        for (relative in listOf("internal/UE4CommandLine.txt", "internal/UE4Game/PesMobile/UE4CommandLine.txt",
+            "external/UE4Game/PesMobile/UE4CommandLine.txt", "external/PesMobile/UE4CommandLine.txt")) {
+            integrity.ensure(File(root, relative), relative) { command.byteInputStream() }
+        }
+    }
+
     private fun packStamp(file: File): String? = runCatching {
         val stat = Os.lstat(file.absolutePath)
         if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_nlink != 1L ||
@@ -143,6 +161,7 @@ internal object GameAssets {
                 val dir = File(root, path)
                 check(dir.isDirectory || dir.mkdirs()) { "Cannot prepare the isolated startup probe" }
             }
+            writeStartupCommand(owner, root, prepared, integrity, engineVersion, lightGraphics)
             audit("[BOT-FILES] PRE_ACCOUNT_HOST_ONLY corePacks=missing matchReady=false")
             return Prepared(game, root, missingMatchResources = 1, engineVersion = engineVersion)
         }
@@ -231,16 +250,7 @@ internal object GameAssets {
         // These switches affect only the private engine launched by the bot
         // service. The installed game and the paired reference process keep
         // their own startup options.
-        val serialRender = lightGraphics && com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB &&
-            engineVersion == GameDatabaseSchema.CURRENT_VERSION && BotRendering.headless(owner) &&
-            android.app.Application.getProcessName() == owner.packageName + ":botengine"
-        val render = if (serialRender) "-norenderthread -norhithread " else ""
-        val command = render + "-opengl -nosound -unattended -NoSplash -culture=en -featureleveles31 " +
-            "-ResX=320 -ResY=180 -ProjectDir=${prepared.project.absolutePath}/\n"
-        for (relative in listOf("internal/UE4CommandLine.txt", "internal/UE4Game/PesMobile/UE4CommandLine.txt",
-            "external/UE4Game/PesMobile/UE4CommandLine.txt", "external/PesMobile/UE4CommandLine.txt")) {
-            integrity.ensure(File(root, relative), relative) { command.byteInputStream() }
-        }
+        writeStartupCommand(owner, root, prepared, integrity, engineVersion, lightGraphics)
         // These are the actual private paths resolved by FAndroidPlatformFile.
         val nativeRoot = File(root, "internal/UE4Game/PesMobile")
         for ((name, fingerprint) in resources) {
