@@ -221,7 +221,7 @@ jobs:
           env -u GH_TOKEN -u GITHUB_TOKEN adb install -r "$RUNNER_TEMP/probe-test.apk"
           echo 'Isolated probe installed; no account transferred'
           PROBE
-          bash "$RUNNER_TEMP/install-probe.sh" 51583367700
+          bash "$RUNNER_TEMP/install-probe.sh" 51588894474
       - name: Prepare private screen access
         env:
           GH_TOKEN: ${{ github.token }}
@@ -367,6 +367,9 @@ jobs:
               operation=action.get('op')
               pause=min(15,max(0,float(action.get('delay',1.2))))
               state='Ready'
+              if operation not in ('health','update-probe-start','update-probe-status','install-game-start',
+                                   'install-game-status','pre-account-start','pre-account-status'):
+                  return {'state':'Unsupported action'}
               if operation=='update-probe-start':
                   if probe_update_process is not None and probe_update_process.poll() is None:
                       return {'state':'already_running'}
@@ -445,7 +448,8 @@ jobs:
                                if 'AssertionError' in line or 'INSTRUMENTATION_FAILED' in line or 'shortMsg=' in line),'')
                   return {'state':'passed' if passed else 'failed','exit_code':code,
                           'tests':int(match.group(1)) if match else 0,'detail':detail,
-                          'scope':'engine host only; login and room not checked'}
+                          'scope':'engine host only; login and room not checked',
+                          'failure_types':sorted(set(re.findall(r'\b[\w.$]+(?:Exception|Error)\b',output)))[:5]}
               if operation=='features':
                   hardware=adb('shell','pm','list','features').decode()
                   features=['touchscreen','touchscreen.multitouch','bluetooth','wifi','screen.landscape']
@@ -571,7 +575,7 @@ jobs:
           cmd,res=queue_branches(run,True)
           ensure_branch(repo,cmd)
           ensure_branch(repo,res)
-          end=int(time.time())+300*60
+          end=int(time.time())+45*60
           status={'run_id':run,'source_commit':os.environ['GITHUB_SHA'],'boot_completed':'1',
                   'server_public_key':server.public_key().export_key().decode(),
                   'controller_fingerprint':sha256(owner.export_key()).hexdigest(),'expires_utc_epoch':end}
