@@ -235,6 +235,53 @@ object EngineHost {
         PeerBotService.status(lastError)
     }
 
+    /** A one-shot host startup check. It neither signs in nor creates a room. */
+    internal fun bootBeforeAccountLab(owner: Context): Boolean = synchronized(preparation) {
+        if (!EngineBridge.updatedRoomLab(owner)) {
+            lastError = "The pre-account engine check is available only in the isolated test build."
+            return false
+        }
+        if (service != null || isReady) {
+            lastError = "Stop the current bot process before the engine startup check."
+            return false
+        }
+        try {
+            val installation = EngineBridge.requireSupportedInstallation(owner)
+            if (!EngineBridge.stageEngine(owner)) {
+                lastError = "The installed game engine could not be staged for the startup check."
+                return false
+            }
+            EngineBridge.checkInstallation(owner, installation)
+            engineInstallation = installation
+            stopRequestedAt = 0L
+            enginePid = 0
+            engineStartedAt = System.currentTimeMillis()
+            bind(owner)
+            enginePid = request(EngineProtocol.PROCESS_INFO, timeout = 10).getInt("pid")
+            val result = request(EngineProtocol.LAB_PRE_ACCOUNT_HOST, Bundle().apply {
+                putBoolean("singleWorker", MatchWork.single(owner))
+                putBoolean("frameRest", MatchWork.frameRest(owner))
+                putBoolean("lightGraphics", MatchWork.single(owner) &&
+                    BotRendering.skipPitch(owner) && MatchWork.lightGraphics(owner))
+            }, 300)
+            EngineBridge.checkInstallation(owner, installation)
+            startupRetryable = false
+            val ready = result.getBoolean("ok")
+            if (!ready) {
+                lastError = result.getString("reason").orEmpty().ifBlank {
+                    "The game engine did not start before account setup."
+                }
+                runCatching { finishRound("pre_account_host_failed") }
+            }
+            ready
+        } catch (error: Exception) {
+            startupRetryable = false
+            lastError = error.cause?.message ?: error.message ?: "Engine startup check failed."
+            runCatching { finishRound("pre_account_host_failed") }
+            false
+        }
+    }
+
     fun prepare(owner: Context, uid: Long): Boolean {
         val installation = try {
             EngineBridge.requireSupportedInstallation(owner)
@@ -506,6 +553,7 @@ internal object EngineProtocol {
     const val LAB_INTRO = 36
     const val LAB_PASS = 37
     const val ROOM_OCCUPANCY = 38
+    const val LAB_PRE_ACCOUNT_HOST = 39
     const val NATIVE_STATE = 101
     const val DIAGNOSTIC = 102
     const val ROUND_ENDED = 103

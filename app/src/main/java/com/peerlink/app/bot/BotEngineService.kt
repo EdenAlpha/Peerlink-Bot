@@ -213,6 +213,15 @@ class BotEngineService : Service() {
                         diagnostic(EngineRuntime.networkStartupDiagnostics())
                     }
                 }
+                EngineProtocol.LAB_PRE_ACCOUNT_HOST -> {
+                    val light = args.getBoolean("lightGraphics") && args.getBoolean("singleWorker")
+                    val ok = EngineRuntime.bootBeforeAccountLab(this, args.getBoolean("singleWorker"),
+                        args.getBoolean("frameRest"), light)
+                    result.putBoolean("ok", ok)
+                    result.putInt("pid", Process.myPid())
+                    result.putString("reason", lastStatus)
+                    diagnostic("PRE_ACCOUNT_HOST result=${if (ok) "READY" else "FAILED"} login=not_checked room=not_checked")
+                }
                 EngineProtocol.PEER_RECORD -> {
                     val addresses = requireNotNull(args.getStringArray("addresses"))
                     val ports = requireNotNull(args.getIntArray("ports"))

@@ -36,6 +36,7 @@ internal object EngineRuntime {
         private set
     @Volatile private var ownerUid = 0L
     private var gameHost: GameAndroidRuntime? = null
+    private val preAccountBootGuard = PreAccountBootGuard()
     @Volatile var singleWorkerRequested = false
         private set
     @Volatile var singleWorkerInstalled = false
@@ -153,8 +154,36 @@ internal object EngineRuntime {
     @Synchronized
     fun prepare(context: Context, uid: Long, singleWorker: Boolean = false,
                 frameRest: Boolean = false, lightGraphics: Boolean = false): Boolean {
+        if (preAccountBootGuard.blocksMatchPreparation()) {
+            startupRetryable = false
+            report("Restart the bot process after the engine startup check.")
+            return false
+        }
+        return prepareRuntime(context, uid, singleWorker, frameRest, lightGraphics, false)
+    }
+
+    /**
+     * Boot the original engine before an account is supplied, in the isolated
+     * 11.2.1 lab only. A successful result means host startup succeeded; it
+     * does not mean that the engine signed in or created a room. The process
+     * must be restarted before ordinary match preparation.
+     */
+    @Synchronized
+    internal fun bootBeforeAccountLab(context: Context, singleWorker: Boolean = false,
+                                     frameRest: Boolean = false, lightGraphics: Boolean = false): Boolean {
+        val fresh = base == 0L && client == 0L && gameHost == null
+        if (!preAccountBootGuard.claim(EngineBridge.updatedRoomLab(context), fresh)) {
+            startupRetryable = false
+            report("The pre-account engine check requires a fresh 11.2.1 test process.")
+            return false
+        }
+        return prepareRuntime(context, 0L, singleWorker, frameRest, lightGraphics, true)
+    }
+
+    private fun prepareRuntime(context: Context, uid: Long, singleWorker: Boolean,
+                               frameRest: Boolean, lightGraphics: Boolean, hostOnly: Boolean): Boolean {
         startupRetryable = true
-        if (!nativeAvailable || uid !in 1..0xffffffffL) return false
+        if (!nativeAvailable || (!hostOnly && uid !in 1..0xffffffffL)) return false
         val app = context.applicationContext ?: context
         val installation = try {
             EngineBridge.requireSupportedInstallation(app)
@@ -291,6 +320,12 @@ internal object EngineRuntime {
                     startupRetryable = false
                     error("Graphics-free bot did not initialize")
                 }
+            }
+            if (hostOnly) {
+                checkNotNull(gameHost).engineReady()
+                audit("[BOT-FILES] PRE_ACCOUNT_HOST result=READY login=not_checked room=not_checked")
+                report("Game engine started; sign-in has not been checked.")
+                return true
             }
             check(files.savedDatabasePack == selectedPack) { "The selected update changed during startup. Try again." }
             check(savedDatabasePack == null || savedDatabasePack == selectedPack) {
