@@ -20,6 +20,7 @@ android {
     // Compile the actual production host without the ARM64 engine or UI app.
     sourceSets.getByName("main").java.apply {
         srcDir("../app/src/main/java")
+        include("com/peerlink/app/BuildConfig.java")
         include("com/peerlink/app/bot/EngineAndroidHost.java")
         include("com/peerlink/app/bot/SoftwareGamepadEvents.java")
         include("com/peerlink/app/bot/PreAccountBootGuard.java")
