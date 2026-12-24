@@ -1,11 +1,19 @@
 package com.peerlink.app.bot
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PreAccountAssetPolicyTest {
+    @Test fun absentCorePacksAreAllowedOnlyForTheHeadlessIsolatedHostProbe() {
+        for (hostOnly in listOf(false, true)) for (lab in listOf(false, true)) for (headless in listOf(false, true)) {
+            assertEquals(hostOnly && lab && headless, GameAssets.mayProbeWithoutCorePacks(hostOnly, lab, headless))
+        }
+        assertFalse(GameAssets.mayProbeWithoutCorePacks(false, true, true))
+    }
+
     @Test fun missingMatchFilesAreAllowedOnlyForTheHeadlessIsolatedHostProbe() {
         for (hostOnly in listOf(false, true)) {
             for (lab in listOf(false, true)) {
