@@ -16,6 +16,7 @@ import java.lang.reflect.Field;
 public final class PhoneGameHost extends GameActivity {
     private Resources gameResources;
     private boolean engineReadyResumeDelivered;
+    private boolean originalLifecycle;
     public PhoneGameHost() { super(); }
     private Context game() { return GameAndroidRuntime.gameContext(); }
 
@@ -23,7 +24,8 @@ public final class PhoneGameHost extends GameActivity {
         try {
             // The isolated experiment invokes the installed game's own
             // Activity lifecycle. The regular bot retains its existing host.
-            if (GameAndroidRuntime.originalLifecycleLab()) {
+            originalLifecycle = GameAndroidRuntime.originalLifecycleLab();
+            if (originalLifecycle) {
                 super.onCreate(state);
                 GameAndroidRuntime.activityCreated(this);
                 return;
@@ -62,7 +64,7 @@ public final class PhoneGameHost extends GameActivity {
     }
     @Override public void onResume() {
         try {
-            if (GameAndroidRuntime.originalLifecycleLab()) { super.onResume(); return; }
+            if (originalLifecycle) { super.onResume(); return; }
             Class.forName("jp.konami.AndroidUtil", true, getClassLoader()).getMethod("OnResumeCallback").invoke(null);
             FrameworkActivityCalls.lifecycle(this, 0);
         } catch (Exception error) { throw new IllegalStateException("Bot Activity resume failed", error); }
@@ -72,7 +74,7 @@ public final class PhoneGameHost extends GameActivity {
      * notification once after initialization, as the retained QEMU host does.
      */
     public void onEngineReady() {
-        if (GameAndroidRuntime.originalLifecycleLab()) return;
+        if (originalLifecycle) return;
         if (engineReadyResumeDelivered) return;
         try {
             Class.forName("jp.konami.AndroidUtil", true, getClassLoader()).getMethod("OnResumeCallback").invoke(null);
@@ -82,19 +84,19 @@ public final class PhoneGameHost extends GameActivity {
         } catch (Exception error) { throw new IllegalStateException("Bot engine-ready resume failed", error); }
     }
     @Override protected void onPause() {
-        if (GameAndroidRuntime.originalLifecycleLab()) super.onPause();
+        if (originalLifecycle) super.onPause();
         else FrameworkActivityCalls.lifecycle(this, 1);
     }
     @Override public void onStop() {
-        if (GameAndroidRuntime.originalLifecycleLab()) super.onStop();
+        if (originalLifecycle) super.onStop();
         else FrameworkActivityCalls.lifecycle(this, 2);
     }
     @Override public void onDestroy() {
-        if (GameAndroidRuntime.originalLifecycleLab()) super.onDestroy();
+        if (originalLifecycle) super.onDestroy();
         else FrameworkActivityCalls.lifecycle(this, 3);
     }
     @Override public void onWindowFocusChanged(boolean focus) {
-        if (GameAndroidRuntime.originalLifecycleLab()) super.onWindowFocusChanged(focus);
+        if (originalLifecycle) super.onWindowFocusChanged(focus);
         else FrameworkActivityCalls.lifecycle(this, focus ? 4 : 5);
     }
 
