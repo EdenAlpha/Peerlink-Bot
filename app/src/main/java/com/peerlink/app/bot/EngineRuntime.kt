@@ -159,7 +159,7 @@ internal object EngineRuntime {
             report("Restart the bot process after the engine startup check.")
             return false
         }
-        return prepareRuntime(context, uid, singleWorker, frameRest, lightGraphics, false)
+        return prepareRuntime(context, uid, singleWorker, frameRest, lightGraphics, false, false)
     }
 
     /**
@@ -170,19 +170,22 @@ internal object EngineRuntime {
      */
     @Synchronized
     internal fun bootBeforeAccountLab(context: Context, singleWorker: Boolean = false,
-                                     frameRest: Boolean = false, lightGraphics: Boolean = false): Boolean {
+                                     frameRest: Boolean = false, lightGraphics: Boolean = false,
+                                     originalLifecycle: Boolean = false): Boolean {
         val fresh = base == 0L && client == 0L && gameHost == null
         if (!preAccountBootGuard.claim(EngineBridge.updatedRoomLab(context), fresh)) {
             startupRetryable = false
             report("The pre-account engine check requires a fresh 11.2.1 test process.")
             return false
         }
-        return prepareRuntime(context, 0L, singleWorker, frameRest, lightGraphics, true)
+        return prepareRuntime(context, 0L, singleWorker, frameRest, lightGraphics, true, originalLifecycle)
     }
 
     private fun prepareRuntime(context: Context, uid: Long, singleWorker: Boolean,
-                               frameRest: Boolean, lightGraphics: Boolean, hostOnly: Boolean): Boolean {
+                               frameRest: Boolean, lightGraphics: Boolean, hostOnly: Boolean,
+                               originalLifecycle: Boolean): Boolean {
         startupRetryable = true
+        check(hostOnly || !originalLifecycle) { "The original lifecycle experiment is limited to the host probe" }
         if (!nativeAvailable || (!hostOnly && uid !in 1..0xffffffffL)) return false
         val app = context.applicationContext ?: context
         val installation = try {
@@ -298,7 +301,7 @@ internal object EngineRuntime {
             check(nativeConfigureFiles(base, File(files.root, "assets").absolutePath)) { "Bot asset directory is unavailable" }
             // NativeActivity creates its own NativeCode. Its surface belongs
             // to the bot service and is never launched as a display task.
-            if (gameHost == null) gameHost = GameAndroidRuntime.create(app, files.game, files.root, mappedEngine)
+            if (gameHost == null) gameHost = GameAndroidRuntime.create(app, files.game, files.root, mappedEngine, originalLifecycle)
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(120)
             var nextReport = 0L
             var lastStartupInfo = ""

@@ -216,7 +216,7 @@ class BotEngineService : Service() {
                 EngineProtocol.LAB_PRE_ACCOUNT_HOST -> {
                     val light = args.getBoolean("lightGraphics") && args.getBoolean("singleWorker")
                     val ok = EngineRuntime.bootBeforeAccountLab(this, args.getBoolean("singleWorker"),
-                        args.getBoolean("frameRest"), light)
+                        args.getBoolean("frameRest"), light, args.getBoolean("originalLifecycle"))
                     result.putBoolean("ok", ok)
                     result.putInt("pid", Process.myPid())
                     result.putString("reason", lastStatus)

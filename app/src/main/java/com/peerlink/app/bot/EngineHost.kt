@@ -236,7 +236,7 @@ object EngineHost {
     }
 
     /** A one-shot host startup check. It neither signs in nor creates a room. */
-    internal fun bootBeforeAccountLab(owner: Context): Boolean = synchronized(preparation) {
+    internal fun bootBeforeAccountLab(owner: Context, originalLifecycle: Boolean = false): Boolean = synchronized(preparation) {
         if (!EngineBridge.updatedRoomLab(owner)) {
             lastError = "The pre-account engine check is available only in the isolated test build."
             return false
@@ -259,6 +259,7 @@ object EngineHost {
             bind(owner)
             enginePid = request(EngineProtocol.PROCESS_INFO, timeout = 10).getInt("pid")
             val result = request(EngineProtocol.LAB_PRE_ACCOUNT_HOST, Bundle().apply {
+                putBoolean("originalLifecycle", originalLifecycle)
                 putBoolean("singleWorker", MatchWork.single(owner))
                 putBoolean("frameRest", MatchWork.frameRest(owner))
                 putBoolean("lightGraphics", MatchWork.single(owner) &&

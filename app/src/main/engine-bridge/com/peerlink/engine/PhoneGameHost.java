@@ -21,6 +21,13 @@ public final class PhoneGameHost extends GameActivity {
 
     @Override public void onCreate(Bundle state) {
         try {
+            // The isolated experiment invokes the installed game's own
+            // Activity lifecycle. The regular bot retains its existing host.
+            if (GameAndroidRuntime.originalLifecycleLab()) {
+                super.onCreate(state);
+                GameAndroidRuntime.activityCreated(this);
+                return;
+            }
             Field activity = GameActivity.class.getDeclaredField("_activity");
             activity.setAccessible(true);
             if (activity.get(null) != null) throw new IllegalStateException("Game instance already exists");
@@ -55,6 +62,7 @@ public final class PhoneGameHost extends GameActivity {
     }
     @Override public void onResume() {
         try {
+            if (GameAndroidRuntime.originalLifecycleLab()) { super.onResume(); return; }
             Class.forName("jp.konami.AndroidUtil", true, getClassLoader()).getMethod("OnResumeCallback").invoke(null);
             FrameworkActivityCalls.lifecycle(this, 0);
         } catch (Exception error) { throw new IllegalStateException("Bot Activity resume failed", error); }
@@ -64,6 +72,7 @@ public final class PhoneGameHost extends GameActivity {
      * notification once after initialization, as the retained QEMU host does.
      */
     public void onEngineReady() {
+        if (GameAndroidRuntime.originalLifecycleLab()) return;
         if (engineReadyResumeDelivered) return;
         try {
             Class.forName("jp.konami.AndroidUtil", true, getClassLoader()).getMethod("OnResumeCallback").invoke(null);
@@ -72,11 +81,21 @@ public final class PhoneGameHost extends GameActivity {
                 (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()));
         } catch (Exception error) { throw new IllegalStateException("Bot engine-ready resume failed", error); }
     }
-    @Override protected void onPause() { FrameworkActivityCalls.lifecycle(this, 1); }
-    @Override public void onStop() { FrameworkActivityCalls.lifecycle(this, 2); }
-    @Override public void onDestroy() { FrameworkActivityCalls.lifecycle(this, 3); }
+    @Override protected void onPause() {
+        if (GameAndroidRuntime.originalLifecycleLab()) super.onPause();
+        else FrameworkActivityCalls.lifecycle(this, 1);
+    }
+    @Override public void onStop() {
+        if (GameAndroidRuntime.originalLifecycleLab()) super.onStop();
+        else FrameworkActivityCalls.lifecycle(this, 2);
+    }
+    @Override public void onDestroy() {
+        if (GameAndroidRuntime.originalLifecycleLab()) super.onDestroy();
+        else FrameworkActivityCalls.lifecycle(this, 3);
+    }
     @Override public void onWindowFocusChanged(boolean focus) {
-        FrameworkActivityCalls.lifecycle(this, focus ? 4 : 5);
+        if (GameAndroidRuntime.originalLifecycleLab()) super.onWindowFocusChanged(focus);
+        else FrameworkActivityCalls.lifecycle(this, focus ? 4 : 5);
     }
 
     @Override public ClassLoader getClassLoader() { return GameAndroidRuntime.gameLoader(); }

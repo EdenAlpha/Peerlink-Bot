@@ -28,6 +28,7 @@ import java.util.concurrent.*;
 public final class GameAndroidRuntime implements AutoCloseable {
     private static volatile GameAndroidRuntime current;
     private final Context game;
+    private final boolean originalLifecycle;
     private final File storage;
     private final String packageName;
     private final BotRenderSurface frames;
@@ -37,8 +38,11 @@ public final class GameAndroidRuntime implements AutoCloseable {
     private final ClassLoader loader;
     private final CompletableFuture<Activity> attached = new CompletableFuture<>();
 
-    private GameAndroidRuntime(Context owner, Context game, File root, File engine) throws Exception {
+    private GameAndroidRuntime(Context owner, Context game, File root, File engine, boolean originalLifecycle) throws Exception {
         if (Looper.myLooper() != Looper.getMainLooper()) throw new IllegalStateException("Android main thread required");
+        if (originalLifecycle && !com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB)
+            throw new IllegalStateException("Original lifecycle is limited to the isolated test build");
+        this.originalLifecycle = originalLifecycle;
         this.game = game; storage = root; packageName = owner.getPackageName();
         frames = new BotRenderSurface(320, 180, new Handler(Looper.getMainLooper()));
         surface = new OffscreenSurface(frames.getSurface());
@@ -98,7 +102,10 @@ public final class GameAndroidRuntime implements AutoCloseable {
         }
     }
     static GameAndroidRuntime create(Context owner, Context game, File root, File engine) throws Exception {
-        GameAndroidRuntime runtime = EngineAndroidHost.onMainThread(() -> new GameAndroidRuntime(owner, game, root, engine));
+        return create(owner, game, root, engine, false);
+    }
+    static GameAndroidRuntime create(Context owner, Context game, File root, File engine, boolean originalLifecycle) throws Exception {
+        GameAndroidRuntime runtime = EngineAndroidHost.onMainThread(() -> new GameAndroidRuntime(owner, game, root, engine, originalLifecycle));
         try { runtime.attached.get(60, TimeUnit.SECONDS); return runtime; }
         catch (Exception error) { runtime.close(); throw error; }
     }
@@ -106,6 +113,7 @@ public final class GameAndroidRuntime implements AutoCloseable {
     public static Context gameContext() { return requireCurrent().game; }
     public static File storageRoot() { return requireCurrent().storage; }
     public static String hostPackageName() { return requireCurrent().packageName; }
+    public static boolean originalLifecycleLab() { return requireCurrent().originalLifecycle; }
     public static void activityCreated(Activity activity) { requireCurrent().attached.complete(activity); }
     public static void activityFailed(Throwable error) { requireCurrent().attached.completeExceptionally(error); }
     private static GameAndroidRuntime requireCurrent() {

@@ -21,7 +21,7 @@ class PreAccountEngineStartupPhoneTest {
         assertEquals(GameDatabaseSchema.CURRENT_VERSION, installed.versionName)
         assertEquals(GameDatabaseSchema.CURRENT_CODE, installed.versionCode)
         try {
-            val started = EngineHost.bootBeforeAccountLab(context)
+            val started = EngineHost.bootBeforeAccountLab(context, originalLifecycle = true)
             assertTrue(EngineHost.lastError, started)
             assertTrue("The engine must run in its own process", EngineHost.enginePid > 0)
             assertFalse("Host startup must not be reported as a ready match", EngineHost.isReady)
