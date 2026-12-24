@@ -58,6 +58,10 @@ internal object GameAssets {
         audit("[BOT-FILES] PRE_ACCOUNT_HOST_ONLY missingMatchFiles=$unavailable matchReady=false")
     }
 
+    /** A disposable host probe may try startup without the game's data packs. */
+    internal fun mayProbeWithoutCorePacks(hostOnly: Boolean, lab: Boolean, headless: Boolean): Boolean =
+        hostOnly && lab && headless
+
     private fun packStamp(file: File): String? = runCatching {
         val stat = Os.lstat(file.absolutePath)
         if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_nlink != 1L ||
@@ -133,6 +137,15 @@ internal object GameAssets {
         val names = installedAssetNames.filter {
             it.endsWith("_all.cpk") || it.endsWith("_and.cpk") || it.contains("_eng_") && it.endsWith(".cpk")
         }.sorted()
+        if ("dt200_mobile_all.cpk" !in names &&
+            mayProbeWithoutCorePacks(preAccountHostOnly, EngineBridge.updatedRoomLab(owner), allowMissingMatchResources)) {
+            for (path in listOf("assets", "project/PesMobile", "database")) {
+                val dir = File(root, path)
+                check(dir.isDirectory || dir.mkdirs()) { "Cannot prepare the isolated startup probe" }
+            }
+            audit("[BOT-FILES] PRE_ACCOUNT_HOST_ONLY corePacks=missing matchReady=false")
+            return Prepared(game, root, missingMatchResources = 1, engineVersion = engineVersion)
+        }
         check("dt200_mobile_all.cpk" in names) { "Installed game's database pack is missing" }
         val assetDir = File(root, "assets")
         var databasePackHash = ""
