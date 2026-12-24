@@ -23,13 +23,13 @@ internal object GameAssets {
                 releaseVerifiedCache: (File) -> Long = { 0 },
                 fingerprintPrivateFile: (File) -> GameFileIntegrity.Fingerprint = GameFileIntegrity::fingerprintFile,
                 engineVersion: String = GameDatabaseSchema.LEGACY_VERSION,
-                lightGraphics: Boolean = false): Prepared {
+                lightGraphics: Boolean = false, preAccountHostOnly: Boolean = false): Prepared {
         val report = StringBuilder("PeerLink startup file audit\nstartedAtMillis=${System.currentTimeMillis()}\n" +
             "This is the last startup audit; exporting or reusing an engine does not rerun it.\n")
         val record: (String) -> Unit = { line -> report.appendLine(line); audit(line) }
         try {
             return prepareChecked(owner, status, record, allowMissingMatchResources, releaseVerifiedCache,
-                fingerprintPrivateFile, engineVersion, lightGraphics)
+                fingerprintPrivateFile, engineVersion, lightGraphics, preAccountHostOnly)
         } catch (error: Exception) {
             record("[BOT-FILES] SUMMARY result=FAIL error=${error.javaClass.simpleName}: ${error.message}")
             throw error
@@ -46,6 +46,17 @@ internal object GameAssets {
     }
 
     fun auditReportFile(owner: Context): File = File(owner.filesDir, "bot-startup-file-audit.txt")
+
+    /** Missing current-version match assets are tolerated only for a disposable host probe. */
+    internal fun enforceCurrentLabMatchResources(unavailable: Int, preAccountHostOnly: Boolean,
+                                                  lab: Boolean, headless: Boolean, audit: (String) -> Unit) {
+        require(unavailable >= 0)
+        if (unavailable == 0) return
+        check(preAccountHostOnly && lab && headless) {
+            "Could not read $unavailable verified eFootball match files. Export diagnostics for details."
+        }
+        audit("[BOT-FILES] PRE_ACCOUNT_HOST_ONLY missingMatchFiles=$unavailable matchReady=false")
+    }
 
     private fun packStamp(file: File): String? = runCatching {
         val stat = Os.lstat(file.absolutePath)
@@ -70,7 +81,8 @@ internal object GameAssets {
                                allowMissingMatchResources: Boolean,
                                releaseVerifiedCache: (File) -> Long,
                                fingerprintPrivateFile: (File) -> GameFileIntegrity.Fingerprint,
-                               engineVersion: String, lightGraphics: Boolean): Prepared {
+                               engineVersion: String, lightGraphics: Boolean,
+                               preAccountHostOnly: Boolean): Prepared {
         val tableStrides = GameDatabaseSchema.stridesFor(engineVersion)
         val legacy = engineVersion == GameDatabaseSchema.LEGACY_VERSION
         val installed = checkNotNull(EngineBridge.installedGame(owner)) { "Installed eFootball package files are unavailable" }
@@ -266,9 +278,8 @@ internal object GameAssets {
                     }
                 }
             }
-            check(unavailable == 0) {
-                "Could not read $unavailable verified eFootball match files. Export diagnostics for details."
-            }
+            enforceCurrentLabMatchResources(unavailable, preAccountHostOnly,
+                EngineBridge.updatedRoomLab(owner), allowMissingMatchResources, audit)
             unavailable
         } else {
             audit("[BOT-FILES] RESOURCE_SET status=installed_assets_only version=$engineVersion")

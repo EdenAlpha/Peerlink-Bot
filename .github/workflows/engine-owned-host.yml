@@ -27,6 +27,8 @@ jobs:
         run: ./gradlew :engine-host-tests:assembleDebugAndroidTest --no-daemon
       - name: Compile the isolated bot host changes
         run: ./gradlew :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin -PengineHostTestBuild=true --no-daemon
+      - name: Verify match assets remain mandatory outside the host probe
+        run: ./gradlew :app:testDebugUnitTest --tests com.peerlink.app.bot.PreAccountAssetPolicyTest -PengineHostTestBuild=true --no-daemon
       - name: Prepare isolated test signing key
         run: |
           mkdir -p "$HOME/.android"

@@ -1,0 +1,38 @@
+package com.peerlink.app.bot
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PreAccountAssetPolicyTest {
+    @Test fun missingMatchFilesAreAllowedOnlyForTheHeadlessIsolatedHostProbe() {
+        for (hostOnly in listOf(false, true)) {
+            for (lab in listOf(false, true)) {
+                for (headless in listOf(false, true)) {
+                    val audit = mutableListOf<String>()
+                    val allowed = hostOnly && lab && headless
+                    if (allowed) {
+                        GameAssets.enforceCurrentLabMatchResources(30, hostOnly, lab, headless, audit::add)
+                        assertTrue(audit.single().contains("missingMatchFiles=30 matchReady=false"))
+                    } else {
+                        val error = assertThrows(IllegalStateException::class.java) {
+                            GameAssets.enforceCurrentLabMatchResources(30, hostOnly, lab, headless, audit::add)
+                        }
+                        assertTrue(error.message.orEmpty().contains("30 verified eFootball match files"))
+                        assertTrue(audit.isEmpty())
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun aCompleteMatchResourceSetNeedsNoExceptionOrProbeOverride() {
+        val audit = mutableListOf<String>()
+        GameAssets.enforceCurrentLabMatchResources(0, false, false, false, audit::add)
+        assertEquals(emptyList<String>(), audit)
+        assertThrows(IllegalArgumentException::class.java) {
+            GameAssets.enforceCurrentLabMatchResources(-1, true, true, true, audit::add)
+        }
+    }
+}
