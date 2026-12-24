@@ -19,7 +19,7 @@ public class SoftwareGamepadEventsTest {
         assertEquals(KeyEvent.ACTION_DOWN, down.getAction());
         assertEquals(KeyEvent.ACTION_UP, up.getAction());
         assertTrue(down.isFromSource(InputDevice.SOURCE_GAMEPAD));
-        MotionEvent neutral = SoftwareGamepadEvents.neutral();
+        MotionEvent neutral = SoftwareGamepadEvents.motion(0f, 0f, 0f);
         try {
             assertEquals(4242, neutral.getDeviceId());
             assertTrue(neutral.isFromSource(InputDevice.SOURCE_JOYSTICK));
