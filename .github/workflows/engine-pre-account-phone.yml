@@ -186,17 +186,43 @@ jobs:
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard
           adb shell am start -W -a android.intent.action.VIEW -d 'market://details?id=jp.konami.pesam' -p com.android.vending
-      - name: Install verified 11.2.1 game and isolated probe
+      - name: Install isolated probe packages
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/probe" "$RUNNER_TEMP/game-splits"
+          mkdir -p "$RUNNER_TEMP/probe"
           gh run download 51577581306 --repo "$GITHUB_REPOSITORY" \
             --name engine-startup-probe-not-a-bot-release --dir "$RUNNER_TEMP/probe"
+          mapfile -d '' -t app < <(find "$RUNNER_TEMP/probe" -type f -name 'app-debug.apk' -print0)
+          mapfile -d '' -t test_app < <(find "$RUNNER_TEMP/probe" -type f -name 'app-debug-androidTest.apk' -print0)
+          test "${#app[@]}" -eq 1 && test "${#test_app[@]}" -eq 1
+          adb install -r "${app[0]}"
+          adb install -r "${test_app[0]}"
+          echo 'Isolated probe installed; no account transferred'
+      - name: Prepare private screen access
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          umask 077
+          mkdir -p research
+          for f in kickoff_phone_queue.py kickoff-phone-controller.pub; do
+            curl -fsSL "https://raw.githubusercontent.com/EdenAlpha/peerlink-efootball-disconnects/d7c74752f7e8157ab9439478aa955ed2fc7eba7f/research/$f" -o "research/$f"
+          done
+          echo "38a4288bafa39d9fd343491cacea868d77f73450dfcc04fb0c2984fddb937ce2  research/kickoff_phone_queue.py" | sha256sum -c -
+          echo "f4fad6e98ed0fa927a3c15b9877b83faee4d4cdf3e30b67bd375039df025b6f2  research/kickoff-phone-controller.pub" | sha256sum -c -
+          python3 -m venv "$RUNNER_TEMP/ui"
+          "$RUNNER_TEMP/ui/bin/pip" -q install pycryptodome==3.23.0 Pillow==11.3.0
+          cat > "$RUNNER_TEMP/install-game.sh" <<'GAME'
+          set -euo pipefail
+          IFS= read -r url
+          rm -f "$RUNNER_TEMP/efootball-11.2.1.xapk"
+          rm -rf "$RUNNER_TEMP/game-splits"
+          mkdir -p "$RUNNER_TEMP/game-splits"
           curl --fail --location --retry 2 --proto '=https' --proto-redir '=https' \
             --max-time 900 --max-filesize 1200000000 -A 'Mozilla/5.0' \
-            'https://d.apkpure.com/b/XAPK/jp.konami.pesam?versionCode=311020101' \
+            "$url" \
             -o "$RUNNER_TEMP/efootball-11.2.1.xapk"
           python3 - "$RUNNER_TEMP/efootball-11.2.1.xapk" "$RUNNER_TEMP/game-splits" <<'EXTRACT'
           import pathlib, shutil, sys, zipfile
@@ -227,26 +253,8 @@ jobs:
           info=$(adb shell dumpsys package jp.konami.pesam)
           grep -Eq 'versionCode=311020101([[:space:]]|$)' <<< "$info"
           grep -Eq 'versionName=11[.]2[.]1([[:space:]]|$)' <<< "$info"
-          mapfile -d '' -t app < <(find "$RUNNER_TEMP/probe" -type f -name 'app-debug.apk' -print0)
-          mapfile -d '' -t test_app < <(find "$RUNNER_TEMP/probe" -type f -name 'app-debug-androidTest.apk' -print0)
-          test "${#app[@]}" -eq 1 && test "${#test_app[@]}" -eq 1
-          adb install -r "${app[0]}"
-          adb install -r "${test_app[0]}"
-          echo 'Verified game 11.2.1 and isolated probe installed; no account transferred'
-      - name: Prepare private screen access
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -eu
-          umask 077
-          mkdir -p research
-          for f in kickoff_phone_queue.py kickoff-phone-controller.pub; do
-            curl -fsSL "https://raw.githubusercontent.com/EdenAlpha/peerlink-efootball-disconnects/d7c74752f7e8157ab9439478aa955ed2fc7eba7f/research/$f" -o "research/$f"
-          done
-          echo "38a4288bafa39d9fd343491cacea868d77f73450dfcc04fb0c2984fddb937ce2  research/kickoff_phone_queue.py" | sha256sum -c -
-          echo "f4fad6e98ed0fa927a3c15b9877b83faee4d4cdf3e30b67bd375039df025b6f2  research/kickoff-phone-controller.pub" | sha256sum -c -
-          python3 -m venv "$RUNNER_TEMP/ui"
-          "$RUNNER_TEMP/ui/bin/pip" -q install pycryptodome==3.23.0 Pillow==11.3.0
+          echo 'Verified game 11.2.1 installed; no account transferred'
+          GAME
           cat > research/stock_ui.py <<'PHONE'
           """Control only the foreground Play Store, Google sign-in or game UI on this new AVD."""
           import os, time, subprocess, shlex, re, json, io, sys, xml.etree.ElementTree as ET
@@ -348,16 +356,51 @@ jobs:
           certs_result={}
           probe_process=None
           probe_output=Path(os.environ['RUNNER_TEMP'])/'pre-account-probe.txt'
+          install_process=None
+          install_output=Path(os.environ['RUNNER_TEMP'])/'game-install.txt'
           def dispatch(req):
-              global certs_result,probe_process
+              global certs_result,probe_process,install_process
               action=req['command']
               if not isinstance(action,dict): return {'state':'Unsupported action'}
               operation=action.get('op')
               pause=min(15,max(0,float(action.get('delay',1.2))))
               state='Ready'
+              if operation=='install-game-start':
+                  from urllib.parse import parse_qs, urlsplit
+                  if install_process is not None and install_process.poll() is None:
+                      return {'state':'already_running'}
+                  url=action.get('url','')
+                  parsed=urlsplit(url)
+                  query=parse_qs(parsed.query)
+                  if (parsed.scheme!='https' or parsed.hostname!='data.winudf.com' or
+                      not parsed.path.startswith('/XAPK/') or query.get('package_name')!=['jp.konami.pesam'] or
+                      query.get('full_size')!=['875766319'] or
+                      not any('11.2.1' in x for x in query.get('filename',[]))):
+                      return {'state':'invalid_download_url'}
+                  with install_output.open('wb') as output:
+                      install_process=subprocess.Popen(['/usr/bin/timeout','1200','/bin/bash',
+                          os.environ['RUNNER_TEMP']+'/install-game.sh'],stdin=subprocess.PIPE,
+                          stdout=output,stderr=subprocess.STDOUT,
+                          env={k:v for k,v in os.environ.items() if k not in ('GH_TOKEN','GITHUB_TOKEN')})
+                      install_process.stdin.write((url+'\n').encode())
+                      install_process.stdin.close()
+                  action.pop('url',None)
+                  return {'state':'started'}
+              if operation=='install-game-status':
+                  if install_process is None: return {'state':'not_started'}
+                  code=install_process.poll()
+                  if code is None: return {'state':'running'}
+                  output=install_output.read_text(errors='replace') if install_output.exists() else ''
+                  detail=re.sub(r'https?://\S+','[url]',output[-500:]).strip()
+                  return {'state':'passed' if code==0 else 'failed','exit_code':code,'detail':detail}
               if operation=='pre-account-start':
-                  if probe_process is not None:
-                      return {'state':'already_started'}
+                  if probe_process is not None and probe_process.poll() is None:
+                      return {'state':'already_running'}
+                  if install_process is not None and install_process.poll() is None:
+                      return {'state':'game_install_running'}
+                  game=adb('shell','dumpsys','package','jp.konami.pesam').decode(errors='replace')
+                  if not re.search(r'versionName=11[.]2[.]1(?:\s|$)',game):
+                      return {'state':'game_not_installed'}
                   command=['/usr/bin/timeout','660','/usr/bin/adb','shell','am','instrument','-w','-r',
                            '-e','class','com.peerlink.app.bot.PreAccountEngineStartupPhoneTest',
                            'com.peerlink.app.enginetest.test/androidx.test.runner.AndroidJUnitRunner']
