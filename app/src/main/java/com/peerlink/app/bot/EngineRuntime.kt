@@ -301,6 +301,7 @@ internal object EngineRuntime {
             if (gameHost == null) gameHost = GameAndroidRuntime.create(app, files.game, files.root, mappedEngine)
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(120)
             var nextReport = 0L
+            var lastStartupInfo = ""
             while (!nativeApplicationReady(base)) {
                 if (headless && nativeHeadlessState(base) < 0) {
                     startupRetryable = false
@@ -308,10 +309,14 @@ internal object EngineRuntime {
                     error("The graphics-free bot could not initialize. Export diagnostics for the startup details.")
                 }
                 if (System.nanoTime() >= nextReport) {
-                    android.util.Log.i("PeerlinkEngineHost", nativeStartupInfo(base))
+                    lastStartupInfo = nativeStartupInfo(base)
+                    android.util.Log.i("PeerlinkEngineHost", lastStartupInfo)
                     nextReport = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
                 }
-                check(System.nanoTime() < deadline) { "Bot simulation startup timed out" }
+                check(System.nanoTime() < deadline) {
+                    if (hostOnly && lastStartupInfo.isNotBlank()) "Bot simulation startup timed out; $lastStartupInfo"
+                    else "Bot simulation startup timed out"
+                }
                 Thread.sleep(200)
             }
             if (headless) {
