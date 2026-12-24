@@ -257,7 +257,8 @@ internal object EngineRuntime {
                         }
                     }
                 }, engineVersion = checkNotNull(installation.versionName),
-                lightGraphics = headless && singleWorker && lightGraphics)
+                lightGraphics = headless && singleWorker && lightGraphics,
+                preAccountHostOnly = hostOnly)
             journal("BOT_MEMORY_CACHE phase=verification_read advisedBytes=$readCacheAdvised")
             check(EngineBridge.installedGame(app) == installation) { "eFootball changed during bot startup." }
             val installedEngine = files.game.applicationInfo.nativeLibraryDir?.let { File(it, "libUE4.so") }
