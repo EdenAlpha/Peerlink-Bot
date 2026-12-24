@@ -12,6 +12,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 360
     steps:
+      - uses: actions/checkout@v4
       - name: Boot the project ARM64 test phone with Google Play
         timeout-minutes: 12
         shell: bash
@@ -191,15 +192,36 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          umask 077
+          keytool -genkeypair -keystore "$RUNNER_TEMP/probe-keystore.jks" \
+            -storepass android -keypass android -alias probe -dname 'CN=Temporary Android probe' \
+            -keyalg RSA -keysize 2048 -validity 2 >/dev/null 2>&1
+          cat > "$RUNNER_TEMP/install-probe.sh" <<'PROBE'
+          set -euo pipefail
+          build="$1"
+          [[ "$build" =~ ^[0-9]+$ ]]
+          gh run view "$build" --repo "$GITHUB_REPOSITORY" \
+            --json headBranch,conclusion,workflowName \
+            --jq '[.headBranch,.conclusion,.workflowName] | @tsv' > "$RUNNER_TEMP/probe-build-status"
+          test "$(cat "$RUNNER_TEMP/probe-build-status")" = $'codex/engine-owned-boot-lab-1121\tsuccess\tEngine host baseline'
+          rm -rf "$RUNNER_TEMP/probe"
           mkdir -p "$RUNNER_TEMP/probe"
-          gh run download 51581020545 --repo "$GITHUB_REPOSITORY" \
+          gh run download "$build" --repo "$GITHUB_REPOSITORY" \
             --name engine-startup-probe-not-a-bot-release --dir "$RUNNER_TEMP/probe"
           mapfile -d '' -t app < <(find "$RUNNER_TEMP/probe" -type f -name 'app-debug.apk' -print0)
           mapfile -d '' -t test_app < <(find "$RUNNER_TEMP/probe" -type f -name 'app-debug-androidTest.apk' -print0)
           test "${#app[@]}" -eq 1 && test "${#test_app[@]}" -eq 1
-          adb install -r "${app[0]}"
-          adb install -r "${test_app[0]}"
+          for kind in app test; do
+            if [ "$kind" = app ]; then source_apk="${app[0]}"; else source_apk="${test_app[0]}"; fi
+            /usr/bin/java -jar "$RUNNER_TEMP/apksigner.jar" sign --ks "$RUNNER_TEMP/probe-keystore.jks" \
+              --ks-key-alias probe --ks-pass pass:android --key-pass pass:android \
+              --min-sdk-version 29 --out "$RUNNER_TEMP/probe-$kind.apk" "$source_apk"
+          done
+          env -u GH_TOKEN -u GITHUB_TOKEN adb install -r "$RUNNER_TEMP/probe-app.apk"
+          env -u GH_TOKEN -u GITHUB_TOKEN adb install -r "$RUNNER_TEMP/probe-test.apk"
           echo 'Isolated probe installed; no account transferred'
+          PROBE
+          bash "$RUNNER_TEMP/install-probe.sh" 51583367700
       - name: Prepare private screen access
         env:
           GH_TOKEN: ${{ github.token }}
@@ -217,32 +239,10 @@ jobs:
           cat > "$RUNNER_TEMP/install-game.sh" <<'GAME'
           set -euo pipefail
           IFS= read -r url
-          rm -f "$RUNNER_TEMP/efootball-11.2.1.xapk"
           rm -rf "$RUNNER_TEMP/game-splits"
-          mkdir -p "$RUNNER_TEMP/game-splits"
-          curl --fail --location --retry 2 --proto '=https' --proto-redir '=https' \
-            --max-time 900 --max-filesize 1200000000 -A 'Mozilla/5.0' \
-            "$url" \
-            -o "$RUNNER_TEMP/efootball-11.2.1.xapk"
-          python3 - "$RUNNER_TEMP/efootball-11.2.1.xapk" "$RUNNER_TEMP/game-splits" <<'EXTRACT'
-          import pathlib, shutil, sys, zipfile
-          source, output = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
-          required = {'jp.konami.pesam.apk', 'config.arm64_v8a.apk', 'pad_it_0.apk', 'pad_it_1.apk'}
-          with zipfile.ZipFile(source) as archive:
-              entries = [item for item in archive.infolist() if item.filename.endswith('.apk')]
-              names = [item.filename for item in entries]
-              if not required.issubset(names) or len(names) != len(set(names)):
-                  raise SystemExit('Required game splits are missing or duplicated')
-              if any(pathlib.PurePosixPath(name).name != name for name in names):
-                  raise SystemExit('Unexpected game split path')
-              if sum(item.file_size for item in entries) > 1_200_000_000:
-                  raise SystemExit('Game package is unexpectedly large')
-              for item in entries:
-                  with archive.open(item) as src, (output / item.filename).open('xb') as dst:
-                      shutil.copyfileobj(src, dst, 1024 * 1024)
-          print(f'Extracted {len(entries)} game APK splits')
-          EXTRACT
+          printf '%s\n' "$url" | python3 "$GITHUB_WORKSPACE/tools/phone-lab/fetch-engine-probe-apks.py" "$RUNNER_TEMP/game-splits"
           mapfile -d '' -t splits < <(find "$RUNNER_TEMP/game-splits" -maxdepth 1 -type f -name '*.apk' -print0)
+          test "${#splits[@]}" -eq 4
           for apk in "${splits[@]}"; do
             cert=$(/usr/bin/java -jar "$RUNNER_TEMP/apksigner.jar" verify --print-certs \
               --min-sdk-version 34 --max-sdk-version 34 "$apk")
@@ -253,7 +253,7 @@ jobs:
           info=$(adb shell dumpsys package jp.konami.pesam)
           grep -Eq 'versionCode=311020101([[:space:]]|$)' <<< "$info"
           grep -Eq 'versionName=11[.]2[.]1([[:space:]]|$)' <<< "$info"
-          echo 'Verified game 11.2.1 installed; no account transferred'
+          echo 'Verified 11.2.1 code splits installed; game data packs absent; no account transferred'
           GAME
           cat > research/stock_ui.py <<'PHONE'
           """Control only the foreground Play Store, Google sign-in or game UI on this new AVD."""
@@ -358,13 +358,35 @@ jobs:
           probe_output=Path(os.environ['RUNNER_TEMP'])/'pre-account-probe.txt'
           install_process=None
           install_output=Path(os.environ['RUNNER_TEMP'])/'game-install.txt'
+          probe_update_process=None
+          probe_update_output=Path(os.environ['RUNNER_TEMP'])/'probe-update.txt'
           def dispatch(req):
-              global certs_result,probe_process,install_process
+              global certs_result,probe_process,install_process,probe_update_process
               action=req['command']
               if not isinstance(action,dict): return {'state':'Unsupported action'}
               operation=action.get('op')
               pause=min(15,max(0,float(action.get('delay',1.2))))
               state='Ready'
+              if operation=='update-probe-start':
+                  if probe_update_process is not None and probe_update_process.poll() is None:
+                      return {'state':'already_running'}
+                  if probe_process is not None and probe_process.poll() is None:
+                      return {'state':'test_running'}
+                  if install_process is not None and install_process.poll() is None:
+                      return {'state':'game_install_running'}
+                  build=str(action.get('build',''))
+                  if not re.fullmatch(r'[0-9]{1,20}',build): return {'state':'invalid_build'}
+                  with probe_update_output.open('wb') as output:
+                      probe_update_process=subprocess.Popen(['/usr/bin/timeout','300','/bin/bash',
+                          os.environ['RUNNER_TEMP']+'/install-probe.sh',build],stdout=output,stderr=subprocess.STDOUT)
+                  return {'state':'started','scope':'isolated test app only'}
+              if operation=='update-probe-status':
+                  if probe_update_process is None: return {'state':'not_started'}
+                  code=probe_update_process.poll()
+                  if code is None: return {'state':'running'}
+                  output=probe_update_output.read_text(errors='replace') if probe_update_output.exists() else ''
+                  detail=re.sub(r'https?://\S+','[url]',output[-500:]).strip()
+                  return {'state':'passed' if code==0 else 'failed','exit_code':code,'detail':detail}
               if operation=='install-game-start':
                   from urllib.parse import parse_qs, urlsplit
                   if install_process is not None and install_process.poll() is None:
@@ -396,6 +418,8 @@ jobs:
               if operation=='pre-account-start':
                   if probe_process is not None and probe_process.poll() is None:
                       return {'state':'already_running'}
+                  if probe_update_process is not None and probe_update_process.poll() is None:
+                      return {'state':'probe_update_running'}
                   if install_process is not None and install_process.poll() is None:
                       return {'state':'game_install_running'}
                   game=adb('shell','dumpsys','package','jp.konami.pesam').decode(errors='replace')
