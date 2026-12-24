@@ -192,7 +192,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/probe"
-          gh run download 51577581306 --repo "$GITHUB_REPOSITORY" \
+          gh run download 51581020545 --repo "$GITHUB_REPOSITORY" \
             --name engine-startup-probe-not-a-bot-release --dir "$RUNNER_TEMP/probe"
           mapfile -d '' -t app < <(find "$RUNNER_TEMP/probe" -type f -name 'app-debug.apk' -print0)
           mapfile -d '' -t test_app < <(find "$RUNNER_TEMP/probe" -type f -name 'app-debug-androidTest.apk' -print0)
