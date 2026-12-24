@@ -235,7 +235,7 @@ object EngineHost {
         PeerBotService.status(lastError)
     }
 
-    /** A one-shot host startup check. It neither signs in nor creates a room. */
+    /** A one-shot host startup check. It does not verify sign-in or room creation. */
     internal fun bootBeforeAccountLab(owner: Context): Boolean = synchronized(preparation) {
         if (!EngineBridge.updatedRoomLab(owner)) {
             lastError = "The pre-account engine check is available only in the isolated test build."
