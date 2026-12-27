@@ -4,48 +4,12 @@ on:
     branches: ["peerlink-ui-4bbdcfeed199"]
 permissions:
   contents: write
+  actions: read
 jobs:
-  build:
-    if: github.event.created && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-      - name: Prepare the Android toolchain and disposable test signing
-        shell: bash
-        run: |
-          set -eu
-          set +o pipefail
-          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$sdk" --licenses > /dev/null
-          "$sdk" 'platforms;android-36' 'build-tools;35.0.0' 'ndk;27.0.12077973' 'cmake;3.22.1'
-          mkdir -p "$HOME/.android"
-          keytool -genkeypair -keystore "$HOME/.android/peerlink-engine-test.keystore" \
-            -storepass android -keypass android -alias AndroidDebugKey \
-            -dname 'CN=Android Debug,O=Android,C=US' -keyalg RSA -keysize 2048 -validity 2
-      - name: Build the PeerLink test APK and device checks
-        run: ./gradlew -PengineHostTestBuild=true :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon
-      - uses: actions/upload-artifact@v4
-        with:
-          name: peerlink-local-checks-1121
-          path: |
-            app/build/outputs/apk/debug/app-debug.apk
-            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          retention-days: 1
-          if-no-files-found: error
   play:
-    needs: build
-    if: github.event.created && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    if: github.event.before == 'ad7ad51380b1966209d1ab6f011a68cce2269e81' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 100
+    timeout-minutes: 95
     steps:
       - name: Boot the project ARM64 test phone with Google Play
         timeout-minutes: 12
@@ -219,15 +183,19 @@ jobs:
           adb shell wm dismiss-keyguard
           adb shell am start -W -a android.intent.action.VIEW -d 'market://details?id=jp.konami.pesam' -p com.android.vending
 
-      - name: Get the PeerLink test packages for this run
+      - name: Get the verified APKs from the previous build
         uses: actions/download-artifact@v4
         with:
           name: peerlink-local-checks-1121
           path: peerlink-test
+          github-token: ${{ github.token }}
+          run-id: 52185065917
       - name: Install PeerLink and its Android tests
         shell: bash
         run: |
           set -euo pipefail
+          echo '56436e8ab9317bd57dc241f297a24bde50f704e4659f2b0fd2e67272eab60804  peerlink-test/debug/app-debug.apk' | sha256sum --check -
+          echo 'f8eca000ca5774769a88490517b79d0855d29514069eaa926e1f4d3bc98be927  peerlink-test/androidTest/debug/app-debug-androidTest.apk' | sha256sum --check -
           adb install -t peerlink-test/debug/app-debug.apk
           adb install -t peerlink-test/androidTest/debug/app-debug-androidTest.apk
           adb shell pm list instrumentation | grep 'com.peerlink.app.enginetest.test'
@@ -282,13 +250,40 @@ jobs:
             com.peerlink.app.enginetest.test/androidx.test.runner.AndroidJUnitRunner > "$f"
           grep -E '^(INSTRUMENTATION_STATUS: test=|INSTRUMENTATION_STATUS_CODE:|OK \(|Time:|Tests run:|INSTRUMENTATION_FAILED)' "$f" || true
           grep -q '^OK (6 tests)' "$f"
-      - name: Open the installed game or the local PeerLink app for a screen check
+      - name: Open the registered Android launcher for the stock game
+        timeout-minutes: 3
         shell: bash
         run: |
-          set -eu
-          target=com.peerlink.app.enginetest
-          if adb shell pm path jp.konami.pesam | grep -q '^package:'; then target=jp.konami.pesam; fi
-          adb shell am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$target"
+          set -euo pipefail
+          open_launcher() {
+            local pkg="$1" component
+            component=$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN \
+              -c android.intent.category.LAUNCHER "$pkg" | tr -d '\r' | tail -1)
+            [[ "$component" == "$pkg/"* && "$component" =~ ^[a-zA-Z0-9._]+/[a-zA-Z0-9._$]+$ ]] || return 1
+            echo "Starting the registered launcher for $pkg"
+            timeout 35 adb shell am start -W -a android.intent.action.MAIN \
+              -c android.intent.category.LAUNCHER -n "$component" > "$RUNNER_TEMP/start.txt" 2>&1 || true
+            grep -E '^(Status:|WaitTime:|TotalTime:)' "$RUNNER_TEMP/start.txt" || true
+            grep -q '^Status: ok' "$RUNNER_TEMP/start.txt"
+          }
+          if adb shell pm path jp.konami.pesam | grep -q '^package:'; then
+            if ! open_launcher jp.konami.pesam; then
+              echo 'Android did not confirm startup within the test window.'
+            fi
+            for delay in 2 8; do
+              sleep "$delay"
+              if adb shell pidof jp.konami.pesam >/dev/null; then
+                echo 'Stock game process present'
+              else
+                echo 'Stock game process absent'
+              fi
+            done
+            adb shell dumpsys activity exit-info jp.konami.pesam 2>/dev/null | \
+              grep -Eo 'reason=[0-9]+( \([A-Z_ ]+\))?' | head -3 || true
+          else
+            open_launcher com.peerlink.app.enginetest
+          fi
+
       - name: Start the paired test screen
         env:
           GH_TOKEN: ${{ github.token }}
@@ -300,15 +295,15 @@ jobs:
           ui/bin/pip -q install pycryptodome==3.23.0 Pillow==11.3.0
           cat > controller.pub <<'KEY'
           -----BEGIN PUBLIC KEY-----
-          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAmWZ2klgCB9qTh7DZqizc
-          5pGr2N8fIDjoh9+ZbuqVEJJHHYPmyA2DAxoM+z14uiOZtctxqNGbPdEXifNbLbq9
-          TsU4OfJeT9jN1+IInU54H7fguqZz+F8sLzGSPVQbdselypgqx6LxogMGvMiNgYNJ
-          cFy/CsdYy2RAUtfPEId10ShKUJEQFM1Z/x99hvJu5EswVYBwyYuQ/oRu3H2pAgEN
-          yXMtbLMt/1bTaP4SxYgOQJF5se+j+W0aUqQ2tHVailSJLFD26mdPVhMHZlHnb+Uy
-          vCMOEvcchudaODg13ZIAPNIE8jidPZa1YYj8tTATpxXjyiWvA/Yx9qfNUL5OWDPl
-          hxgVOWEf34bsZlz6nXqFDp1FHKswuozw9OMeFaojBXQyIFH/sDnFpNtDgf8HvxKh
-          kQiSg+D4W52MXbGi8KsICMKapzXLsBzPVX4/tjPkQGjSi5LSKq5QvSaUBsajRyZQ
-          FbjMi/lKKk4HIue6hVZRAsRKQdeCg7bYqyU8P2I7pdGpAgMBAAE=
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA5dXViaZzi5Ro01S3C1Lf
+          iyk0+f/ccx+79CDbPeNfk+/Zbi3AdDBTQlIA5KSExNW28sN2EiAH3rOiqx2rUkLf
+          mgyskokjJ5Yn700L3nzRYKEku1rpm0FhfVrog7pvhAL/sN4jwQJjMHUdlmTwA3Lu
+          7BLuoL9Ps4l1LNkK97a53CtidSXl1X86sCoGIoH7BgnOO93A3Z0HO+jOVHfow35d
+          iyCSJV8KiMZrFG/i4cCzLYb15LxxZvTk3F7uFek0cxrztIYSSQzJxBnTBU6vNlUR
+          uxL1lhLwntfrai/ixXxEewd7REuxj7RbFO7CgBitA3J0O84R9wONKFjK+g3iZUdB
+          XJxVXqH0EADFlbjvTLiJq1V39b31SASFkAvAU88pZ1BC+wk2GE3TCRALwEPRmt4s
+          dXZMkD71FSrU7ivboXMk4pFV6xv0gIlNIFq7zuMzxS+n4XFHg9oul+EVEsNgxOtv
+          mZbXK1KArs+Gn0bS0C1QnNIaE54omiMzkS0F/VkrbacZAgMBAAE=
           -----END PUBLIC KEY-----
           KEY
           cat > phone_link.py <<'QUEUE'
