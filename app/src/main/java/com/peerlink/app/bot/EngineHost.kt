@@ -543,7 +543,7 @@ data class EngineSnapshot(val values: LongArray) {
         connected && (played || commandFrame > 0) && needsMatchCpu(played, terminal)
     val matchAtBreak get() = connected && field(8) == 21L && field(9) == 54L && field(10) == 22L
     val halftimeMenu get() = field(32).toInt()
-    val halftimeCanConfirm get() = matchAtBreak && (halftimeMenu == 3 || halftimeMenu == 5)
+    val halftimeCanConfirm get() = roundEnd == null && matchAtBreak && (halftimeMenu == 3 || halftimeMenu == 5)
     val halftimeView get() = when (halftimeMenu) {
         1 -> "match_idle"
         2 -> "halftime_menu_loading"
@@ -555,17 +555,19 @@ data class EngineSnapshot(val values: LongArray) {
     }
     val ballOnPitch get() = field(11) == 1L
     val simulationInputReady get() = field(29) == 1L
-    val canControlMatch get() = connected && matchConstructed && ballOnPitch && field(16) == 1L &&
-        (field(17) == 1L || field(17) == -1L)
+    internal val canEnterGameplay get() = roundEnd == null && connected && matchConstructed && simulationInputReady
+    val canControlMatch get() = roundEnd == null && connected && matchConstructed && ballOnPitch &&
+        field(16) == 1L && (field(17) == 1L || field(17) == -1L)
     val canTestPass get() = canControlMatch && simulationInputReady
     val memoryMiB get() = if (field(18) < 0) -1L else field(18) / 1024
     val matchDataHandlerPresent get() = field(19) == 1L
     val ballSpeedMmPerSecond get() = field(15)
     val commandFrame get() = field(30)
     val hostsRoom get() = field(31) == 1L
-    val ballStationaryAtCentre get() = ballOnPitch && field(12) in -800L..800L &&
-        field(13) in 0L..600L && field(14) in -800L..800L && ballSpeedMmPerSecond < 450L
+    val ballStationaryAtCentre get() = values.size > 15 && ballOnPitch && field(12) in -800L..800L &&
+        field(13) in 0L..600L && field(14) in -800L..800L && ballSpeedMmPerSecond in 0L..449L
     fun status(afterKickoff: Boolean = false): String = when {
+        roundEnd == RoomRoundEnd.RESULT -> "Match finished"
         nativeFailed -> "Bot connection failed: $nativeFailureReason"
         afterKickoff && matchAtBreak && halftimeMenu in 1..2 -> "Halftime — waiting for the bot’s halftime menu"
         afterKickoff && matchAtBreak && halftimeMenu == 6 -> "Halftime — finishing the first-half presentation"

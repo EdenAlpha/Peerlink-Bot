@@ -736,16 +736,14 @@ class BotEngineService : Service() {
                     }) }.onSuccess { kickoffTransitionReported = true }
                 }
             }
-            if (!enteredGameplay && state.matchConstructed && state.simulationInputReady) {
-                if (reportedRoundEnd == null) {
-                    val reserve = memoryReserveKiB
-                    val kernelMemory = KernelMemoryHeadroom.read()
-                    val reason = kernelMemory?.reuseBlockReason(reserve)
-                    if (reason != null) {
-                        EngineRuntime.journal("BOT_ALLOCATOR phase=match_start reuse=false reason=$reason ${kernelMemory.diagnostic(reserve)}")
-                    } else {
-                        EngineRuntime.reuseFreedMemoryDuringPlay()
-                    }
+            if (!enteredGameplay && reportedRoundEnd == null && state.canEnterGameplay) {
+                val reserve = memoryReserveKiB
+                val kernelMemory = KernelMemoryHeadroom.read()
+                val reason = kernelMemory?.reuseBlockReason(reserve)
+                if (reason != null) {
+                    EngineRuntime.journal("BOT_ALLOCATOR phase=match_start reuse=false reason=$reason ${kernelMemory.diagnostic(reserve)}")
+                } else {
+                    EngineRuntime.reuseFreedMemoryDuringPlay()
                 }
                 enteredGameplay = true
                 nextMemorySample = 0L

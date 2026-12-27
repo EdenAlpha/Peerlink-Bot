@@ -27,4 +27,13 @@ class MatchDisplayTest {
         state.reset()
         assertEquals(0L, state.update(true, false, 21L, 810L))
     }
+
+    @Test fun clockRollbackBetweenMissingSamplesClearsTheHeldFrame() {
+        val state = MatchDisplay()
+        assertEquals(55L, state.update(true, true, 55, 1000))
+        assertEquals(55L, state.update(true, false, 0, 1090))
+        assertEquals(0L, state.update(true, false, 0, 1050))
+        assertEquals(0L, state.update(true, false, 0, 1091))
+        assertEquals(56L, state.update(true, true, 56, 1092))
+    }
 }

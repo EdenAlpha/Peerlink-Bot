@@ -110,4 +110,23 @@ class GameDatabaseUpdateTest {
         }
         assertFalse(update.exists())
     }
+
+    @Test fun dataSelectionChecksTheExactBuildAndNeverDefaultsToTheLegacyDirectory() {
+        assertEquals("11.2.1", GameDatabaseUpdate.versionForData("11.2.1", 311020101L))
+        assertEquals("11.1.1", GameDatabaseUpdate.versionForData("11.1.1", 0))
+        for ((name, code) in listOf(null to 0L, "11.2.0" to 311020001L,
+            "11.2.1" to 311020001L, "11.2.2" to 311020101L)) {
+            assertThrows(EngineBridge.InstallationUnavailable::class.java) {
+                GameDatabaseUpdate.versionForData(name, code)
+            }
+        }
+    }
+
+    @Test fun previousOptionalDatabaseCannotBeSelectedForTheNewPatch() {
+        val previousPack = GameDatabaseUpdate.updated
+        assertEquals(GameDatabaseSchema.PREVIOUS_VERSION, previousPack.engineVersion)
+        val saved = temporary.newFile().apply { writeText("unrelated") }
+        assertNull(GameDatabaseUpdate.selectedPack(saved, listOf(previousPack), "11.2.1"))
+        assertTrue(saved.isFile)
+    }
 }

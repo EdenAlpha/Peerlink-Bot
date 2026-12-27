@@ -128,4 +128,35 @@ class EngineSnapshotTest {
         assertFalse(EngineSnapshot(halftime.copyOf().apply { this[8] = 17 }).halftimeCanConfirm)
         assertFalse(EngineSnapshot(halftime.copyOf().apply { this[2] = 0 }).halftimeCanConfirm)
     }
+
+    @Test fun resultAndFailureOverrideStaleReadyFlags() {
+        for (index in listOf(34, 7)) {
+            val end = EngineSnapshot(state().copyOf(35).apply { this[index] = 1 })
+            assertNotNull(end.roundEnd)
+            assertFalse(end.canEnterGameplay)
+            assertFalse(end.canControlMatch)
+            assertFalse(end.canTestPass)
+            assertNotEquals("Match in progress", end.status(afterKickoff = true))
+            val menu = EngineSnapshot(end.values.copyOf().apply { this[8] = 21; this[32] = 5 })
+            assertFalse(menu.halftimeCanConfirm)
+        }
+    }
+
+    @Test fun aStaleReadyBitCannotStartGameplayWithoutBothChannelsAndAnActiveMatch() {
+        val playing = state().copyOf(35)
+        assertTrue(EngineSnapshot(playing).canEnterGameplay)
+        for (index in listOf(2, 3, 4, 8, 9, 10, 29)) {
+            val waiting = playing.copyOf().also { it[index] = 0 }
+            assertFalse("missing field $index", EngineSnapshot(waiting).canEnterGameplay)
+        }
+        assertFalse(EngineSnapshot(playing.copyOf(29)).canEnterGameplay)
+    }
+
+    @Test fun invalidSpeedDoesNotCountAsAStationaryBall() {
+        val values = state().apply { this[15] = -1 }
+        for (size in 12..15) assertFalse(EngineSnapshot(values.copyOf(size)).ballStationaryAtCentre)
+        assertFalse(EngineSnapshot(values).ballStationaryAtCentre)
+        values[15] = 0
+        assertTrue(EngineSnapshot(values).ballStationaryAtCentre)
+    }
 }

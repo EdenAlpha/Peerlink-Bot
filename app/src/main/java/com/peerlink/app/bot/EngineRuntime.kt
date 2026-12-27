@@ -24,7 +24,7 @@ internal enum class EngineMemoryPolicy(val limitReadCache: Boolean, val trimLega
 /** Original game runtime, confined to the private :botengine process. */
 internal object EngineRuntime {
     const val ENGINE_SHA256 = "2cea0c85344d7d7f295aea1c2353621f02db78dbccd888a0a21a0508ac330659"
-    const val UPDATED_ENGINE_LAB_SHA256 = "459e964cdb4844f3817958409e942837a15f817d251295aa06aed398566c93a3"
+    const val UPDATED_ENGINE_LAB_SHA256 = BotBuildCheck.ENGINE_SHA256
     var gameplayTimingAvailable = false
         private set
     const val BLOCK_SIZE = 0x80
@@ -140,7 +140,8 @@ internal object EngineRuntime {
             }
         }
         if (!verifiedEngine(staged, "staged", expectedSha)) {
-            report("Unsupported eFootball build — this bot test requires the verified 11.1.1 engine")
+            val version = if (updatedLab) BotBuildCheck.VERSION else GameDatabaseSchema.LEGACY_VERSION
+            report("The engine did not match the verified eFootball $version build.")
             return null
         }
         base = loadVerified(staged)

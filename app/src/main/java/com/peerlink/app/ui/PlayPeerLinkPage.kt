@@ -71,12 +71,18 @@ internal fun PlayPeerLinkPage(
     onOpenPrime: () -> Unit,
 ) {
     val room by PlayRoomController.state.collectAsStateWithLifecycle()
+    if (room.canEditGameData) {
+        val owner = LocalLifecycleOwner.current
+        LaunchedEffect(ctx, owner) {
+            owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { BotDataSelection.load(ctx) }
+        }
+    }
     PlayPeerLinkContent(
         ctx, room, primeReady, primeActive, botSession, traffic, onExportLogs,
         data, onChooseUpdate, onUseInstalled, onOpenPrime,
         onChooseMatchFiles = onChooseMatchFiles,
         onCreateRoom = { clearRam ->
-            if (!BuildConfig.DEBUG || BotDataSelection.state.value.canCreateRoom) {
+            if (BotDataSelection.state.value.canCreateRoom) {
                 if (clearRam && !primeReady && !primeActive) onOpenPrime()
                 else PlayRoomController.createRoomForPlay(clearRam)
             }
@@ -189,8 +195,13 @@ internal fun PlayPeerLinkContent(
                         }
                         Text("Keep your previous 2 GB import. You don’t need to download it again for this check.",
                             color = PL.muted, fontSize = 13.sp, lineHeight = 18.sp)
-                        MatchSecondaryButton("Import existing match files", Icons.Rounded.FolderOpen,
-                            enabled = data.busy == null, onClick = onChooseMatchFiles)
+                        if (BuildConfig.UPDATED_ENGINE_ROOM_LAB) {
+                            MatchSecondaryButton("Import existing match files", Icons.Rounded.FolderOpen,
+                                enabled = data.busy == null, onClick = onChooseMatchFiles)
+                        }
+                        TextButton(onClick = { BotDataSelection.retryLoad(ctx) }, enabled = data.busy == null) {
+                            Text("Refresh game version")
+                        }
                     } else {
                         MatchPrimaryButton("Check again", Icons.Rounded.Refresh, enabled = data.busy == null) {
                             BotDataSelection.retryLoad(ctx)

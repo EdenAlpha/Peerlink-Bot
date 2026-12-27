@@ -122,10 +122,8 @@ object BotRoomService : BotRoomBackend {
                     "peer identity before creating a room.")
             }
             if (r["result"] != "NOERR") throw KgsGate.GateException("room create rejected: ${shallow(r)}")
-            val num = gate.roomNumberOf(r)
-            if (num.isBlank()) {
-                throw KgsGate.GateException("Room opened but Konami returned no room number.")
-            }
+            val num = com.peerlink.app.play.RoomNumber.parse(gate.roomNumberOf(r))
+                ?: throw KgsGate.GateException("No valid room number was returned. Try creating the room again.")
             val rid = ((r["room_id"] as? Map<*, *>)?.get("id") as? Number)?.toLong() ?: 0L
             if (rid <= 0L) throw KgsGate.GateException("Room opened without a valid matchmaking ID.")
             if (EngineBridge.updatedRoomLab(ctx)) {

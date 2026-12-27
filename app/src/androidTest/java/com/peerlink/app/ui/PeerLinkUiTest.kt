@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -174,10 +175,34 @@ class PeerLinkUiTest {
         }
     }
 
-    @Test fun botPageShowsBothRoomActionsWithoutOpeningAMenu() {
+    @Test fun botTabChecksTheInstalledGameBeforeOfferingRoomControls() {
         show()
         compose.onNodeWithText("Play PeerLink", useUnmergedTree = true).performClick()
         compose.onNodeWithTag("bot-match-page").assertIsDisplayed()
+        compose.waitUntil(15_000) { BotDataSelection.state.value.busy == null }
+        val data = BotDataSelection.state.value
+        if (data.localOnly || data.unavailable != null) {
+            compose.onNodeWithTag("bot-compatibility").assertIsDisplayed()
+            compose.onNodeWithTag("bot-create-room").assertDoesNotExist()
+            compose.onNodeWithTag("bot-clear-ram").assertDoesNotExist()
+            compose.onNodeWithTag("bot-room-code").assertDoesNotExist()
+            if (data.localOnly) compose.onNodeWithTag("bot-check-install").performScrollTo().assertIsDisplayed()
+            else compose.onNodeWithText(checkNotNull(data.unavailable)).assertIsDisplayed()
+        } else {
+            compose.onNodeWithTag("bot-create-room").performScrollTo().assertIsDisplayed()
+            if (data.canCreateRoom) compose.onNodeWithTag("bot-create-room").assertIsEnabled()
+            else compose.onNodeWithTag("bot-create-room").assertIsNotEnabled()
+        }
+        screenshot("bot-game-status")
+    }
+
+    @Test fun botPageShowsBothRoomActionsWithoutOpeningAMenu() {
+        compose.setContent {
+            PeerLinkTheme {
+                PlayPeerLinkContent(context, RoomState.Idle, primeReady = false, primeActive = false,
+                    botSession = false, traffic = BotPacketCounts(), onExportLogs = {})
+            }
+        }
         compose.onNodeWithTag("bot-create-room").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("bot-clear-ram").performScrollTo().assertIsDisplayed()
         compose.onAllNodesWithText("Create room").assertCountEquals(1)
@@ -193,8 +218,11 @@ class PeerLinkUiTest {
             }
         }
         compose.onNodeWithTag("bot-check-install").assertIsDisplayed()
+        compose.onNodeWithText(com.peerlink.app.bot.BotBuildCheck.ROOM_STATUS).assertIsDisplayed()
         compose.onNodeWithTag("bot-create-room").assertDoesNotExist()
         compose.onNodeWithTag("bot-clear-ram").assertDoesNotExist()
+        compose.onNodeWithTag("bot-room-code").assertDoesNotExist()
+        screenshot("bot-1121-compatibility")
     }
 
     @Test fun roomButtonsRequestTheRightModeAndRespectDataVerification() {
@@ -369,11 +397,17 @@ class PeerLinkUiTest {
             }
         }
         try {
-            show()
-            compose.onNodeWithText("Play PeerLink", useUnmergedTree = true).performClick()
+            // Use the failing service in isolation. An emulator without the game
+            // cannot legitimately enable a production room request.
+            PlayRoomController.attach(failingBackend, context)
+            compose.setContent {
+                PeerLinkTheme {
+                    PlayPeerLinkContent(context, PlayRoomController.state.collectAsState().value,
+                        primeReady = false, primeActive = false, botSession = false,
+                        traffic = BotPacketCounts(), onExportLogs = {})
+                }
+            }
             compose.waitUntilAtLeastOneExists(hasTestTag("bot-create-room") and isEnabled(), 5000)
-            // The screen attaches its production service when it enters composition.
-            compose.runOnIdle { PlayRoomController.attach(failingBackend, context) }
             compose.onNodeWithTag("bot-create-room").performScrollTo().performClick()
             compose.waitUntil(5000) { PlayRoomController.state.value is RoomState.Failed }
             compose.onNodeWithText("Couldn't open the room").performScrollTo().assertIsDisplayed()

@@ -107,6 +107,9 @@ internal data class BotPlayState(
             val selected = values[2]
             if (values[0] <= 0 || side !in 0..1 || selected !in -1..21 ||
                 selected >= 0 && selected / 11 != side || values[3] !in -2..21) return null
+            // Missing player samples can be handled individually. A ball with
+            // a missing coordinate or velocity cannot describe a playable frame.
+            if ((6..10).any { values[it] == Int.MIN_VALUE }) return null
             return BotPlayState(
                 values[0], side, selected, values[3],
                 values[4].takeIf { it in 0..21 && it / 11 == side } ?: -1,
@@ -333,6 +336,10 @@ internal class BotBrain {
     }
 
     fun decide(state: BotPlayState): BotPlay {
+        // A new period can arrive before either keeper position is available.
+        // Don't project movement or aim using the previous period's end.
+        val last = previousState
+        if (last != null && (state.frame < last.frame || state.side != last.side)) resetDirection()
         val previous = previousState
         previousState = state
         currentRun = null

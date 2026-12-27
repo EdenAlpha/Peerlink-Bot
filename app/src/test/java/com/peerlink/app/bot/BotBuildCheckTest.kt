@@ -54,4 +54,44 @@ class BotBuildCheckTest {
             assertThrows(IllegalArgumentException::class.java) { BotBuildCheck.installedManifest(bad) }
         }
     }
+
+    @Test fun exactBuildSupportsReadOnlyChecksAcrossBuildTypes() {
+        assertTrue(BotBuildCheck.supportsFiles("11.2.1", 311020101L))
+        assertTrue(BotBuildCheck.showFileCheck("11.2.1", 311020101L, false) { error("Unexpected lookup") })
+        assertTrue(BotBuildCheck.showFileCheck("11.2.1", 311020101L, true) { false })
+        assertFalse(BotBuildCheck.showFileCheck("11.2.1", 311020101L, true) { true })
+        assertTrue(BotBuildCheck.ROOM_STATUS.contains("11.2.1"))
+        assertTrue(BotBuildCheck.ROOM_STATUS.contains("guest account"))
+        assertTrue(BotBuildCheck.ROOM_STATUS.contains("can’t create a room"))
+        assertEquals("game-host/installed-11.2.1.tsv", BotBuildCheck.MANIFEST)
+    }
+
+    @Test fun unexpectedVersionsAreRejectedBeforeReadingFiles() {
+        for ((name, code) in listOf("11.2.1" to 311020100L, "11.2.0" to 311020101L,
+            "11.2.2" to 311020101L, null to 311020101L)) {
+            assertFalse(BotBuildCheck.showFileCheck(name, code, true) { error("Unexpected lookup") })
+            val failure = assertThrows(IllegalStateException::class.java) {
+                BotBuildCheck.verify(name, code, emptyList(), { error("Unexpected file read") },
+                    { error("Unexpected rescan") }) { _, _ -> error("Unexpected progress") }
+            }
+            assertTrue(failure.message.orEmpty().contains("requires 11.2.1 (build 311020101)"))
+        }
+    }
+
+    @Test fun updateDuringScanIsReportedEvenWhenOldApkDisappears() {
+        val manifest = File("src/main/assets/${BotBuildCheck.MANIFEST}").readLines()
+        val failure = assertThrows(IllegalStateException::class.java) {
+            BotBuildCheck.verify("11.2.1", 311020101L, listOf(File(work.root, "removed.apk").path),
+                { manifest }, { false }) { _, _ -> error("Unexpected progress") }
+        }
+        assertTrue(failure.message.orEmpty().contains("changed during the check"))
+    }
+
+    @Test fun reportsMissingFileWithoutRevealingLocalPaths() {
+        val failure = assertThrows(IllegalStateException::class.java) {
+            BotBuildCheck.inspectSplits(listOf(archive(engine)), expected) {}
+        }
+        assertTrue(failure.message.orEmpty().contains(data.first))
+        assertFalse(failure.message.orEmpty().contains(work.root.path))
+    }
 }

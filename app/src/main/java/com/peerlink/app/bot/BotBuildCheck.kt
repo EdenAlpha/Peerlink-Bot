@@ -1,17 +1,30 @@
 package com.peerlink.app.bot
 
-import android.content.Context
-import com.peerlink.app.core.AppState
-import java.io.File
-import java.nio.file.Files
-import java.nio.file.LinkOption
 import java.util.zip.ZipFile
 
 /** Read-only preflight. Never starts a service, opens a room, or downloads assets. */
 internal object BotBuildCheck {
-    const val ROOM_STATUS = "Bot rooms for eFootball 11.2.1 are still in testing. Wi-Fi play is available."
+    const val VERSION = GameDatabaseSchema.CURRENT_VERSION
+    const val CODE = GameDatabaseSchema.CURRENT_CODE
+    const val MANIFEST = "game-host/installed-$VERSION.tsv"
+    const val ROOM_STATUS = "eFootball $VERSION detected. This build can’t sign in the bot’s guest account " +
+        "for this version, so it can’t create a room."
+    const val ENGINE_SHA256 = "459e964cdb4844f3817958409e942837a15f817d251295aa06aed398566c93a3"
+
+    fun supportsFiles(versionName: String?, versionCode: Long) =
+        versionName == VERSION && versionCode == CODE
+
+    /** Returns only a UI choice. A successful file check never enables an online room. */
+    fun showFileCheck(versionName: String?, versionCode: Long, lab: Boolean,
+                      roomSupported: () -> Boolean): Boolean =
+        supportsFiles(versionName, versionCode) && (!lab || !roomSupported())
+
+    fun mismatch(versionName: String?, versionCode: Long) =
+        "Installed eFootball ${versionName ?: "unknown"} (build $versionCode). " +
+            "This file check requires $VERSION (build $CODE)."
+
     private const val ENGINE = "lib/arm64-v8a/libUE4.so"
-    private val engine = GameFileIntegrity.Fingerprint(164_621_320L, EngineRuntime.UPDATED_ENGINE_LAB_SHA256)
+    private val engine = GameFileIntegrity.Fingerprint(164_621_320L, ENGINE_SHA256)
 
     internal fun installedManifest(lines: List<String>): Map<String, GameFileIntegrity.Fingerprint> {
         val result = linkedMapOf(ENGINE to engine)
@@ -31,39 +44,32 @@ internal object BotBuildCheck {
                                progress: (Int) -> Unit) {
         val seen = mutableSetOf<String>()
         for (path in archives) ZipFile(path).use { zip ->
-            for (name in expected.keys) {
-                val entry = zip.getEntry(name) ?: continue
+            for (entry in zip.entries()) {
+                val name = entry.name
+                val wanted = expected[name] ?: continue
                 check(seen.add(name)) { "Duplicate file in the installed game: $name" }
-                val wanted = expected.getValue(name)
                 check(entry.size == wanted.bytes && zip.getInputStream(entry).use {
                     GameFileIntegrity.fingerprint(it)
                 } == wanted) { "Unexpected game file: $name" }
                 progress(seen.size)
             }
         }
-        check(seen.size == expected.size) { "Found ${seen.size} of ${expected.size} required game files." }
+        check(seen.size == expected.size) {
+            "Found ${seen.size} of ${expected.size} required game files. Missing ${expected.keys.first { it !in seen }}."
+        }
     }
 
-    fun check(context: Context, status: (String) -> Unit): String {
-        val installed = EngineBridge.requireSupportedInstallation(context)
-        check(installed.versionName == GameDatabaseSchema.CURRENT_VERSION)
-        val expected = context.assets.open("game-host/installed-11.2.1.tsv").bufferedReader().use {
-            installedManifest(it.readLines())
+    /** Reject a replacement during a long read, even if an old APK disappeared mid-scan. */
+    fun verify(versionName: String?, versionCode: Long, archives: List<String>,
+               readManifest: () -> List<String>, unchanged: () -> Boolean,
+               progress: (Int, Int) -> Unit): Int {
+        check(supportsFiles(versionName, versionCode)) { mismatch(versionName, versionCode) }
+        val expected = installedManifest(readManifest())
+        try {
+            inspectSplits(archives, expected) { progress(it, expected.size) }
+        } finally {
+            check(unchanged()) { "eFootball changed during the check. Check the new installation again." }
         }
-        inspectSplits(installed.archivePaths, expected) { status("Checking installed game · $it/${expected.size}") }
-        val packs = GameResourcePacks.currentLabPacks(context)
-        val cache = GameResourcePacks.currentLabCache(context)
-        var matched = 0
-        packs.forEachIndexed { i, pack ->
-            status("Checking previous import · ${i + 1}/${packs.size}")
-            val file = File(cache, pack.name)
-            if (Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) && file.length() == pack.bytes &&
-                GameFileIntegrity.fingerprintFile(file) == pack.fingerprint) matched++
-        }
-        check(EngineBridge.installedGame(context) == installed) { "The installed game changed. Check again after the update." }
-        AppState.appendLog("[BOT-FILES] LOCAL_CHECK version=${installed.versionName} code=${installed.versionCode} " +
-            "installed=${expected.size} previousImport=$matched/${packs.size} online=not_tested")
-        return "All ${expected.size} installed files match 11.2.1. " +
-            "$matched of ${packs.size} files match the previous import. Match compatibility is unconfirmed."
+        return expected.size
     }
 }

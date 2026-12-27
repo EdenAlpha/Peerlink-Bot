@@ -166,8 +166,7 @@ object EngineBridge {
     internal fun requireSupportedInstallation(installation: GameInstallation?, updatedLab: Boolean = false): GameInstallation {
         val game = installation ?: throw InstallationUnavailable("Install eFootball before creating a bot room.")
         if (game.versionName != GameDatabaseSchema.LEGACY_VERSION &&
-            !(updatedLab && game.versionName == GameDatabaseSchema.CURRENT_VERSION &&
-              game.versionCode == GameDatabaseSchema.CURRENT_CODE)) {
+            !(updatedLab && BotBuildCheck.supportsFiles(game.versionName, game.versionCode))) {
             val version = game.versionName ?: "unknown"
             throw InstallationUnavailable("eFootball $version (build ${game.versionCode}) has no matching engine in this build of PeerLink.")
         }
@@ -295,7 +294,7 @@ object EngineBridge {
             EngineRuntime.UPDATED_ENGINE_LAB_SHA256 else EngineRuntime.ENGINE_SHA256
         if (stagedFingerprint.sha256 != expectedSha) {
             throw InstallationUnavailable(
-                "This bot test supports the verified eFootball 11.1.1 engine; no match-resource download was started")
+                "The engine did not match eFootball ${installation.versionName} (build ${installation.versionCode}). No match files were downloaded.")
         }
         // Reuse verified files already on this phone before native startup.
         // Match resources are never downloaded by this preparation path.

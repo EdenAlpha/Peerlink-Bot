@@ -522,4 +522,34 @@ class BotPlayTest {
             else { assertNull(plan.action); assertTrue(plan.stick.sprint) }
         }
     }
+
+    @Test fun restartWithoutKeeperSamplesDoesNotInheritTheOldAttackingEnd() {
+        val attack = scenario(PitchPoint(40f, 0f))
+        val incomplete = attack.copy(frame = 1, players = attack.players.toMutableList().apply {
+            this[0] = null
+            this[11] = null
+        })
+        val reused = BotBrain()
+        assertEquals(BotAction.SHOOT, reused.decide(attack).action)
+        assertEquals(BotBrain().decide(incomplete), reused.decide(incomplete))
+    }
+
+    @Test fun oneMissingKeeperSampleDoesNotDiscardAValidDirectionDuringPlay() {
+        val attack = scenario(PitchPoint(40f, 0f))
+        val brain = BotBrain()
+        brain.decide(attack)
+        val next = attack.copy(frame = attack.frame + 1, players = attack.players.toMutableList().apply {
+            this[0] = null
+        })
+        assertEquals(BotAction.SHOOT, brain.decide(next).action)
+    }
+
+    @Test fun missingBallMeasurementsMustNotBecomeAPlayableFrame() {
+        val live = IntArray(56).apply { this[0] = 10; this[2] = 6; this[3] = -1 }
+        for (index in 6..10) {
+            assertNull("field $index", BotPlayState.decode(live.copyOf().apply { this[index] = Int.MIN_VALUE }))
+        }
+        // Player positions, unlike the ball, can be absent independently.
+        assertNotNull(BotPlayState.decode(live.copyOf().apply { this[12] = Int.MIN_VALUE }))
+    }
 }

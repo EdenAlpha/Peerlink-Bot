@@ -272,10 +272,7 @@ fun PeerLinkScreen(
     ).show()
 
     val pager = rememberPagerState(pageCount = { 3 })
-    val savedData = if (BuildConfig.DEBUG) {
-        LaunchedEffect(ctx) { BotDataSelection.load(ctx) }
-        BotDataSelection.state.collectAsStateWithLifecycle().value
-    } else BotDataState()
+    val savedData by BotDataSelection.state.collectAsStateWithLifecycle()
     val dataPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (BuildConfig.DEBUG && uri != null) BotDataSelection.import(ctx, uri)
     }

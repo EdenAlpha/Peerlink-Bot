@@ -135,7 +135,7 @@ object PlayRoomController {
         }
         val cleanup = options.clearRam
         roomOptions = options
-        _state.value = RoomState.Creating(if (cleanup) "Freeing RAM before loading the bot…" else "The bot is opening a room at Konami…")
+        _state.value = RoomState.Creating("Checking eFootball compatibility…")
         io.launch {
             val cleanupId = if (cleanup) BotHeapRecording.newId() else null
             val recording = cleanupId?.takeIf { options.recordMemory }
@@ -145,7 +145,16 @@ object PlayRoomController {
             var opened = false
             try {
                 // Reject unready versions before contacting Prime or clearing RAM.
-                if (be === com.peerlink.app.bot.BotRoomService) be.requireRoomBuild(ctx)
+                if (be === com.peerlink.app.bot.BotRoomService) {
+                    try {
+                        be.requireRoomBuild(ctx)
+                    } catch (error: com.peerlink.app.bot.EngineBridge.InstallationUnavailable) {
+                        AppState.appendLog("[BOT-ROOM] installation=unavailable signIn=not_attempted")
+                        _state.value = RoomState.Failed(error.message ?: "Compatibility check failed before sign-in.")
+                        return@launch
+                    }
+                }
+                preparationNote(if (cleanup) "Freeing RAM before loading the bot…" else "Preparing the bot…")
                 // A paired helper can be connected for this room while the global
                 // Prime switch is off. Reuse the same decision for the guard and
                 // display. Cleanup verifies the connection itself below.
@@ -192,15 +201,16 @@ object PlayRoomController {
                 }
                 val number = be.createRoom(ctx, options.allowResourceDownload, verify, startScheduler, options.phoneNetwork)
                 val diagnosticsNote = listOfNotNull(cleanupNote, heapNote).joinToString(" ").ifBlank { null }
-                onRoomCreated(number, diagnosticsNote, roomPrime)
+                val ready = _state.confirmCreatedRoom(number, diagnosticsNote, roomPrime, cleanup)
+                    ?: return@launch
                 opened = true
-                val ready = _state.value as? RoomState.Ready
                 val active = AppState.isGodModeActive.get()
-                val eligible = ready?.canUseRoomDisplay(active) == true
+                val eligible = ready.canUseRoomDisplay(active)
                 AppState.appendFileOnly("[BOT-PRIORITY] sdk=${android.os.Build.VERSION.SDK_INT} " +
                     "roomPrime=$roomPrime globalPrime=$active clearRam=$cleanup eligible=$eligible " +
                     "automatic=${eligible && BotRoomProtection.canStartInBackground}")
-                if (ready != null && eligible) {
+                val current = _state.value as? RoomState.Ready
+                if (eligible && current?.number == ready.number && current.recoveryReason == null) {
                     BotRoomProtection.startForRoom(ctx, ready.number)
                 }
             } catch (missing: com.peerlink.app.bot.GameResourcePacks.MissingResources) {
@@ -213,16 +223,6 @@ object PlayRoomController {
                     recording?.let { id -> runCatching { BotHeapRecording.finish(ctx, id, "preparation_ended") } }
                 }
             }
-        }
-    }
-
-    /** Called by the wiring with the room number the bot got back. */
-    fun onRoomCreated(number: String, diagnosticsNote: String? = null, primeConnectedForRoom: Boolean = false) {
-        val n = number.filter { it.isLetterOrDigit() }
-        _state.value = if (n.isBlank()) {
-            RoomState.Failed("Konami returned an empty room number.")
-        } else {
-            RoomState.Ready(n, diagnosticsNote = diagnosticsNote, primeConnectedForRoom = primeConnectedForRoom)
         }
     }
 
@@ -252,7 +252,7 @@ object PlayRoomController {
     }
 
     @Synchronized internal fun roomRecovery(number: String, reason: String?, offerPhoneNetwork: Boolean = false) {
-        val code = number.filter { it.isLetterOrDigit() }
+        val code = RoomNumber.parse(number) ?: return
         _state.update { current ->
             if (current is RoomState.Ready && current.number == code) current.copy(
                 recoveryReason = reason, offerPhoneNetwork = reason != null && offerPhoneNetwork && !roomOptions.phoneNetwork,
@@ -318,5 +318,21 @@ object PlayRoomController {
     fun copyNumber(ctx: Context, number: String) {
         val clip = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clip.setPrimaryClip(ClipData.newPlainText("peerlink-room", number))
+    }
+}
+
+/** Only complete a pending creation. A failure or a closed session must stay closed. */
+internal fun MutableStateFlow<RoomState>.confirmCreatedRoom(
+    raw: String, diagnosticsNote: String?, primeConnected: Boolean, clearRam: Boolean,
+): RoomState.Ready? {
+    val code = RoomNumber.parse(raw)
+    val next = if (code == null) {
+        RoomState.Failed("No valid room number was returned. Try creating the room again.", clearRam)
+    } else {
+        RoomState.Ready(code, diagnosticsNote = diagnosticsNote, primeConnectedForRoom = primeConnected)
+    }
+    while (true) {
+        val pending = value as? RoomState.Creating ?: return null
+        if (compareAndSet(pending, next)) return next as? RoomState.Ready
     }
 }

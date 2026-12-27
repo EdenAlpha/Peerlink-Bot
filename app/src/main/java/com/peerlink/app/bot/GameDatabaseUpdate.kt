@@ -44,8 +44,19 @@ internal object GameDatabaseUpdate {
         else -> throw IllegalArgumentException("Unsupported eFootball database version $engineVersion")
     }
 
-    fun installedVersion(context: Context): String =
-        EngineBridge.installedGame(context)?.versionName ?: GameDatabaseSchema.LEGACY_VERSION
+    // The game can be replaced or removed while Android's file picker is open.
+    // Never fall back to the legacy database directory when the package is absent.
+    internal fun versionForData(name: String?, code: Long): String = when {
+        name == GameDatabaseSchema.LEGACY_VERSION -> name
+        BotBuildCheck.supportsFiles(name, code) -> GameDatabaseSchema.CURRENT_VERSION
+        else -> throw EngineBridge.InstallationUnavailable("The game version changed. Check eFootball again before editing saved data.")
+    }
+
+    fun installedVersion(context: Context): String {
+        val game = EngineBridge.installedGame(context)
+            ?: throw EngineBridge.InstallationUnavailable("Install eFootball before editing saved data.")
+        return versionForData(game.versionName, game.versionCode)
+    }
 
     fun selectedPack(context: Context, engineVersion: String?): Pack? =
         selectedPack(source(context.filesDir, engineVersion), supported, engineVersion)
