@@ -6,7 +6,7 @@ permissions:
   contents: write
 jobs:
   play:
-    if: github.event.before == 'b50350e07f3383eedc56d88b94a40de2625d9afb' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    if: github.event.before == 'c8116f276cd3b58a232d7d5813816810ff00f26f' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 150
     steps:
@@ -203,15 +203,15 @@ jobs:
           env -u GH_TOKEN ui/bin/pip -q install --only-binary=:all: --require-hashes -r deps.txt
           cat > controller.pub <<'KEY'
           -----BEGIN PUBLIC KEY-----
-          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAwWMFX6WezfEyOa8V3Sj8
-          RAGLfOX8j+bU2XT4NuypyrCZsUo9O500Gk6V5UpWRnddiw3UoSXTcfZ7rX7wcTFH
-          bI9hZ4pRq44MoLUWAOLzJBkhAWvQZXfV9q1ozb3tlqXPL78lmiCq0Lb5ANj2pr6N
-          tS+Yjj1+xnqN9ssAgYZIx9yXua9zmc4bdi/4kSgKp5AqUUKSkISHOnb/mLlHKbu2
-          IKmIJLSheabJ/9Re+3vr7kiGRZSxFsILpbpLnWFGmUxZZHXwD8hZLX+jO36A7kEq
-          CXP/qYlYD8RZ43tc3K1bMpxx5Fy+OYvQ+RY9TOSjeRNlJjEOo2zm9rcTHS0HIVIj
-          I41ZZsKRoO8ErYYVsNamj79/oiiIoLDkUVI4KNI741p+9k3+gAf3oP4ktTS1dwyb
-          tQvGsoHDm58TElp7TYI7YRd5qyyoq+Ao8st6bLRbX9Ko1Pm9RduOQiW/3kJMK7UC
-          5KAxLDXAH6U+eAVqEuDfKFSjEZAYm5lsHjV4LxIiuRSFAgMBAAE=
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA0eXC1QdcDEpS3givN3GA
+          igr9v+eTn25U0exFCqcvqvxvTcEqkacU6xTxwWYQ5W7StOlQHZSQO50Q6wQNvVaJ
+          1bXqJXew5D1le3iCXNBWaWd4HSQBDlZVF+9ANytmzAXhk5tS6b8U8iCu80petc9K
+          XqQX/kU+4dVqp4Fi9QQZppOpuBsl7MuchpG8jL3/mIuYxjGmAzeA+1NoVCoNS5ZU
+          J7ZgyyCbIAg3BRPv6/74CxTX5+Q2pxJpkZuM4cy5Cw1gBaziwm0LmmX0PzxW/W23
+          /hgWUtEZIPWD4KgF1JU48ST00A/Dth/bK6J9bjfIB8THajPdIoQyk7gyD/jcpZqu
+          PAo507WfC4e4phva+FSKW5QPU4nqfe3jJWWLPhF5uqFXuFcjLwpqBFaah2AmbuT8
+          JCwc88Bjy2c70WpjY9T/SQAhSnBtPKaOGmVz6laM76T1YbCdnFS3tYzRY22Hgwdj
+          iWxVIJ6m5t8B33qWjksiMehhXPCoFsuTI6FTfb0AbZ2JAgMBAAE=
           -----END PUBLIC KEY-----
           KEY
           cat > phone_link.py <<'QUEUE'
@@ -427,7 +427,7 @@ jobs:
 
 
           # Only the temporary test environment and its foreground test apps.
-          allowed = {'game-view','game-error','jp.konami.pesam','immersive-tip','com.android.vending','com.google.android.gms'}
+          allowed = {'com.android.permissioncontroller','com.google.android.permissioncontroller','game-view','game-error','jp.konami.pesam','immersive-tip','com.android.vending','com.google.android.gms'}
           def launch_game():
               info=adb('shell','cmd','package','resolve-activity','--brief','-a','android.intent.action.MAIN',
                        '-c','android.intent.category.LAUNCHER','jp.konami.pesam').decode().strip().splitlines()
@@ -532,7 +532,7 @@ jobs:
               if p!='com.google.android.gms':return 'Google form unavailable'
               if not email_sent and form_matches(False):return 'Email form ready'
               if email_sent and not password_sent and form_matches(True):return 'Verified password field ready'
-              if not a.startswith(('com.google.android.gms.auth.','.auth.')):return 'Checking sign-in'
+              if not password_sent and not a.startswith(('com.google.android.gms.auth.','.auth.')):return 'Checking sign-in'
               image=adb('exec-out','screencap','-p')
               out=subprocess.run(['tesseract','stdin','stdout','--psm','6'],input=image,
                   stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env={'PATH':'/usr/bin:/bin','OMP_THREAD_LIMIT':'1'},timeout=10)
@@ -583,8 +583,10 @@ jobs:
               pkg,activity = top()
               if pkg=='com.google.android.gms' and (email_sent or 'auth.' not in activity):
                   current=auth_page()
-                  if not password_sent or current not in ('Google terms','Google services') or 'auth.' not in activity:
+                  if not password_sent or current in ('Check sign-in on device','Input declined','Authentication challenge'):
                       return {'state':current}
+                  if current!='Device verification' and form_matches(True):
+                      return {'state':'Protected Google input'}
               if pkg not in allowed:
                   return {'state':'Outside test apps', 'package':pkg}
               if pkg in ('game-view','game-error') and op!='screen':
@@ -610,8 +612,10 @@ jobs:
               result = {'state':'Ready', 'package':pkg, 'activity':activity}
               if pkg=='com.google.android.gms' and (email_sent or 'auth.' not in activity):
                   current=auth_page()
-                  if not password_sent or current not in ('Google terms','Google services') or 'auth.' not in activity:
+                  if not password_sent or current in ('Check sign-in on device','Input declined','Authentication challenge'):
                       return {'state':current}
+                  if current!='Device verification' and form_matches(True):
+                      return {'state':'Protected Google input'}
               if pkg in allowed:
                   frame = capture()
                   if top() == (pkg, activity):
