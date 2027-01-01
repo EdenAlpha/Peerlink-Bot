@@ -6,7 +6,7 @@ permissions:
   contents: write
 jobs:
   play:
-    if: github.event.before == 'ef806c9af93c803e44814849bd5e63b7d5fd806f' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    if: github.event.before == '8b987242b5f137e58aebec087cb5ee0233720671' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 150
     steps:
@@ -36,7 +36,10 @@ jobs:
             sudo mount -t binder binder /dev/binderfs
           fi
           umask 077
-          sudo apt-get install -qq -y adb python3-venv python3-evdev > "$RUNNER_TEMP/setup.log"
+          sudo apt-get install -qq -y adb python3-venv python3-evdev default-jre-headless unzip > "$RUNNER_TEMP/setup.log"
+          curl -fsSL --retry 2 https://dl.google.com/android/repository/build-tools_r35_linux.zip -o "$RUNNER_TEMP/bt.zip"
+          unzip -p "$RUNNER_TEMP/bt.zip" '*/lib/apksigner.jar' > "$RUNNER_TEMP/apksigner.jar"
+          echo "00ef9948f843fe395d2440ae3ef41405b8040a6d5d46493bd1902ac0ee6deae7  $RUNNER_TEMP/apksigner.jar" | sha256sum -c -
           test -c /dev/uinput || sudo modprobe uinput
           touch_dir=/tmp/peerlink-current-update/touch
           mkdir -p "$touch_dir"
@@ -184,66 +187,6 @@ jobs:
           adb shell wm dismiss-keyguard
           adb shell am start -W -a android.intent.action.VIEW -d 'market://details?id=jp.konami.pesam' -p com.android.vending
 
-      - name: Verify and install the unmodified eFootball 11.2.1 package
-        id: game
-        shell: bash
-        timeout-minutes: 15
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP"
-          mkdir -m 700 game1121
-          cd game1121
-          # This is the installation set, including both initial Play asset packs.
-          # All six APK signatures were checked before pinning this complete archive.
-          curl --proto '=https' --proto-redir '=https' --silent --show-error --fail --location \
-            --retry 2 --max-time 360 -o game.xapk \
-            'https://dl.niceapk.com/efootball/11.2.1/efootball-11.2.1-arm64-v8a.xapk'
-          echo 'bb27ba421d8827d84d6c28072e47c8626eac6eeb5293ccc6fcafd759a4d0a80a  game.xapk' | sha256sum --check -
-          files=(jp.konami.pesam.apk config.arm64_v8a.apk config.en.apk config.xxhdpi.apk pad_it_0.apk pad_it_1.apk)
-          unzip -q game.xapk "${files[@]}"
-          adb install-multiple "${files[@]}"
-          adb shell pm path jp.konami.pesam > paths.txt
-          test "$(grep -c '^package:' paths.txt)" = 6
-          adb shell dumpsys package jp.konami.pesam | grep -E 'versionName=|versionCode=|primaryCpuAbi=' > version.txt
-          grep -F 'versionName=11.2.1' version.txt
-          grep -F 'versionCode=311020101' version.txt
-          grep -F 'primaryCpuAbi=arm64-v8a' version.txt
-          echo 'Verified six installed APKs. Additional match data still requires the game.'
-      - name: Open the registered Android launcher for the stock game
-        timeout-minutes: 3
-        shell: bash
-        run: |
-          set -euo pipefail
-          open_launcher() {
-            local pkg="$1" component
-            component=$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN \
-              -c android.intent.category.LAUNCHER "$pkg" | tr -d '\r' | tail -1)
-            [[ "$component" == "$pkg/"* && "$component" =~ ^[a-zA-Z0-9._]+/[a-zA-Z0-9._$]+$ ]] || return 1
-            echo "Starting the registered launcher for $pkg"
-            timeout 35 adb shell am start -W -a android.intent.action.MAIN \
-              -c android.intent.category.LAUNCHER -n "$component" > "$RUNNER_TEMP/start.txt" 2>&1 || true
-            grep -E '^(Status:|WaitTime:|TotalTime:)' "$RUNNER_TEMP/start.txt" || true
-            grep -q '^Status: ok' "$RUNNER_TEMP/start.txt"
-          }
-          if adb shell pm path jp.konami.pesam | grep -q '^package:'; then
-            if ! open_launcher jp.konami.pesam; then
-              echo 'Android did not confirm startup within the test window.'
-            fi
-            for delay in 2 8; do
-              sleep "$delay"
-              if adb shell pidof jp.konami.pesam >/dev/null; then
-                echo 'Stock game process present'
-              else
-                echo 'Stock game process absent'
-              fi
-            done
-            adb shell dumpsys activity exit-info jp.konami.pesam 2>/dev/null | \
-              grep -Eo 'reason=[0-9]+( \([A-Z_ ]+\))?' | head -3 || true
-          else
-            echo "The installation is missing" >&2
-            exit 1
-          fi
-
       - name: Start the paired test screen
         env:
           GH_TOKEN: ${{ github.token }}
@@ -252,18 +195,299 @@ jobs:
           umask 077
           cd "$RUNNER_TEMP"
           python3 -m venv ui
-          ui/bin/pip -q install pycryptodome==3.23.0 Pillow==11.3.0
+          cat > deps.txt <<'DEPS'
+          aioice==0.15.1 --hash=sha256:f1830fde71051f2cd91405c8a306a263be55967c65da248495380f53c56aca55
+          aiortc==1.18.1 --hash=sha256:ea9d00851dd8d032ec2f296a818cfead60d69c167b63470fd724b3cd4a5b36cc
+          av==19.2.0 --hash=sha256:84f539b59dbf12637aa80740ce5f9e266a87755563921200f60344f4d069defd
+          cffi==2.1.1 --hash=sha256:68e62fe11f30d5ca8289242866f0a5291402d8529ca2178ab8afc5c9694ae890
+          cryptography==51.0.1 --hash=sha256:ebbced27e4707c8871ba65533b3375a2686592f14a5e928d8006ecce8d548c95
+          dnspython==2.9.2 --hash=sha256:af15f7d385a6ae2fb35a796fde2138004c8c42c7389090e2addc83e3b3340fd8
+          google_crc32c==1.9.1 --hash=sha256:9d97071f0e4d2b148a17c090a64c613ea28b89bd29332c7c4a2233423f1ae3d2
+          ifaddr==0.2.0 --hash=sha256:085e0305cfe6f16ab12d72e2024030f5d52674afad6911bb1eee207177b8a748
+          pillow==13.0.0 --hash=sha256:8bf295fe459343bc6093c8e5e0df60bfa189e0fcb775a22e2c2488fdeccc6c0d
+          pycparser==3.13 --hash=sha256:45f3f62c019d9db141bffdf06f487b8c9407ba655e03e2718ef4e7f9b53b71d0
+          pycryptodome==3.23.0 --hash=sha256:67bd81fcbe34f43ad9422ee8fd4843c8e7198dd88dd3d40e6de42ee65fbe1490
+          pyee==16.1.2 --hash=sha256:af3333c3e1a50cebde0ed3629c8a55364c38aaa8360c4cf7302d8d9db33fde60
+          pylibsrtp==1.2.0 --hash=sha256:0719262c2bba5a6e72728bb90a209b48680be2be6a6f3571b34ab81c8cb229fc
+          pyopenssl==26.5.1 --hash=sha256:4bac4bdf7c4a8004318afbf6291b0a67da0ac5c83c70a277215cd7a846f5df1c
+          typing_extensions==4.16.0 --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
+          DEPS
+          env -u GH_TOKEN ui/bin/pip -q install --only-binary=:all: --require-hashes -r deps.txt
+          cat > owner_view.py <<'VIEW'
+          """One visible, direct WebRTC session for an owner's Android test screen.
+          The lab transport carries SDP only. The app never accepts text or clipboard data.
+          """
+          import asyncio
+          import io
+          import ipaddress
+          import json
+          import re
+          import threading
+          import time
+          from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
+          from PIL import Image
+
+
+          def visible_app(focus):
+              package, activity = focus
+              if package == 'com.android.vending':
+                  return True
+              if package == 'com.google.android.gms':
+                  return activity.startswith(('com.google.android.gms.auth.', '.auth.',
+                                              'com.google.android.gms.common.api.GoogleApiActivity',
+                                              'com.google.android.gms.signin.'))
+              return False
+
+
+          def valid_offer(sdp):
+              if type(sdp) is not str or not 100 <= len(sdp) <= 24000 or '\0' in sdp:
+                  return False
+              lines = sdp.splitlines()
+              media = [line for line in lines if line.startswith('m=')]
+              return (len(media) == 1 and re.fullmatch(
+                  r'm=application \d+ UDP/DTLS/SCTP webrtc-datachannel', media[0]) is not None
+                  and any(line.startswith('a=fingerprint:sha-256 ') for line in lines)
+                  and sum(line.startswith('a=candidate:') for line in lines) <= 32)
+
+
+          def public_candidates(sdp):
+              # Limit this disposable test to the owner's public WebRTC candidates.
+              # Avoid contacting private, multicast and loopback addresses from a runner.
+              kept = []
+              for line in sdp.splitlines():
+                  if line.startswith('a=candidate:'):
+                      fields = line.split()
+                      try:
+                          ip = ipaddress.ip_address(fields[4])
+                          if (not ip.is_global or ip.is_multicast or fields[2].lower() != 'udp'
+                                  or not 1024 <= int(fields[5]) <= 65535):
+                              continue
+                      except (ValueError, IndexError):
+                          continue
+                  kept.append(line)
+              return '\r\n'.join(kept)+'\r\n'
+
+
+          def gesture(data, last, focus, now):
+              """Build a bounded gesture for a recent frame from this session only."""
+              if type(data) is not str or len(data) > 160 or last is None:
+                  return None
+              try:
+                  obj = json.loads(data)
+              except (ValueError, RecursionError):
+                  return None
+              if not isinstance(obj, list) or len(obj) not in (2, 4, 7):
+                  return None
+              n, when, window, w, h = last
+              if (not visible_app(focus) or window != focus or not 0 <= now-when < 5
+                      or type(obj[0]) is not int or not n-10 <= obj[0] <= n):
+                  return None
+              op = obj[1]
+              if len(obj) == 2 and op == 'back':
+                  return ('keyevent', 'KEYCODE_BACK')
+              xy = obj[2:]
+              if op not in ('tap', 'swipe') or len(xy) != (2 if op == 'tap' else 5):
+                  return None
+              if not all(type(v) is int for v in xy):
+                  return None
+              if not all(0 <= v < (w if i%2==0 else h) for i, v in enumerate(xy[:4])):
+                  return None
+              if op == 'swipe' and not 80 <= xy[-1] <= 1200:
+                  return None
+              return (op, *map(str, xy))
+
+
+          def encoded_screen(adb):
+              with Image.open(io.BytesIO(adb('exec-out','screencap','-p'))) as frame:
+                  out = io.BytesIO()
+                  frame.convert('RGB').save(out, format='JPEG', quality=78, subsampling=1)
+                  return frame.width, frame.height, out.getvalue()
+
+
+          class OwnerView:
+              def __init__(self, adb, top, to_store, timeout=1200, local_test=False):
+                  self.adb, self.top, self.to_store = adb, top, to_store
+                  self.local_test = local_test
+                  self.timeout = timeout
+                  self.state = 'available'
+                  self.pc = None
+                  self.loop = asyncio.new_event_loop()
+                  self.thread = threading.Thread(target=self.loop.run_forever, daemon=True)
+                  self.thread.start()
+                  self.channel = None
+                  self.frame = None
+                  self.busy = False
+                  self.started = 0
+                  self.attempts = 0
+                  self.expires = 0
+                  self.released = False
+
+              @property
+              def private(self):
+                  return self.state in ('pairing', 'connected', 'waiting', 'closing')
+
+              def offer(self, text):
+                  if not valid_offer(text) or self.released or self.state in ('pairing','connected','closing'):
+                      return {'state': 'Unavailable'}
+                  if self.attempts >= 6:
+                      return {'state':'Session limit reached'}
+                  self.attempts += 1
+                  if not self.expires:
+                      self.expires = time.monotonic()+self.timeout
+                  if time.monotonic() >= self.expires:
+                      return {'state':'Expired'}
+                  self.state = 'pairing'
+                  f = asyncio.run_coroutine_threadsafe(self.open(text),self.loop)
+                  try:
+                      return f.result(timeout=20)
+                  except Exception:
+                      f.cancel()
+                      self.state = 'waiting'
+                      return {'state':'Connection unavailable'}
+
+              async def open(self, text):
+                  if self.pc:
+                      await self.pc.close()
+                  servers = [] if self.local_test else [RTCIceServer('stun:stun.l.google.com:19302')]
+                  self.pc = pc = RTCPeerConnection(RTCConfiguration(iceServers=servers))
+                  self.channel = None
+                  self.frame = None
+                  self.started = time.monotonic()
+                  @pc.on('datachannel')
+                  def new_channel(ch):
+                      if (pc is not self.pc or self.channel is not None or ch.label != 'phone-view'
+                              or self.state != 'pairing' or not ch.ordered):
+                          ch.close()
+                          return
+                      self.channel = ch
+                      self.state = 'connected'
+                      @ch.on('message')
+                      def receive(message):
+                          if pc is self.pc and self.state == 'connected' and not self.busy:
+                              self.busy = True
+                              asyncio.ensure_future(self.accept(pc, ch, message))
+                      @ch.on('close')
+                      def detached():
+                          if pc is self.pc and self.state == 'connected':
+                              self.state = 'waiting'
+                              self.frame = None
+                              asyncio.ensure_future(pc.close())
+                      asyncio.ensure_future(self.display(pc, ch))
+                  try:
+                      await pc.setRemoteDescription(RTCSessionDescription(
+                          sdp=text if self.local_test else public_candidates(text), type='offer'))
+                      await pc.setLocalDescription(await pc.createAnswer())
+                      answer = pc.localDescription.sdp
+                      if not self.local_test:
+                          answer = public_candidates(answer)
+                      if 'a=candidate:' not in answer:
+                          self.state='waiting'
+                          await pc.close()
+                          return {'state':'Direct networking unavailable'}
+                      asyncio.ensure_future(self.guard(pc))
+                      return {'state':'Answered','sdp':answer}
+                  except BaseException:
+                      await pc.close()
+                      self.state = 'waiting'
+                      raise
+
+              async def guard(self, pc):
+                  while self.pc is pc and self.private:
+                      elapsed = time.monotonic()-self.started
+                      if (time.monotonic() >= self.expires or
+                              (self.state=='pairing' and elapsed > 65) or
+                              pc.connectionState in ('failed', 'closed')):
+                          if self.state!='closing':
+                              self.state='waiting'
+                          self.frame=None
+                          await pc.close()
+                          break
+                      await asyncio.sleep(1)
+
+              async def accept(self, pc, ch, message):
+                  try:
+                      if ch.readyState != 'open' or pc is not self.pc:
+                          return
+                      if message == 'finish':
+                          self.state='closing'
+                          self.frame=None
+                          ch.send('released')
+                          self.released=True
+                          await asyncio.sleep(0.4)
+                          await pc.close()
+                          self.state='finished'
+                          return
+                      if message=='listing':
+                          await asyncio.to_thread(self.to_store)
+                          self.frame=None
+                          return
+                      focus = await asyncio.to_thread(self.top)
+                      command=gesture(message,self.frame,focus,time.monotonic())
+                      if command and self.pc is pc and self.state=='connected':
+                          await asyncio.to_thread(self.adb, 'shell', 'input', *command)
+                  except Exception:
+                      pass
+                  finally:
+                      self.busy = False
+
+              async def display(self, pc, ch):
+                  n=0
+                  while pc is self.pc and self.state=='connected' and ch.readyState=='open':
+                      try:
+                          if ch.bufferedAmount > 128*1024:
+                              await asyncio.sleep(0.1)
+                              continue
+                          window=await asyncio.to_thread(self.top)
+                          if not visible_app(window):
+                              self.frame=None
+                              ch.send('paused')
+                              await asyncio.sleep(0.6)
+                              continue
+                          w,h,data=await asyncio.to_thread(encoded_screen,self.adb)
+                          if (window!=await asyncio.to_thread(self.top) or self.state!='connected'
+                                  or pc is not self.pc or ch.readyState!='open'):
+                              self.frame=None
+                              continue
+                          if len(data) > 900_000 or w != 720 or h != 1280:
+                              ch.send('paused')
+                              self.frame=None
+                              await asyncio.sleep(0.6)
+                              continue
+                          n+=1
+                          self.frame=(n,time.monotonic(),window,w,h)
+                          ch.send(json.dumps([n,w,h,len(data)]))
+                          for i in range(0,len(data),16384):
+                              ch.send(data[i:i+16384])
+                      except Exception:
+                          self.frame=None
+                      await asyncio.sleep(0.26)
+                  self.frame=None
+
+              async def _shutdown(self):
+                  if self.pc:
+                      await self.pc.close()
+                  pending=[t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+                  for task in pending:
+                      task.cancel()
+                  await asyncio.gather(*pending,return_exceptions=True)
+
+              def close(self):
+                  self.state='closed'
+                  self.frame=None
+                  asyncio.run_coroutine_threadsafe(self._shutdown(),self.loop).result(timeout=6)
+                  self.loop.call_soon_threadsafe(self.loop.stop)
+          VIEW
           cat > controller.pub <<'KEY'
           -----BEGIN PUBLIC KEY-----
-          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAtaAyd/1Iy8xgtxvwTwWU
-          dYI4IDvGIg2fVQRXYKBTVz5SbymlTksk8u8Cz+3fPCxJYcMNwCFyKIp7dmZZjBT/
-          hkZvqkYfLyaWbs72w46Xqri1ZTfwEjD2+tT3djW+q6O7lUE7qCXS1WdHX8kIgTkw
-          2s10ZjSanrFHzFipdkVLBKVbBbZ5NtR8pvc0YPee8wDwcHxNnRE+gCcBKcs0/CAu
-          OA4JRgncbnPI474WvEry1P46JLBhB43MC4Wddd0PYsbxvY0n0soqDdt89+4YC4be
-          JJT9sH2z5Jfn0DuogxikNngEKuHq/XlwD9dgZsPa0miRT49RkL0DnOfxrUTGYBOK
-          PZfF8zW6RavvZmyfhBYYdfu0YYypTDN+TWwmqBDVXrrAnCeVTh7wLzouASw20RgE
-          8WvFn++s3uLiBisL9FFGbeOUmsNSG3Q+qJ5wpdzu8IALiSoTqclL8904V5TNa0kj
-          0ikWRnnXDLh4lxAffk8msvxe1pdpz0LEZV8+ayLKZOrdAgMBAAE=
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAk9gj8QasRtFuGQcTMNdE
+          BcmVbchhUPjJqJ8/nY7wA2RN9Yu3KIBdYp0Wqd2KVy8gZzjvvy8RZ+Jqrku5kCpq
+          ya4qm8ZwiHtqrQkKYo9XT8JBinspQI8edC4fXXzAgDBLceyrrW+fFWcU6zlsAWoF
+          HlcS1EXn6PXabNEkrVRr/45+Jn0uw8GF2QHHRJX1tuX+Ug6pO4cEfySB10ZHuwHG
+          m13jcuY/7UbMppBBhlLqqJr6mCHLJWlN+YIVWmZL+TkcdLt6ReFg6EayNSWtnNdY
+          N80V4LpHzCias1fi86A4+u3pKcNmNxL1GPFg7vd12/C2ENd6CqFDNuPI2avHDu+1
+          BJkfKyHVWlbF8bgjH+9nG4em40N87BMjcJi83j4FrWWBiaWJe+1Tq252kphfu77p
+          eAvfhVB5Hw+PJobobaN3gXMqC/Bl7UmKpw0VX5e7loa9GBX9LxEnoH0MMFV5OHZj
+          UbeNTq46WPwncaJXeIEM6Jeijf0cSmqbqnVuF6BKwei5AgMBAAE=
           -----END PUBLIC KEY-----
           KEY
           cat > phone_link.py <<'QUEUE'
@@ -382,6 +606,27 @@ jobs:
               try: ready=dev and adb('shell','getprop','sys.boot_completed',timeout=5).strip()==b'1'
               except subprocess.SubprocessError: ready=False
               return {'connected':dev,'booted':ready}
+          def certs():
+              import tempfile
+              results={}
+              with tempfile.TemporaryDirectory() as tmp:
+                  for app in ('com.android.vending','com.google.android.gms'):
+                      paths=adb('shell','pm','path',app).decode().strip().splitlines()
+                      if not paths or not paths[0].startswith('package:'):continue
+                      base=paths[0].split(':',1)[1].strip()
+                      dest=os.path.join(tmp,app+'.apk')
+                      adb('pull',base,dest,timeout=25)
+                      def signer(*args):
+                          return subprocess.run(['/usr/bin/java','-jar',os.environ['RUNNER_TEMP']+'/apksigner.jar',*args],stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL,timeout=20,env={'PATH':'/usr/bin:/bin','HOME':tmp})
+                      verify=signer('verify','--print-certs','--min-sdk-version','34','--max-sdk-version','34',dest)
+                      signer_ids=re.findall(r'^Signer #\d+ certificate SHA-256 digest: ([0-9a-f]+)',verify.stdout.decode(errors='ignore'),re.M)
+                      previous=signer('lineage','--in',dest,'--print-certs')
+                      chain=re.findall(r'^Signer #\d+ in lineage certificate SHA-256 digest: ([0-9a-f]+)',previous.stdout.decode(errors='ignore'),re.M) if previous.returncode==0 else []
+                      google='f0fd6c5b410f25cb25c3b53346c8972fae30f8ee7411df910480ad6b2d60db83'
+                      trusted=verify.returncode==0 and len(signer_ids)==1 and (signer_ids==[google] or bool(chain and chain[0]==google and chain[-1]==signer_ids[0]))
+                      results[app]={'verified':verify.returncode==0,'google':trusted,'current':[v[:12] for v in signer_ids],'lineage':[v[:12] for v in chain]}
+              return results
           def top():
               raw = adb('shell','dumpsys','window','windows').decode(errors='ignore')
               match = re.search(r'mCurrentFocus=Window\{[^}]*?\bu\d+\s+([a-zA-Z0-9.]+)/([a-zA-Z0-9._$]+)',raw)
@@ -458,9 +703,7 @@ jobs:
 
 
           # Only the temporary test environment and its foreground test apps.
-          allowed = {'game-view','game-error','com.android.vending', 'jp.konami.pesam', 'immersive-tip',
-                     'com.android.launcher3', 'com.google.android.apps.nexuslauncher',
-                     'com.android.permissioncontroller', 'com.google.android.permissioncontroller'}
+          allowed = {'game-view','game-error','jp.konami.pesam','immersive-tip'}
           def launch_game():
               info=adb('shell','cmd','package','resolve-activity','--brief','-a','android.intent.action.MAIN',
                        '-c','android.intent.category.LAUNCHER','jp.konami.pesam').decode().strip().splitlines()
@@ -476,29 +719,91 @@ jobs:
               return {'version':re.findall(r'versionName=([0-9.]+)',game)[:1],
                       'build':re.findall(r'versionCode=([0-9]+)',game)[:1],
                       'freeKiB':int(data[3]) if len(data)>3 and data[3].isdigit() else None}
+          def open_store():
+              adb('shell','am','start','-a','android.intent.action.VIEW','-d',
+                  'market://details?id=jp.konami.pesam','-p','com.android.vending')
+
+          def check_google():
+              signatures=certs()
+              return all(signatures.get(p,{}).get('google',False)
+                         for p in ('com.android.vending','com.google.android.gms'))
+
+          def store_state(install=False):
+              # Only consider the exact free listing after the owner has ended their session.
+              import xml.etree.ElementTree as ET
+              if not viewer.released or viewer.private:return {'state':'Private view required'}
+              window=top()
+              if window[0]!='com.android.vending':return {'state':'Outside Play Store'}
+              tree=adb('exec-out','uiautomator','dump','/dev/tty').decode(errors='ignore')
+              if '<hierarchy' not in tree or '</hierarchy>' not in tree:
+                  return {'state':'Store still loading'}
+              view=ET.fromstring(tree[tree.index('<hierarchy'):tree.index('</hierarchy>')+len('</hierarchy>')])
+              buttons=[]
+              game=publisher=False
+              state='Listing available'
+              for item in view.iter('node'):
+                  if item.get('package')!='com.android.vending':continue
+                  values={item.get('text','').strip(),item.get('content-desc','').strip()}
+                  game|=any(re.fullmatch(r'eFootball[™®]?(?: 202[67])?',v,re.I) is not None for v in values)
+                  publisher|=any(v.upper()=='KONAMI' for v in values)
+                  if values.intersection({'Install','Update'}) and item.get('enabled')=='true':
+                      box=re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]',item.get('bounds',''))
+                      if box:
+                          a,b,c,d=map(int,box.groups())
+                          if 0<=a<c<=720 and 0<=b<d<=1280:buttons.append(((a+c)//2,(b+d)//2))
+                  for name in ('Installing','Pending','Open','Install','Update','Cancel','Retry'):
+                      if name in values:state=name
+              if not game or not publisher:return {'state':'Game listing not confirmed'}
+              if install and len(set(buttons))==1 and window==top():
+                  adb('shell','input','tap',*map(str,buttons[0]))
+                  return {'state':'Selected install on eFootball listing'}
+              return {'state':state}
+
+          def direct_ready():
+              import asyncio
+              from aiortc import RTCPeerConnection, RTCConfiguration, RTCIceServer
+              from owner_view import public_candidates
+              async def probe():
+                  pc=RTCPeerConnection(RTCConfiguration(iceServers=[RTCIceServer('stun:stun.l.google.com:19302')]))
+                  try:
+                      pc.createDataChannel('check')
+                      await pc.setLocalDescription(await pc.createOffer())
+                      return 'a=candidate:' in public_candidates(pc.localDescription.sdp)
+                  finally:await pc.close()
+              return asyncio.run(probe())
+          from owner_view import OwnerView
+          assert check_google(), 'Stock Google app signatures could not be verified'
+          online=direct_ready()
+          print('Google signatures verified. Public WebRTC candidate available:',online,flush=True)
+          viewer=OwnerView(adb,top,open_store)
           def dispatch(req):
               action = req['command']
               op = action.get('op')
+              if op=='offer':
+                  if not check_google():return {'state':'Verification failed'}
+                  return viewer.offer(action.get('sdp'))
+              if op=='status':
+                  return {'state':'Ready','view':viewer.state,'direct':online,**health(),**installation()}
+              if viewer.private:
+                  return {'state':'Phone reserved for owner'}
+              if op=='store':
+                  open_store()
+                  return {'state':'Play Store opened'}
+              if op in ('install','listing'):
+                  return store_state(op=='install')
+              if not viewer.released:return {'state':'Owner has not finished'}
               if op=='files':
                   return match_files()
               if op=='game':
                   if not launch_game():return {'state':'Launcher unavailable'}
                   op='screen'
-              if op=='store':
-                  adb('shell','am','start','-a','android.intent.action.VIEW','-d','market://details?id=jp.konami.pesam','-p','com.android.vending')
-                  time.sleep(2)
-                  op='screen'
-              if op not in ('screen','status','tap','swipe','back'):
+              if op not in ('screen','tap','swipe','back'):
                   return {'state':'Unsupported action'}
-              pkg, activity = top()
-              if op == 'status':
-                  return {'state':'Ready', 'package':pkg, **health(), **installation(), **diagnostic()}
+              pkg,activity = top()
               if pkg not in allowed:
                   return {'state':'Outside test apps', 'package':pkg}
               if pkg in ('game-view','game-error') and op!='screen':
                   return {'state':'Read only'}
-              if pkg=='com.android.vending' and op not in ('screen','back'):
-                  return {'state':'Store is view only'}
               if pkg=='immersive-tip' and op not in ('screen','tap'):
                   return {'state':'Only dismiss the Android full screen tip'}
               if pkg=='immersive-tip' and op=='tap':
@@ -564,6 +869,7 @@ jobs:
                               except RuntimeError:time.sleep(1)
               except Exception: pass
               time.sleep(1.5)
+          viewer.close()
           PHONE
           ui/bin/python display.py
       - name: Destroy this temporary phone
