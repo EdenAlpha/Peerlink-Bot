@@ -6,14 +6,14 @@ permissions:
   contents: read
 jobs:
   test:
-    if: github.event.before == 'f15523349bfd1ebfd1448155a7cdb81b9724be37' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    if: github.event.before == '4056c3fc361c66dac198bd224f566c21b49a4324' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -54,6 +54,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          adb version
           sudo chown "$(id -u)" /dev/kvm
           export ANDROID_SERIAL=emulator-5554
           export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
@@ -76,7 +78,8 @@ jobs:
             tail -n 50 "$RUNNER_TEMP/emulator.log"
             exit 1
           }
-          adb shell input keyevent 82
+          adb shell wm dismiss-keyguard
+          adb shell settings put system screen_off_timeout 1800000
           adb shell settings put secure show_ime_with_hard_keyboard 0
           for setting in animator_duration_scale transition_animation_scale window_animation_scale; do
             adb shell settings put global "$setting" 0
@@ -116,4 +119,11 @@ jobs:
         shell: bash
         run: |
           set -eu
-          rm -rf -- "${RUNNER_TEMP:?}/game1121" "${RUNNER_TEMP:?}/avd"
+          python3 - <<'PYTHON'
+          import os, pathlib, shutil
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+          for name in ("game1121", "avd"):
+              folder = root / name
+              if folder.is_dir() and not folder.is_symlink():
+                  shutil.rmtree(folder)
+          PYTHON
