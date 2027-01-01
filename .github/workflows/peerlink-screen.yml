@@ -6,7 +6,7 @@ permissions:
   contents: write
 jobs:
   play:
-    if: github.event.before == 'c8116f276cd3b58a232d7d5813816810ff00f26f' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    if: github.event.before == '6e490bd13087d117da1f4eeda7ea59e25eeaaef3' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 150
     steps:
@@ -203,15 +203,15 @@ jobs:
           env -u GH_TOKEN ui/bin/pip -q install --only-binary=:all: --require-hashes -r deps.txt
           cat > controller.pub <<'KEY'
           -----BEGIN PUBLIC KEY-----
-          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA0eXC1QdcDEpS3givN3GA
-          igr9v+eTn25U0exFCqcvqvxvTcEqkacU6xTxwWYQ5W7StOlQHZSQO50Q6wQNvVaJ
-          1bXqJXew5D1le3iCXNBWaWd4HSQBDlZVF+9ANytmzAXhk5tS6b8U8iCu80petc9K
-          XqQX/kU+4dVqp4Fi9QQZppOpuBsl7MuchpG8jL3/mIuYxjGmAzeA+1NoVCoNS5ZU
-          J7ZgyyCbIAg3BRPv6/74CxTX5+Q2pxJpkZuM4cy5Cw1gBaziwm0LmmX0PzxW/W23
-          /hgWUtEZIPWD4KgF1JU48ST00A/Dth/bK6J9bjfIB8THajPdIoQyk7gyD/jcpZqu
-          PAo507WfC4e4phva+FSKW5QPU4nqfe3jJWWLPhF5uqFXuFcjLwpqBFaah2AmbuT8
-          JCwc88Bjy2c70WpjY9T/SQAhSnBtPKaOGmVz6laM76T1YbCdnFS3tYzRY22Hgwdj
-          iWxVIJ6m5t8B33qWjksiMehhXPCoFsuTI6FTfb0AbZ2JAgMBAAE=
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAvfoXTuDfE5z6kEEjALbH
+          Ahu+fPNQyFLAIA+nrLzge7zfwqR8bnhcGQujLj9F9iVVZMrxomjX968mI3VTzLCT
+          OWVpJDl5OIUg2aXNSfgy3yOfdImATurUkWDu+U9d0U5Qd9OYrsHqRlxGUOQIkNcg
+          MM3KzXd4HmiG3Fx8MF+R3Mw4BuAmsyfOtsX83g0kFkLuwKIPhKBP71GVDdYJZomp
+          vQU7HF4MPySXwl0yfAPpdZ/aJ4xb/vVtoezN7/6jNKKc+L2kuSR3mfpCX48A02qq
+          beaaWWPpfk0C0qFqWRDeAANcN7D6V2nliMRzrCPr8Vh94TWQs48PerTaxthC8HCf
+          6ouwHb6hlz3TYrKP/PbJvJAQOTjfFxm/m0NkUwhSBiDWgvnfuuHMpzWKTRui5Ani
+          Bbf8Hz16d18iCk07cuuEISrIYWHiLhrvtC9zA2OHV2Cda3p/641PU6D8TMYvkTis
+          dNHAgwjknV94iKgB5f1xcDvfq0hK7Vc+mBg6tzwVwHnLAgMBAAE=
           -----END PUBLIC KEY-----
           KEY
           cat > phone_link.py <<'QUEUE'
@@ -360,6 +360,30 @@ jobs:
               if match:
                   return match.groups()
               return game_dialog(raw)
+          def game_installation():
+              # PackageManager and the app's ordinary external storage only.
+              game=adb('shell','dumpsys','package','jp.konami.pesam').decode(errors='ignore')
+              versions=re.findall(r'\bversionName=([0-9.]+)',game)[:1]
+              codes=re.findall(r'\bversionCode=([0-9]+)',game)[:1]
+              stats={'installed':bool(versions), 'version':versions,'build':codes,
+                     'play':bool(re.search(r'\binstallerPackageName=com\.android\.vending\b',game))}
+              if not versions:return stats
+              paths=adb('shell','pm','path','jp.konami.pesam').decode().splitlines()
+              sizes=[]
+              for line in paths[:100]:
+                  if not re.fullmatch(r'package:/data/app/[-a-zA-Z0-9=~_./+]+\.apk',line):continue
+                  path=line.partition(':')[2]
+                  length=adb('shell','stat','-c','%s',path).decode().strip()
+                  if length.isdigit():sizes.append(int(length))
+              stats.update(splits=len(sizes),installedBytes=sum(sizes))
+              for tag,root in [('externalKiB','/sdcard/Android/data/jp.konami.pesam/files'),
+                               ('expansionKiB','/sdcard/Android/obb/jp.konami.pesam')]:
+                  try:
+                      size=adb('shell','du','-sk',root,timeout=28).decode().split()
+                      stats[tag]=int(size[0]) if size and size[0].isdigit() else None
+                  except subprocess.SubprocessError:stats[tag]=None
+              return stats
+
           def game_front(raw):
               targeted = bool(re.search(r'mFocusedApp=[^\n]*\bjp\.konami\.pesam/', raw))
               info = adb('shell','dumpsys','activity','activities').decode(errors='ignore')
@@ -427,7 +451,7 @@ jobs:
 
 
           # Only the temporary test environment and its foreground test apps.
-          allowed = {'com.android.permissioncontroller','com.google.android.permissioncontroller','game-view','game-error','jp.konami.pesam','immersive-tip','com.android.vending','com.google.android.gms'}
+          allowed = {'com.google.android.setupwizard','com.android.permissioncontroller','com.google.android.permissioncontroller','game-view','game-error','jp.konami.pesam','immersive-tip','com.android.vending','com.google.android.gms'}
           def launch_game():
               info=adb('shell','cmd','package','resolve-activity','--brief','-a','android.intent.action.MAIN',
                        '-c','android.intent.category.LAUNCHER','jp.konami.pesam').decode().strip().splitlines()
@@ -537,6 +561,8 @@ jobs:
               out=subprocess.run(['tesseract','stdin','stdout','--psm','6'],input=image,
                   stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env={'PATH':'/usr/bin:/bin','OMP_THREAD_LIMIT':'1'},timeout=10)
               page=' '.join(out.stdout.decode(errors='ignore').lower().split())
+              if ('i agree' in page and ('terms' in page or 'privacy policy' in page)):
+                  return 'Google terms'
               if 'password' in page and ('enter your' in page or 'show password' in page):
                   return 'Check sign-in on device'
               for label,words in (
@@ -573,6 +599,8 @@ jobs:
                   op='screen'
               if op in ('install','listing'):
                   return store_state(op=='install')
+              if op=='package':
+                  return {'state':'Game package', **game_installation()}
               if op=='files':
                   return match_files()
               if op=='game':
@@ -585,7 +613,7 @@ jobs:
                   current=auth_page()
                   if not password_sent or current in ('Check sign-in on device','Input declined','Authentication challenge'):
                       return {'state':current}
-                  if current!='Device verification' and form_matches(True):
+                  if current not in ('Device verification','Google terms','Google services') and form_matches(True):
                       return {'state':'Protected Google input'}
               if pkg not in allowed:
                   return {'state':'Outside test apps', 'package':pkg}
@@ -614,7 +642,7 @@ jobs:
                   current=auth_page()
                   if not password_sent or current in ('Check sign-in on device','Input declined','Authentication challenge'):
                       return {'state':current}
-                  if current!='Device verification' and form_matches(True):
+                  if current not in ('Device verification','Google terms','Google services') and form_matches(True):
                       return {'state':'Protected Google input'}
               if pkg in allowed:
                   frame = capture()
