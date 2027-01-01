@@ -6,7 +6,7 @@ permissions:
   contents: write
 jobs:
   play:
-    if: github.event.before == 'd3ef50af0f82ce79200cb93651a43eeb78ecbd06' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    if: github.event.before == 'ef806c9af93c803e44814849bd5e63b7d5fd806f' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 150
     steps:
@@ -177,6 +177,8 @@ jobs:
           adb shell settings put secure backup_auto_restore 0
           adb shell settings put system screen_off_timeout 9000000
           adb shell settings put secure show_ime_with_hard_keyboard 1
+          # Android's full-screen tutorial is informational and blocks the first game view.
+          adb shell settings put secure immersive_mode_confirmations confirmed
           adb shell wm density 280
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard
@@ -253,15 +255,15 @@ jobs:
           ui/bin/pip -q install pycryptodome==3.23.0 Pillow==11.3.0
           cat > controller.pub <<'KEY'
           -----BEGIN PUBLIC KEY-----
-          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAvayhYJ5j7MJmfhmSmmbN
-          HJTHYkk9zzjj0H8W1ti2sqaU81w5n8cZbJoEQ66fNll5QB3utB8nlAQLMzrA7tt1
-          tgvWgdSQukOVpLJhbX6R3d+40LAkRAs0+h3oSINAta454jqRuplOZtjz9RKAE4sy
-          wPZJBf59PBqMmBnuSlUsVwT4ei2ofzDaplY3plNyesxExZyV4aXYuiATx+1Ef9hX
-          oW1IpWUWPF/pi3JUczC8rDYAdF6V8+2Pql/GIrLZ2rdodwmm8BPrngKWukOsUGMS
-          wbXckstFh5iFG74tRarv9FMUkhEP/VXLZ/CV3/r93fIDuvtOiT7Nedhxm0BjoIrC
-          Q/6glklWymko4KVoDGJYOouxC+cfZT7uJHY66bEvgLrrZSHcGRjKhMMwVNyuB4W8
-          4zSL39vvxdGy6yNDRuIoQk2WGxmwri4dhePbPqyDaIhMoSvwk3dUSvV5w3CwiZEX
-          C4CWzg0xhjsxLoylEXUiZwEwRIjsdBf2BFP/xcpq9a1ZAgMBAAE=
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAtaAyd/1Iy8xgtxvwTwWU
+          dYI4IDvGIg2fVQRXYKBTVz5SbymlTksk8u8Cz+3fPCxJYcMNwCFyKIp7dmZZjBT/
+          hkZvqkYfLyaWbs72w46Xqri1ZTfwEjD2+tT3djW+q6O7lUE7qCXS1WdHX8kIgTkw
+          2s10ZjSanrFHzFipdkVLBKVbBbZ5NtR8pvc0YPee8wDwcHxNnRE+gCcBKcs0/CAu
+          OA4JRgncbnPI474WvEry1P46JLBhB43MC4Wddd0PYsbxvY0n0soqDdt89+4YC4be
+          JJT9sH2z5Jfn0DuogxikNngEKuHq/XlwD9dgZsPa0miRT49RkL0DnOfxrUTGYBOK
+          PZfF8zW6RavvZmyfhBYYdfu0YYypTDN+TWwmqBDVXrrAnCeVTh7wLzouASw20RgE
+          8WvFn++s3uLiBisL9FFGbeOUmsNSG3Q+qJ5wpdzu8IALiSoTqclL8904V5TNa0kj
+          0ikWRnnXDLh4lxAffk8msvxe1pdpz0LEZV8+ayLKZOrdAgMBAAE=
           -----END PUBLIC KEY-----
           KEY
           cat > phone_link.py <<'QUEUE'
@@ -388,18 +390,66 @@ jobs:
               match = re.search(r'mCurrentFocus=Window\{[^}]*?\bu\d+\s+([a-zA-Z0-9.]+)/([a-zA-Z0-9._$]+)',raw)
               if match:
                   return match.groups()
-              # Android may give a game-owned popup a window title without an activity.
-              focus=re.search(r'mCurrentFocus=Window\{([a-fA-F0-9]+)\s+u0\s+([^}\n]+)\}',raw)
-              if focus and re.search(r'mFocusedApp=[^\n]*\bjp[.]konami[.]pesam/',raw):
-                  token,title=focus.groups()
-                  for section in re.split(r'\n\s*Window #\d+ Window\{',raw)[1:]:
-                      if not section.startswith(token+' '):continue
-                      window=section.split('DisplayContent',1)[0][:1800]
-                      if re.search(r'\bpackage=jp[.]konami[.]pesam\b',window):
-                          return 'jp.konami.pesam','popup-'+token
-                      if title in ('ImmersiveModeConfirmation','ImmersiveModeConfirmationView') and 'package=com.android.systemui' in window:
-                          return 'immersive-tip','tip-'+token
+              return game_dialog(raw)
+          def game_front(raw):
+              targeted = bool(re.search(r'mFocusedApp=[^\n]*\bjp\.konami\.pesam/', raw))
+              info = adb('shell','dumpsys','activity','activities').decode(errors='ignore')
+              resumed = bool(re.search(r'(?:[Rr]esumedActivity|topResumedActivity)\s*[:=][^\n]*\bjp\.konami\.pesam/', info))
+              return targeted, resumed
+
+          def window_info(raw):
+              focus=re.search(r'mCurrentFocus=Window\{([a-fA-F0-9]+)\s+u\d+\s+([^}\n]+)\}',raw)
+              if not focus: return ('','', '')
+              token,title=focus.groups()
+              for section in re.split(r'\n\s*Window #\d+ Window\{',raw)[1:]:
+                  if not section.startswith(token+' '):continue
+                  owner=re.search(r'\bpackage=([A-Za-z0-9._]+)\b',section[:2500])
+                  if owner: return token,title,owner[1]
+              return token,title,''
+
+          def game_dialog(raw):
+              targeted, resumed=game_front(raw)
+              if not targeted and not resumed:
+                  return 'unknown',''
+              token,title,owner=window_info(raw)
+              if owner=='jp.konami.pesam':
+                  return owner,'popup-'+token
+              if title in ('ImmersiveModeConfirmation','ImmersiveModeConfirmationView') and owner in ('android','com.android.systemui',''):
+                  return 'immersive-tip','tip-'+token
+              if title.startswith(('Application Not Responding: jp.konami.pesam','Application Error: jp.konami.pesam')) and owner in ('android','com.android.systemui'):
+                  return 'game-error', 'system-'+token
+              # A read-only view for a game-owned window without an Android activity name.
+              if targeted and resumed and title.startswith(('SurfaceView[jp.konami.pesam/','jp.konami.pesam','PopupWindow:')) and not owner:
+                  return 'game-view','game-'+token
               return 'unknown',''
+
+          def diagnostic():
+              raw=adb('shell','dumpsys','window').decode(errors='ignore')
+              targeted,resumed=game_front(raw)
+              token,title,owner=window_info(raw)
+              known=owner in ('android','com.android.systemui','jp.konami.pesam')
+              processes=adb('shell','ps','-A','-o','NAME').decode(errors='ignore').splitlines()
+              kind=next((k for k in ('ImmersiveModeConfirmation','Application Not Responding','Application Error','PopupWindow','jp.konami.pesam','SurfaceView','Splash Screen','Starting','StatusBar') if title.startswith(k)), 'other' if title else 'none')
+              return {'window':kind,'owner':owner if known else 'other' if owner else 'none',
+                      'focusedGame':targeted,'resumedGame':resumed,'runningGame':'jp.konami.pesam' in processes}
+
+          def match_files():
+              # Read only sizes and checksums for match packs in the external files directory.
+              root='/sdcard/Android/data/jp.konami.pesam/files'
+              rows=[]
+              try:
+                  paths=adb('shell','find',root,'-type','f').decode(errors='ignore').splitlines()
+              except subprocess.SubprocessError:
+                  return {'state':'External files unavailable','files':[]}
+              for path in sorted(paths):
+                  if not path.startswith(root+'/') or not re.fullmatch(r'[a-zA-Z0-9./_-]+',path) or '..' in path: continue
+                  name=path.rsplit('/',1)[-1]
+                  if not re.fullmatch(r'pc\d{4}_mobile_and\.(?:pak|ucas|utoc)',name) or len(rows)>=100: continue
+                  n=adb('shell','stat','-c','%s',path).decode().strip()
+                  if not n.isdigit():continue
+                  sha=adb('shell','sha256sum',path,timeout=40).decode().split()[0]
+                  if re.fullmatch('[a-f0-9]{64}',sha):rows.append([name,int(n),sha])
+              return {'state':'Checked external match packs','files':rows}
           def capture():
               im=Image.open(io.BytesIO(adb('exec-out','screencap','-p')))
               data=io.BytesIO()
@@ -408,7 +458,7 @@ jobs:
 
 
           # Only the temporary test environment and its foreground test apps.
-          allowed = {'com.android.vending', 'jp.konami.pesam', 'immersive-tip',
+          allowed = {'game-view','game-error','com.android.vending', 'jp.konami.pesam', 'immersive-tip',
                      'com.android.launcher3', 'com.google.android.apps.nexuslauncher',
                      'com.android.permissioncontroller', 'com.google.android.permissioncontroller'}
           def launch_game():
@@ -429,6 +479,8 @@ jobs:
           def dispatch(req):
               action = req['command']
               op = action.get('op')
+              if op=='files':
+                  return match_files()
               if op=='game':
                   if not launch_game():return {'state':'Launcher unavailable'}
                   op='screen'
@@ -440,13 +492,19 @@ jobs:
                   return {'state':'Unsupported action'}
               pkg, activity = top()
               if op == 'status':
-                  return {'state':'Ready', 'package':pkg, **health(), **installation()}
+                  return {'state':'Ready', 'package':pkg, **health(), **installation(), **diagnostic()}
               if pkg not in allowed:
                   return {'state':'Outside test apps', 'package':pkg}
+              if pkg in ('game-view','game-error') and op!='screen':
+                  return {'state':'Read only'}
               if pkg=='com.android.vending' and op not in ('screen','back'):
                   return {'state':'Store is view only'}
               if pkg=='immersive-tip' and op not in ('screen','tap'):
                   return {'state':'Only dismiss the Android full screen tip'}
+              if pkg=='immersive-tip' and op=='tap':
+                  xy=action.get('xy',[])
+                  if len(xy)!=2 or not (775<=xy[0]<=870 and 326<=xy[1]<=384):
+                      return {'state':'Select Got it on the Android tutorial only'}
               if op != 'screen':
                   if action.get('package') != pkg or action.get('activity') != activity:
                       return {'state':'Screen changed. Capture again.'}
