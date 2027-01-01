@@ -56,8 +56,7 @@ class BotEngineService : Service() {
     private var heldButton: BotAction? = null
     private var keyRelease: ScheduledFuture<*>? = null
     private val actionWindow = BotActionWindow()
-    private var lastPlayFrame = 0
-    private var lastPlayAt: Long? = null
+    private val playTimeline = BotInputTimeline()
     private var nextPlaySample = 0L
     private var detailedMemory = false
     private var skipPitch = false
@@ -828,27 +827,26 @@ class BotEngineService : Service() {
     private fun play() {
         try {
             val readStarted = SystemClock.elapsedRealtime()
-            val state = EngineRuntime.playState(afterFrame = lastPlayFrame)
+            val state = EngineRuntime.playState(afterFrame = playTimeline.frame)
             observeHostStall("play_state", readStarted)
             val now = SystemClock.elapsedRealtime()
-            if (state?.defendingFreeKick == true) {
-                // A held open-play input otherwise carries into the engine's
-                // free-kick controller, which can act on a different player.
-                if (heldButton != null) releaseButton()
-                setStick(BotStick())
-                controlTracker.reset()
+            val event = playTimeline.observe(state, now)
+            if (event == BotInputTimeline.Event.RESET) {
+                resetTactics()
                 return
             }
-            if (state == null || state.frame == lastPlayFrame) {
-                if (lastPlayAt?.let { now - it >= 250 } != false) setStick(BotStick())
+            if (state == null || event != BotInputTimeline.Event.PLAY) {
+                if (event == BotInputTimeline.Event.RELEASE) {
+                    if (heldButton != null) releaseButton()
+                    setStick(BotStick())
+                    controlTracker.reset()
+                }
                 if (now >= nextPlaySample) {
                     nextPlaySample = now + 3000
                     EngineRuntime.journal("BOT_PLAY_WAIT state=no_new_readable_frame")
                 }
                 return
             }
-            lastPlayFrame = state.frame
-            lastPlayAt = now
             val afterGoal = celebration.observingGoal(state)
             if (afterGoal != waitingAfterGoal) {
                 waitingAfterGoal = afterGoal
@@ -936,11 +934,16 @@ class BotEngineService : Service() {
     private fun stopPlaying() {
         playTask?.cancel(false)
         playTask = null
+        playTimeline.clear()
+        resetTactics()
+    }
+
+    private fun resetTactics() {
         celebration.reset()
         controlTracker.reset()
+        brain.resetDirection()
+        actionWindow.reset()
         waitingAfterGoal = false
-        lastPlayFrame = 0
-        lastPlayAt = null
         runCatching { releaseButton() }
         runCatching { setStick(BotStick()) }
     }

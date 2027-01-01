@@ -7,6 +7,13 @@ import org.junit.Test
  * local test samples. No account, room, or native game session is started.
  */
 class MatchProgressionTest {
+    @Test fun onDeviceControlChecksAreRepeatableWithoutStartingAnEngine() {
+        val first = BotControlCheck.run()
+        assertEquals(4, first.map { it.title }.toSet().size)
+        assertTrue(first.toString(), first.all { it.passed })
+        assertEquals(first, BotControlCheck.run())
+    }
+
     private fun match(frame: Int, home: Boolean) = LongArray(35).apply {
         this[2] = 4
         this[3] = 4
@@ -53,6 +60,55 @@ class MatchProgressionTest {
             }
         }
         return checkNotNull(BotPlayState.decode(data))
+    }
+
+    @Test fun noInputIsRepeatedOnAStallOrOnTheFirstFrameAfterARewind() {
+        val timeline = BotInputTimeline()
+        val shot = attack(450, 0, 1, 39_000)
+        assertEquals(BotInputTimeline.Event.PLAY, timeline.observe(shot, 0))
+        assertEquals(BotInputTimeline.Event.WAIT, timeline.observe(null, 200))
+        assertEquals(BotInputTimeline.Event.WAIT, timeline.observe(shot, 249))
+        assertEquals(BotInputTimeline.Event.RELEASE, timeline.observe(shot, 250))
+        assertEquals(BotInputTimeline.Event.RELEASE, timeline.observe(null, 601))
+        assertEquals(450, timeline.frame)
+        assertEquals(BotInputTimeline.Event.PLAY, timeline.observe(shot.copy(frame = 451), 700))
+        val second = attack(2, 0, -1, 39_000)
+        assertEquals(BotInputTimeline.Event.RESET, timeline.observe(second, 900))
+        assertEquals(BotInputTimeline.Event.WAIT, timeline.observe(second, 1000))
+        assertEquals(BotInputTimeline.Event.PLAY, timeline.observe(second.copy(frame = 3), 1100))
+    }
+
+    @Test fun missingStartAndInvalidClockReleaseInputBeforeMoreTacticalDecisions() {
+        val timeline = BotInputTimeline()
+        assertEquals(BotInputTimeline.Event.WAIT, timeline.observe(null, 25))
+        assertEquals(BotInputTimeline.Event.RELEASE, timeline.observe(null, 275))
+        val frame = attack(9, 1, -1, 39_000)
+        assertEquals(BotInputTimeline.Event.PLAY, timeline.observe(frame, 300))
+        assertEquals(BotInputTimeline.Event.RESET, timeline.observe(frame, 299))
+        assertEquals(0, timeline.frame)
+        assertEquals(BotInputTimeline.Event.RESET, timeline.observe(null, -1))
+        assertEquals(BotInputTimeline.Event.PLAY, timeline.observe(frame, 314))
+        timeline.clear()
+        assertEquals(0, timeline.frame)
+        assertEquals(BotInputTimeline.Event.PLAY, timeline.observe(attack(1, 0, 1, 9_000), 0))
+    }
+
+    @Test fun aFreeKickOrSideChangeCannotCarryButtonsOverToAnotherPlayer() {
+        val timeline = BotInputTimeline()
+        val frame = attack(321, 1, -1, 38_000)
+        assertEquals(BotInputTimeline.Event.PLAY, timeline.observe(frame, 100))
+        assertEquals(BotInputTimeline.Event.RESET, timeline.observe(frame.copy(defendingFreeKick = true), 110))
+        assertEquals(BotInputTimeline.Event.WAIT, timeline.observe(frame, 190))
+        assertEquals(BotInputTimeline.Event.PLAY, timeline.observe(frame.copy(frame = 322), 220))
+        val other = attack(322, 0, 1, 37_000)
+        assertEquals(BotInputTimeline.Event.RESET, timeline.observe(other, 260))
+        assertEquals(BotInputTimeline.Event.WAIT, timeline.observe(other, 270))
+        assertEquals(BotInputTimeline.Event.PLAY, timeline.observe(other.copy(frame = 323), 290))
+        val buttons = BotActionWindow()
+        buttons.sent(295, BotAction.SHOOT, other.selected)
+        assertFalse(buttons.available(299, BotAction.SHOOT, other))
+        buttons.reset()
+        assertTrue(buttons.available(300, BotAction.SHOOT, other))
     }
 
     @Test fun hostAndGuestChangeEndsAndStopAtTheFinalResult() {

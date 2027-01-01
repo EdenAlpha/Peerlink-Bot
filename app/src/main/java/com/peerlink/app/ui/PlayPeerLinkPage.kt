@@ -46,6 +46,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.peerlink.app.bot.MatchPower
 import com.peerlink.app.BuildConfig
 import com.peerlink.app.bot.BotBuildCheck
+import com.peerlink.app.bot.BotControlCheck
 import com.peerlink.app.bot.BotPacketCounts
 import com.peerlink.app.godmode.BotRoomProtection
 import com.peerlink.app.play.PlayRoomController
@@ -113,6 +114,7 @@ internal fun PlayPeerLinkContent(
     val useRoomDisplay = (room as? RoomState.Ready)?.canUseRoomDisplay(primeActive) == true
     val launchActivity = LocalActivity.current ?: (ctx as? Activity)
     var openingGame by remember(roomNumber) { mutableStateOf(false) }
+    var controlChecks by remember(data.localOnly) { mutableStateOf<List<BotControlCheck.Result>?>(null) }
     val scope = rememberCoroutineScope()
     val copyRoom = { number: String ->
         PlayRoomController.copyNumber(ctx, number)
@@ -178,7 +180,7 @@ internal fun PlayPeerLinkContent(
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (data.localOnly) {
                         Text("Check your game files", color = PL.ink, fontWeight = FontWeight.SemiBold, fontSize = 19.sp)
-                        Text("Compare this installation and your saved match files. No login, account transfer or download.",
+                        Text("Check the installer, match files the game makes available and your previous import. Your game data stays on this phone.",
                             color = PL.inkSoft, fontSize = 14.sp, lineHeight = 20.sp)
                         data.matchFilesStatus?.takeIf { data.localResult == null }?.let {
                             Text(it, color = PL.muted, fontSize = 13.sp)
@@ -193,7 +195,18 @@ internal fun PlayPeerLinkContent(
                             Modifier.testTag("bot-check-install"), enabled = data.busy == null) {
                             BotDataSelection.checkBuild(ctx)
                         }
-                        Text("Keep your previous 2 GB import. You don’t need to download it again for this check.",
+                        data.fileReport?.let { report ->
+                            MatchSecondaryButton("Copy file report", Icons.Rounded.ContentCopy,
+                                enabled = data.busy == null, modifier = Modifier.testTag("bot-copy-file-report")) {
+                                val clip = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                clip.setPrimaryClip(android.content.ClipData.newPlainText("PeerLink game files", report))
+                                if (Build.VERSION.SDK_INT < 33)
+                                    Toast.makeText(ctx, "File report copied", Toast.LENGTH_SHORT).show()
+                            }
+                            Text("The report includes the game version, file sizes and checksums. It excludes account and device IDs.",
+                                color = PL.muted, fontSize = 13.sp, lineHeight = 18.sp)
+                        }
+                        Text("Keep your previous 2 GB import. This check leaves it unchanged.",
                             color = PL.muted, fontSize = 13.sp, lineHeight = 18.sp)
                         if (BuildConfig.UPDATED_ENGINE_ROOM_LAB) {
                             MatchSecondaryButton("Import existing match files", Icons.Rounded.FolderOpen,
@@ -205,6 +218,28 @@ internal fun PlayPeerLinkContent(
                     } else {
                         MatchPrimaryButton("Check again", Icons.Rounded.Refresh, enabled = data.busy == null) {
                             BotDataSelection.retryLoad(ctx)
+                        }
+                    }
+                    if (data.localOnly && BuildConfig.UPDATED_ENGINE_ROOM_LAB) {
+                        Text("Bot controls", color = PL.ink, fontWeight = FontWeight.SemiBold, fontSize = 19.sp)
+                        Text("Check the bot’s decisions on both sides using sample plays. This runs offline and leaves your account untouched.",
+                            color = PL.inkSoft, fontSize = 14.sp, lineHeight = 20.sp)
+                        MatchSecondaryButton("Test bot controls", Icons.Rounded.SportsEsports,
+                            enabled = data.busy == null, modifier = Modifier.testTag("bot-test-controls")) {
+                            controlChecks = BotControlCheck.run()
+                        }
+                        controlChecks?.let { checks ->
+                            val passed = checks.count { it.passed }
+                            Text("$passed of ${checks.size} offline checks passed",
+                                modifier = Modifier.testTag("bot-control-result").semantics { liveRegion = LiveRegionMode.Polite },
+                                color = if (passed == checks.size) PL.green else PL.red, fontWeight = FontWeight.SemiBold)
+                            checks.forEach { check ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(check.title, Modifier.weight(1f), fontSize = 14.sp, color = PL.inkSoft)
+                                    Text(if (check.passed) "Passed" else "Failed", fontSize = 14.sp,
+                                        color = if (check.passed) PL.green else PL.red)
+                                }
+                            }
                         }
                     }
                     TextButton(onClick = onExportLogs, enabled = data.busy == null) { Text("Export diagnostics") }

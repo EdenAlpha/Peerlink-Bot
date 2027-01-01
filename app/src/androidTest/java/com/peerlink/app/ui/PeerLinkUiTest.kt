@@ -225,6 +225,51 @@ class PeerLinkUiTest {
         screenshot("bot-1121-compatibility")
     }
 
+    @Test fun controlChecksExerciseBothSidesWithoutGuestOrRoomAccess() {
+        org.junit.Assume.assumeTrue(com.peerlink.app.BuildConfig.UPDATED_ENGINE_ROOM_LAB)
+        val before = PlayRoomController.state.value
+        compose.setContent {
+            PeerLinkTheme {
+                PlayPeerLinkContent(context, RoomState.Idle, primeReady = false, primeActive = false,
+                    botSession = false, traffic = BotPacketCounts(), onExportLogs = {},
+                    data = BotDataState(localOnly = true),
+                    onCreateRoom = { error("Offline checks must never request a room") })
+            }
+        }
+        compose.onNodeWithTag("bot-control-result").assertDoesNotExist()
+        compose.onNodeWithTag("bot-test-controls").performScrollTo().performClick()
+        compose.onNodeWithTag("bot-control-result").performScrollTo().assertTextEquals("4 of 4 offline checks passed")
+        compose.onNodeWithText("Stalled frames and free kicks").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("bot-room-code").assertDoesNotExist()
+        assertEquals(before, PlayRoomController.state.value)
+        screenshot("bot-offline-control-checks")
+    }
+
+    @Test fun fileReportShowsOnlyAfterTheInstalledGameScanAndDoesNotStartARoom() {
+        val app = com.peerlink.app.bot.EngineBridge.installedGame(context)
+        org.junit.Assume.assumeTrue("Requires eFootball 11.2.1",
+            app != null && com.peerlink.app.bot.BotBuildCheck.supportsFiles(app.versionName, app.versionCode))
+        val before = PlayRoomController.state.value
+        show()
+        compose.onNodeWithText("Play PeerLink", useUnmergedTree = true).performClick()
+        compose.waitUntil(30_000) { BotDataSelection.state.value.localOnly && BotDataSelection.state.value.busy == null }
+        compose.onNodeWithTag("bot-check-install").performScrollTo().performClick()
+        compose.waitUntil(420_000) {
+            val data = BotDataSelection.state.value
+            data.busy == null && (data.fileReport != null || data.error != null)
+        }
+        val result = BotDataSelection.state.value
+        assertTrue(result.error ?: "No file report", result.fileReport != null)
+        assertTrue(result.localResult.orEmpty().contains("49 installed files"))
+        assertTrue(result.localResult.orEmpty().contains("previous import"))
+        assertEquals(30, result.fileReport.orEmpty().lineSequence().count { it.startsWith("pc") })
+        compose.onNodeWithTag("bot-copy-file-report").performScrollTo().assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithTag("bot-create-room").assertDoesNotExist()
+        compose.onNodeWithTag("bot-room-code").assertDoesNotExist()
+        assertEquals(before, PlayRoomController.state.value)
+        screenshot("bot-1121-file-report")
+    }
+
     @Test fun roomButtonsRequestTheRightModeAndRespectDataVerification() {
         val primeActive = androidx.compose.runtime.mutableStateOf(false)
         val data = androidx.compose.runtime.mutableStateOf(BotDataState())

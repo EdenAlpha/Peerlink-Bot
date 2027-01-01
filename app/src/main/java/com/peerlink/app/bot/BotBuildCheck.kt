@@ -7,12 +7,12 @@ internal object BotBuildCheck {
     const val VERSION = GameDatabaseSchema.CURRENT_VERSION
     const val CODE = GameDatabaseSchema.CURRENT_CODE
     const val MANIFEST = "game-host/installed-$VERSION.tsv"
-    const val ROOM_STATUS = "eFootball $VERSION detected. This build can’t sign in the bot’s guest account " +
-        "for this version, so it can’t create a room."
+    const val ROOM_STATUS = "eFootball $VERSION · patch ${BotLoginConfiguration.PATCH}. " +
+        "PeerLink has no guest account sign-in for this patch, so it can’t create a room."
     const val ENGINE_SHA256 = "459e964cdb4844f3817958409e942837a15f817d251295aa06aed398566c93a3"
 
     fun supportsFiles(versionName: String?, versionCode: Long) =
-        versionName == VERSION && versionCode == CODE
+        BotLoginConfiguration.release(versionName, versionCode) == BotLoginConfiguration.current
 
     /** Returns only a UI choice. A successful file check never enables an online room. */
     fun showFileCheck(versionName: String?, versionCode: Long, lab: Boolean,

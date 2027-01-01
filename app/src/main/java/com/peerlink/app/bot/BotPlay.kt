@@ -235,6 +235,12 @@ internal class BotActionWindow {
     private var previous: BotAction? = null
     private var player = -1
 
+    fun reset() {
+        until = 0L
+        previous = null
+        player = -1
+    }
+
     fun available(now: Long, action: BotAction, control: BotPlayState): Boolean {
         if (action == BotAction.SWITCH && previous == action && player == control.selected)
             return now >= until + 1000

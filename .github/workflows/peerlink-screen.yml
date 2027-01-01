@@ -1,699 +1,119 @@
-name: PeerLink interactive Android test phone
+name: PeerLink Android 11.2.1 compatibility checks
 on:
   push:
     branches: ["peerlink-ui-4bbdcfeed199"]
 permissions:
-  contents: write
+  contents: read
 jobs:
-  play:
-    if: github.event.before == '6e490bd13087d117da1f4eeda7ea59e25eeaaef3' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 150
+  test:
+    if: github.event.before == 'f15523349bfd1ebfd1448155a7cdb81b9724be37' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
     steps:
-      - name: Boot the project ARM64 test phone with Google Play
-        timeout-minutes: 12
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Prepare the Android toolchain and disposable test signing
+        shell: bash
+        run: |
+          set -eu
+          set +o pipefail
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdk" --licenses > /dev/null
+          "$sdk" 'platforms;android-36' 'build-tools;35.0.0' 'ndk;27.0.12077973' 'cmake;3.22.1' 'emulator' 'platform-tools' 'system-images;android-30;google_apis;x86_64'
+          mkdir -p "$HOME/.android"
+          keytool -genkeypair -keystore "$HOME/.android/peerlink-engine-test.keystore" \
+            -storepass android -keypass android -alias AndroidDebugKey \
+            -dname 'CN=Android Debug,O=Android,C=US' -keyalg RSA -keysize 2048 -validity 2
+      - name: Build the PeerLink test APK and device checks
+        run: ./gradlew -PengineHostTestBuild=true :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon
+      - name: Check the pinned installation files without running the game
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq kmod
-          uname -r
-          if ! sudo modprobe binder_linux devices="binder,hwbinder,vndbinder"; then
-            modules_package="linux-modules-extra-$(uname -r)"
-            if apt-cache show "$modules_package" >/dev/null 2>&1; then
-              sudo apt-get install -y -qq "$modules_package"
-            fi
-            if ! sudo modprobe binder_linux devices="binder,hwbinder,vndbinder"; then
-              ls -ld /lib/modules/"$(uname -r)" /lib/modules/"$(uname -r)"/build || true
-              if [ -f "/boot/config-$(uname -r)" ]; then
-                sed -n '/ANDROID_BINDER/p' "/boot/config-$(uname -r)"
-              fi
-              exit 1
-            fi
-          fi
-          sudo mkdir -p /dev/binderfs
-          if ! mountpoint -q /dev/binderfs; then
-            sudo mount -t binder binder /dev/binderfs
-          fi
-          umask 077
-          sudo apt-get install -qq -y adb python3-venv python3-evdev default-jre-headless unzip tesseract-ocr > "$RUNNER_TEMP/setup.log"
-          curl -fsSL --retry 2 https://dl.google.com/android/repository/build-tools_r35_linux.zip -o "$RUNNER_TEMP/bt.zip"
-          unzip -p "$RUNNER_TEMP/bt.zip" '*/lib/apksigner.jar' > "$RUNNER_TEMP/apksigner.jar"
-          echo "00ef9948f843fe395d2440ae3ef41405b8040a6d5d46493bd1902ac0ee6deae7  $RUNNER_TEMP/apksigner.jar" | sha256sum -c -
-          test -c /dev/uinput || sudo modprobe uinput
-          touch_dir=/tmp/peerlink-current-update/touch
-          mkdir -p "$touch_dir"
-          cat > "$touch_dir/input.py" <<'VTOUCH'
-          from contextlib import closing
-          from pathlib import Path
-          import select
-          import time
-
-          from evdev import AbsInfo, InputDevice, UInput, ecodes as e
-
-          def axis(maximum):
-              return AbsInfo(0, 0, maximum, 0, 0, 0)
-
-          events = {
-              e.EV_KEY: [e.BTN_TOUCH],
-              e.EV_ABS: [
-                  (e.ABS_X, axis(719)),
-                  (e.ABS_Y, axis(1279)),
-                  (e.ABS_MT_SLOT, axis(9)),
-                  (e.ABS_MT_TRACKING_ID, axis(65535)),
-                  (e.ABS_MT_POSITION_X, axis(719)),
-                  (e.ABS_MT_POSITION_Y, axis(1279)),
-                  (e.ABS_MT_TOUCH_MAJOR, axis(127)),
-              ],
-          }
-
-          with UInput(events, name="PeerLink Lab Virtual Touchscreen", bustype=e.BUS_VIRTUAL,
-                      input_props=[e.INPUT_PROP_DIRECT]) as screen:
-              with closing(InputDevice(screen.device.path)) as observer:
-                  screen.write(e.EV_KEY, e.BTN_TOUCH, 1)
-                  screen.write(e.EV_ABS, e.ABS_X, 200)
-                  screen.write(e.EV_ABS, e.ABS_Y, 220)
-                  for slot, x in ((0, 200), (1, 480)):
-                      screen.write(e.EV_ABS, e.ABS_MT_SLOT, slot)
-                      screen.write(e.EV_ABS, e.ABS_MT_TRACKING_ID, 100 + slot)
-                      screen.write(e.EV_ABS, e.ABS_MT_POSITION_X, x)
-                      screen.write(e.EV_ABS, e.ABS_MT_POSITION_Y, 220)
-                      screen.write(e.EV_ABS, e.ABS_MT_TOUCH_MAJOR, 6)
-                  screen.syn()
-                  ready, _, _ = select.select([observer.fd], [], [], 3)
-                  assert ready
-                  identifiers = {ev.value for ev in observer.read()
-                                 if ev.type == e.EV_ABS and ev.code == e.ABS_MT_TRACKING_ID}
-                  assert {100, 101} <= identifiers, identifiers
-                  for slot in range(2):
-                      screen.write(e.EV_ABS, e.ABS_MT_SLOT, slot)
-                      screen.write(e.EV_ABS, e.ABS_MT_TRACKING_ID, -1)
-                  screen.write(e.EV_KEY, e.BTN_TOUCH, 0)
-                  screen.syn()
-
-              Path("/tmp/peerlink-current-update/touch/event-path").write_text(screen.device.path + "\n")
-              print("The Linux touchscreen delivered two distinct contacts in one input frame.", flush=True)
-              test=Path("/tmp/peerlink-current-update/touch/both")
-              while True:
-                  if test.exists():
-                      test.unlink()
-                      screen.write(e.EV_KEY, e.BTN_TOUCH, 1)
-                      for slot,x in ((0,200),(1,480)):
-                          screen.write(e.EV_ABS,e.ABS_MT_SLOT,slot)
-                          screen.write(e.EV_ABS,e.ABS_MT_TRACKING_ID,200+slot)
-                          screen.write(e.EV_ABS,e.ABS_MT_POSITION_X,x)
-                          screen.write(e.EV_ABS,e.ABS_MT_POSITION_Y,450)
-                          screen.write(e.EV_ABS,e.ABS_MT_TOUCH_MAJOR,6)
-                      screen.syn()
-                      time.sleep(0.4)
-                      for slot in (0,1):
-                          screen.write(e.EV_ABS,e.ABS_MT_SLOT,slot)
-                          screen.write(e.EV_ABS,e.ABS_MT_TRACKING_ID,-1)
-                      screen.write(e.EV_KEY,e.BTN_TOUCH,0)
-                      screen.syn()
-                  time.sleep(0.1)
-          VTOUCH
-          nohup sudo /usr/bin/python3 "$touch_dir/input.py" >"$touch_dir/input.log" 2>&1 </dev/null &
-          for i in $(seq 1 15); do if sudo test -s "$touch_dir/event-path"; then break; fi; sleep 1; done
-          cat "$touch_dir/input.log"
-          event=$(sudo cat "$touch_dir/event-path")
-          [[ "$event" =~ ^/dev/input/event[0-9]+$ ]] && test -c "$event" || exit 1
-          cat > "$touch_dir/panel.xml" <<'XML'
-          <permissions><feature name="android.hardware.touchscreen.multitouch" /></permissions>
-          XML
-          chmod 644 "$touch_dir/panel.xml"
-          image='edwardzhouquan/redroid-mindthegapps-arm64@sha256:119cec40899eca55794964a0a9813663b97e5a64202e3fc53e939713ecdce98a'
-          sudo docker run -d --name play-arm --privileged --device "$event:$event" \
-            -v "$touch_dir/panel.xml:/vendor/etc/permissions/peerlink-lab-touch.xml:ro" -p 127.0.0.1:15557:5555 "$image" \
-            androidboot.redroid_width=720 androidboot.redroid_height=1280 \
-            androidboot.redroid_dpi=280 androidboot.use_memfd=true >/dev/null
-          for i in $(seq 1 70); do
-            state=$(sudo docker exec play-arm getprop sys.boot_completed 2>/dev/null | tr -d '\r') || state=
-            [[ "$state" == 1 ]] && break
-            sleep 3
+          cd "$RUNNER_TEMP"
+          mkdir -m 700 game1121
+          cd game1121
+          # This is the installation set, including both initial Play asset packs.
+          # All six APK signatures were checked before pinning this complete archive.
+          curl --proto '=https' --proto-redir '=https' --silent --show-error --fail --location \
+            --retry 2 --max-time 360 -o game.xapk \
+            'https://dl.niceapk.com/efootball/11.2.1/efootball-11.2.1-arm64-v8a.xapk'
+          echo 'bb27ba421d8827d84d6c28072e47c8626eac6eeb5293ccc6fcafd759a4d0a80a  game.xapk' | sha256sum --check -
+          files=(jp.konami.pesam.apk config.arm64_v8a.apk config.en.apk config.xxhdpi.apk pad_it_0.apk pad_it_1.apk)
+          unzip -q game.xapk "${files[@]}"
+          for apk in "${files[@]}"; do
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" > certificate
+            grep -Fx 'Signer #1 certificate SHA-256 digest: d29e0251ecf7e15e06ad1874ee1c08213dfef3d4bce03032b181667f7389c4d2' certificate
           done
-          [[ "$state" == 1 ]]
-          adb connect 127.0.0.1:15557
-          adb -s 127.0.0.1:15557 wait-for-device
-          evname=$(basename "$event")
-          read -r major minor < <(stat -c '%t %T' "$event")
-          sudo docker exec play-arm sh -c '
-            set -eu
-            mkdir -p /dev/input
-            dst="/dev/input/$1"
-            if test ! -c "$dst"; then
-              temp="/dev/.lab-$1"
-              mknod "$temp" c "$2" "$3"
-              chown root:input "$temp"
-              chmod 0660 "$temp"
-              ln "$temp" "$dst"
-              rm -f "$temp"
-              restorecon "$dst" 2>/dev/null || true
-            fi
-          ' sh "$evname" "$((16#$major))" "$((16#$minor))"
-          sudo docker exec play-arm getevent -lp "$event" > "$RUNNER_TEMP/panel.txt"
-          grep -E 'ABS_MT_(POSITION|SLOT|TRACKING)' "$RUNNER_TEMP/panel.txt"
-          sleep 2
-          adb shell dumpsys input > "$RUNNER_TEMP/panel-info.txt"
-          grep -i -m2 'PeerLink Lab Virtual Touchscreen' "$RUNNER_TEMP/panel-info.txt"
-          adb shell pm has-feature android.hardware.touchscreen.multitouch | grep -q 'true'
-          adb shell input keyevent KEYCODE_HOME
-          sleep 1
-          timeout 6 sudo docker exec play-arm getevent -lt "$event" > "$RUNNER_TEMP/panel-motion.txt" &
-          watcher=$!
-          sleep 1
-          touch "$touch_dir/both"
-          wait "$watcher" || true
-          sed -n '1,/SYN_REPORT/p' "$RUNNER_TEMP/panel-motion.txt" | grep 'ABS_MT_TRACKING_ID' > "$RUNNER_TEMP/both.txt"
-          test "$(wc -l < "$RUNNER_TEMP/both.txt")" -eq 2
-          echo 'Two contacts confirmed in a single Android input report'
-          adb shell pm list features | grep -E 'android.hardware.(bluetooth|touchscreen|screen.landscape|wifi)' || true
-          adb shell getprop ro.build.version.release
-          adb shell getprop ro.product.cpu.abilist
-          adb shell df -h /data
-          adb shell getprop ro.opengles.version
-          adb shell pm list features | grep -Ei 'glEsVersion|vulkan.version|touchscreen|gamepad' || true
-          accounts=$(adb shell dumpsys account)
-          grep -Eq '^[[:space:]]*Accounts: 0[[:space:]]*$' <<< "$accounts"
-          if grep -Eq '^[[:space:]]*Accounts: [1-9]' <<< "$accounts"; then exit 1; fi
-          unset accounts
-          adb shell settings put secure backup_enabled 0
-          adb shell settings put secure backup_auto_restore 0
-          adb shell settings put system screen_off_timeout 9000000
-          adb shell settings put secure show_ime_with_hard_keyboard 1
-          # Android's full-screen tutorial is informational and blocks the first game view.
-          adb shell settings put secure immersive_mode_confirmations confirmed
-          adb shell wm density 280
-          adb shell input keyevent KEYCODE_WAKEUP
-          adb shell wm dismiss-keyguard
-          adb shell am start -W -a android.intent.action.VIEW -d 'market://details?id=jp.konami.pesam' -p com.android.vending
-
-      - name: Start the paired test screen
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Test file checks, guest setup, room states and offline controls on Android 11
+        shell: bash
         run: |
           set -euo pipefail
-          umask 077
-          cd "$RUNNER_TEMP"
-          python3 -m venv ui
-          cat > deps.txt <<'DEPS'
-          pillow==13.0.0 --hash=sha256:8bf295fe459343bc6093c8e5e0df60bfa189e0fcb775a22e2c2488fdeccc6c0d
-          pycryptodome==3.23.0 --hash=sha256:67bd81fcbe34f43ad9422ee8fd4843c8e7198dd88dd3d40e6de42ee65fbe1490
-          DEPS
-          env -u GH_TOKEN ui/bin/pip -q install --only-binary=:all: --require-hashes -r deps.txt
-          cat > controller.pub <<'KEY'
-          -----BEGIN PUBLIC KEY-----
-          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAvfoXTuDfE5z6kEEjALbH
-          Ahu+fPNQyFLAIA+nrLzge7zfwqR8bnhcGQujLj9F9iVVZMrxomjX968mI3VTzLCT
-          OWVpJDl5OIUg2aXNSfgy3yOfdImATurUkWDu+U9d0U5Qd9OYrsHqRlxGUOQIkNcg
-          MM3KzXd4HmiG3Fx8MF+R3Mw4BuAmsyfOtsX83g0kFkLuwKIPhKBP71GVDdYJZomp
-          vQU7HF4MPySXwl0yfAPpdZ/aJ4xb/vVtoezN7/6jNKKc+L2kuSR3mfpCX48A02qq
-          beaaWWPpfk0C0qFqWRDeAANcN7D6V2nliMRzrCPr8Vh94TWQs48PerTaxthC8HCf
-          6ouwHb6hlz3TYrKP/PbJvJAQOTjfFxm/m0NkUwhSBiDWgvnfuuHMpzWKTRui5Ani
-          Bbf8Hz16d18iCk07cuuEISrIYWHiLhrvtC9zA2OHV2Cda3p/641PU6D8TMYvkTis
-          dNHAgwjknV94iKgB5f1xcDvfq0hK7Vc+mBg6tzwVwHnLAgMBAAE=
-          -----END PUBLIC KEY-----
-          KEY
-          cat > phone_link.py <<'QUEUE'
-          """Signed, encrypted commands for the owner's temporary Android test phone.
-
-          Only public keys and encrypted envelopes enter the public repository. Inspect
-          each screenshot before deciding the next UI action. No game states are forged.
-          """
-          import base64
-          import hashlib
-          import json
-          import subprocess
-          from Crypto.Cipher import AES, PKCS1_OAEP
-          from Crypto.Hash import SHA256
-          from Crypto.PublicKey import RSA
-          from Crypto.Random import get_random_bytes
-          from Crypto.Signature import pss
-
-          AAD = b'peerlink-owner-phone-lab-v1'
-
-
-          def branches(run_id):
-              return f'phone-requests-{run_id}', f'phone-responses-{run_id}'
-
-
-          def canonical(value):
-              return json.dumps(value, sort_keys=True, separators=(',', ':')).encode()
-
-
-          def encode(value):
-              return base64.b64encode(value).decode()
-
-
-          def decode(value):
-              return base64.b64decode(value, validate=True)
-
-
-          def seal(payload, recipient, signer):
-              key = get_random_bytes(32)
-              cipher = AES.new(key, AES.MODE_GCM, nonce=get_random_bytes(12))
-              cipher.update(AAD)
-              ciphertext, tag = cipher.encrypt_and_digest(canonical(payload))
-              result = {'v': 1, 'key': encode(PKCS1_OAEP.new(recipient, hashAlgo=SHA256).encrypt(key)),
-                        'nonce': encode(cipher.nonce), 'ciphertext': encode(ciphertext), 'tag': encode(tag)}
-              result['signature'] = encode(pss.new(signer).sign(SHA256.new(canonical(result))))
-              return result
-
-
-          def unseal(envelope, recipient, sender):
-              value = dict(envelope)
-              signature = decode(value.pop('signature'))
-              if value.get('v') != 1:
-                  raise ValueError('Unknown protocol version')
-              pss.new(sender).verify(SHA256.new(canonical(value)), signature)
-              key = PKCS1_OAEP.new(recipient, hashAlgo=SHA256).decrypt(decode(value['key']))
-              cipher = AES.new(key, AES.MODE_GCM, nonce=decode(value['nonce']))
-              cipher.update(AAD)
-              return json.loads(cipher.decrypt_and_verify(decode(value['ciphertext']), decode(value['tag'])))
-
-
-          def api(path, payload=None, optional=False):
-              command = ['gh', 'api', path]
-              if payload is not None:
-                  command += ['--method', 'POST', '--input', '-']
-              result = subprocess.run(command, input=None if payload is None else canonical(payload),
-                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=40)
-              if result.returncode:
-                  if optional and b'404' in result.stderr:
-                      return None
-                  raise RuntimeError('GitHub lab transport request failed')
-              return json.loads(result.stdout)
-
-
-          def read_file(repository, branch, path):
-              data = api(f'repos/{repository}/contents/{path}?ref={branch}', optional=True)
-              if data is None:
-                  return None
-              if data.get('encoding') != 'base64':
-                  data = api(f'repos/{repository}/git/blobs/{data["sha"]}')
-              return base64.b64decode(data['content'])
-
-
-          def put_file(repository, branch, path, data):
-              old = api(f'repos/{repository}/contents/{path}?ref={branch}', optional=True)
-              value = {'branch': branch, 'message': f'Update temporary phone lab {path}', 'content': encode(data)}
-              if old is not None:
-                  value['sha'] = old['sha']
-              result = subprocess.run(['gh', 'api', f'repos/{repository}/contents/{path}', '--method', 'PUT', '--input', '-'],
-                                      input=canonical(value), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=40)
-              if result.returncode:
-                  raise RuntimeError('GitHub lab transport update failed')
-
-
-          def ensure_branch(repository, name):
-              if api(f'repos/{repository}/git/ref/heads/{name}', optional=True) is None:
-                  branch = api(f'repos/{repository}')['default_branch']
-                  head = api(f'repos/{repository}/git/ref/heads/{branch}')['object']['sha']
-                  api(f'repos/{repository}/git/refs', {'ref': 'refs/heads/' + name, 'sha': head})
-          QUEUE
-          cat > display.py <<'PHONE'
-          from pathlib import Path
-          import os, subprocess, re, json, time, io, shlex
-          from hashlib import sha256
-          from PIL import Image
-          from phone_link import (RSA, canonical, put_file, read_file, seal, unseal, branches, ensure_branch, encode)
-          repo = os.environ['GITHUB_REPOSITORY']
-          run = os.environ['GITHUB_RUN_ID']
-          def adb(*args, timeout=14, stdin=None):
-              result = subprocess.run(['/usr/bin/adb',*args], input=stdin, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                      env={k:v for k,v in os.environ.items() if k not in ('GH_TOKEN','GITHUB_TOKEN')},
-                                      timeout=timeout,check=True)
-              return result.stdout
-          def health():
-              try: dev=adb('get-state',timeout=4).strip()==b'device'
-              except subprocess.SubprocessError: dev=False
-              try: ready=dev and adb('shell','getprop','sys.boot_completed',timeout=5).strip()==b'1'
-              except subprocess.SubprocessError: ready=False
-              return {'connected':dev,'booted':ready}
-          def certs():
-              import tempfile
-              results={}
-              with tempfile.TemporaryDirectory() as tmp:
-                  for app in ('com.android.vending','com.google.android.gms'):
-                      paths=adb('shell','pm','path',app).decode().strip().splitlines()
-                      if not paths or not paths[0].startswith('package:'):continue
-                      base=paths[0].split(':',1)[1].strip()
-                      dest=os.path.join(tmp,app+'.apk')
-                      adb('pull',base,dest,timeout=25)
-                      def signer(*args):
-                          return subprocess.run(['/usr/bin/java','-jar',os.environ['RUNNER_TEMP']+'/apksigner.jar',*args],stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL,timeout=20,env={'PATH':'/usr/bin:/bin','HOME':tmp})
-                      verify=signer('verify','--print-certs','--min-sdk-version','34','--max-sdk-version','34',dest)
-                      signer_ids=re.findall(r'^Signer #\d+ certificate SHA-256 digest: ([0-9a-f]+)',verify.stdout.decode(errors='ignore'),re.M)
-                      previous=signer('lineage','--in',dest,'--print-certs')
-                      chain=re.findall(r'^Signer #\d+ in lineage certificate SHA-256 digest: ([0-9a-f]+)',previous.stdout.decode(errors='ignore'),re.M) if previous.returncode==0 else []
-                      google='f0fd6c5b410f25cb25c3b53346c8972fae30f8ee7411df910480ad6b2d60db83'
-                      trusted=verify.returncode==0 and len(signer_ids)==1 and (signer_ids==[google] or bool(chain and chain[0]==google and chain[-1]==signer_ids[0]))
-                      results[app]={'verified':verify.returncode==0,'google':trusted,'current':[v[:12] for v in signer_ids],'lineage':[v[:12] for v in chain]}
-              return results
-          def top():
-              raw = adb('shell','dumpsys','window','windows').decode(errors='ignore')
-              match = re.search(r'mCurrentFocus=Window\{[^}]*?\bu\d+\s+([a-zA-Z0-9.]+)/([a-zA-Z0-9._$]+)',raw)
-              if match: return match.groups()
-              raw = adb('shell','dumpsys','window').decode(errors='ignore')
-              match = re.search(r'mCurrentFocus=Window\{[^}]*?\bu\d+\s+([a-zA-Z0-9.]+)/([a-zA-Z0-9._$]+)',raw)
-              if match:
-                  return match.groups()
-              return game_dialog(raw)
-          def game_installation():
-              # PackageManager and the app's ordinary external storage only.
-              game=adb('shell','dumpsys','package','jp.konami.pesam').decode(errors='ignore')
-              versions=re.findall(r'\bversionName=([0-9.]+)',game)[:1]
-              codes=re.findall(r'\bversionCode=([0-9]+)',game)[:1]
-              stats={'installed':bool(versions), 'version':versions,'build':codes,
-                     'play':bool(re.search(r'\binstallerPackageName=com\.android\.vending\b',game))}
-              if not versions:return stats
-              paths=adb('shell','pm','path','jp.konami.pesam').decode().splitlines()
-              sizes=[]
-              for line in paths[:100]:
-                  if not re.fullmatch(r'package:/data/app/[-a-zA-Z0-9=~_./+]+\.apk',line):continue
-                  path=line.partition(':')[2]
-                  length=adb('shell','stat','-c','%s',path).decode().strip()
-                  if length.isdigit():sizes.append(int(length))
-              stats.update(splits=len(sizes),installedBytes=sum(sizes))
-              for tag,root in [('externalKiB','/sdcard/Android/data/jp.konami.pesam/files'),
-                               ('expansionKiB','/sdcard/Android/obb/jp.konami.pesam')]:
-                  try:
-                      size=adb('shell','du','-sk',root,timeout=28).decode().split()
-                      stats[tag]=int(size[0]) if size and size[0].isdigit() else None
-                  except subprocess.SubprocessError:stats[tag]=None
-              return stats
-
-          def game_front(raw):
-              targeted = bool(re.search(r'mFocusedApp=[^\n]*\bjp\.konami\.pesam/', raw))
-              info = adb('shell','dumpsys','activity','activities').decode(errors='ignore')
-              resumed = bool(re.search(r'(?:[Rr]esumedActivity|topResumedActivity)\s*[:=][^\n]*\bjp\.konami\.pesam/', info))
-              return targeted, resumed
-
-          def window_info(raw):
-              focus=re.search(r'mCurrentFocus=Window\{([a-fA-F0-9]+)\s+u\d+\s+([^}\n]+)\}',raw)
-              if not focus: return ('','', '')
-              token,title=focus.groups()
-              for section in re.split(r'\n\s*Window #\d+ Window\{',raw)[1:]:
-                  if not section.startswith(token+' '):continue
-                  owner=re.search(r'\bpackage=([A-Za-z0-9._]+)\b',section[:2500])
-                  if owner: return token,title,owner[1]
-              return token,title,''
-
-          def game_dialog(raw):
-              targeted, resumed=game_front(raw)
-              if not targeted and not resumed:
-                  return 'unknown',''
-              token,title,owner=window_info(raw)
-              if owner=='jp.konami.pesam':
-                  return owner,'popup-'+token
-              if title in ('ImmersiveModeConfirmation','ImmersiveModeConfirmationView') and owner in ('android','com.android.systemui',''):
-                  return 'immersive-tip','tip-'+token
-              if title.startswith(('Application Not Responding: jp.konami.pesam','Application Error: jp.konami.pesam')) and owner in ('android','com.android.systemui'):
-                  return 'game-error', 'system-'+token
-              # A read-only view for a game-owned window without an Android activity name.
-              if targeted and resumed and title.startswith(('SurfaceView[jp.konami.pesam/','jp.konami.pesam','PopupWindow:')) and not owner:
-                  return 'game-view','game-'+token
-              return 'unknown',''
-
-          def diagnostic():
-              raw=adb('shell','dumpsys','window').decode(errors='ignore')
-              targeted,resumed=game_front(raw)
-              token,title,owner=window_info(raw)
-              known=owner in ('android','com.android.systemui','jp.konami.pesam')
-              processes=adb('shell','ps','-A','-o','NAME').decode(errors='ignore').splitlines()
-              kind=next((k for k in ('ImmersiveModeConfirmation','Application Not Responding','Application Error','PopupWindow','jp.konami.pesam','SurfaceView','Splash Screen','Starting','StatusBar') if title.startswith(k)), 'other' if title else 'none')
-              return {'window':kind,'owner':owner if known else 'other' if owner else 'none',
-                      'focusedGame':targeted,'resumedGame':resumed,'runningGame':'jp.konami.pesam' in processes}
-
-          def match_files():
-              # Read only sizes and checksums for match packs in the external files directory.
-              root='/sdcard/Android/data/jp.konami.pesam/files'
-              rows=[]
-              try:
-                  paths=adb('shell','find',root,'-type','f').decode(errors='ignore').splitlines()
-              except subprocess.SubprocessError:
-                  return {'state':'External files unavailable','files':[]}
-              for path in sorted(paths):
-                  if not path.startswith(root+'/') or not re.fullmatch(r'[a-zA-Z0-9./_-]+',path) or '..' in path: continue
-                  name=path.rsplit('/',1)[-1]
-                  if not re.fullmatch(r'pc\d{4}_mobile_and\.(?:pak|ucas|utoc)',name) or len(rows)>=100: continue
-                  n=adb('shell','stat','-c','%s',path).decode().strip()
-                  if not n.isdigit():continue
-                  sha=adb('shell','sha256sum',path,timeout=40).decode().split()[0]
-                  if re.fullmatch('[a-f0-9]{64}',sha):rows.append([name,int(n),sha])
-              return {'state':'Checked external match packs','files':rows}
-          def capture():
-              im=Image.open(io.BytesIO(adb('exec-out','screencap','-p')))
-              data=io.BytesIO()
-              im.convert('RGB').save(data,format='JPEG',quality=87)
-              return encode(data.getvalue())
-
-
-          # Only the temporary test environment and its foreground test apps.
-          allowed = {'com.google.android.setupwizard','com.android.permissioncontroller','com.google.android.permissioncontroller','game-view','game-error','jp.konami.pesam','immersive-tip','com.android.vending','com.google.android.gms'}
-          def launch_game():
-              info=adb('shell','cmd','package','resolve-activity','--brief','-a','android.intent.action.MAIN',
-                       '-c','android.intent.category.LAUNCHER','jp.konami.pesam').decode().strip().splitlines()
-              if not info or not re.fullmatch(r'jp[.]konami[.]pesam/[.A-Za-z0-9_$]+',info[-1]):
-                  return False
-              adb('shell','am','start','-n',info[-1])
-              time.sleep(2)
-              return True
-          def installation():
-              # Limit diagnostics to Android installation metadata and total storage.
-              game=adb('shell','dumpsys','package','jp.konami.pesam').decode(errors='ignore')
-              data=adb('shell','df','-k','/data').decode(errors='ignore').strip().splitlines()[-1].split()
-              return {'version':re.findall(r'versionName=([0-9.]+)',game)[:1],
-                      'build':re.findall(r'versionCode=([0-9]+)',game)[:1],
-                      'freeKiB':int(data[3]) if len(data)>3 and data[3].isdigit() else None}
-          def open_store():
-              adb('shell','am','start','-a','android.intent.action.VIEW','-d',
-                  'market://details?id=jp.konami.pesam','-p','com.android.vending')
-
-          def check_google():
-              signatures=certs()
-              return all(signatures.get(p,{}).get('google',False)
-                         for p in ('com.android.vending','com.google.android.gms'))
-
-          def store_state(install=False):
-              # Only consider the exact free listing after the owner has ended their session.
-              import xml.etree.ElementTree as ET
-              if not signed_in():return {'state':'Play sign-in required'}
-              window=top()
-              if window[0]!='com.android.vending':return {'state':'Outside Play Store'}
-              tree=adb('exec-out','uiautomator','dump','/dev/tty').decode(errors='ignore')
-              if '<hierarchy' not in tree or '</hierarchy>' not in tree:
-                  return {'state':'Store still loading'}
-              view=ET.fromstring(tree[tree.index('<hierarchy'):tree.index('</hierarchy>')+len('</hierarchy>')])
-              buttons=[]
-              game=publisher=False
-              state='Listing available'
-              for item in view.iter('node'):
-                  if item.get('package')!='com.android.vending':continue
-                  values={item.get('text','').strip(),item.get('content-desc','').strip()}
-                  game|=any(re.fullmatch(r'eFootball[™®]?(?: 202[67])?',v,re.I) is not None for v in values)
-                  publisher|=any(v.upper()=='KONAMI' for v in values)
-                  if values.intersection({'Install','Update'}) and item.get('enabled')=='true':
-                      box=re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]',item.get('bounds',''))
-                      if box:
-                          a,b,c,d=map(int,box.groups())
-                          if 0<=a<c<=720 and 0<=b<d<=1280:buttons.append(((a+c)//2,(b+d)//2))
-                  for name in ('Installing','Pending','Open','Install','Update','Cancel','Retry'):
-                      if name in values:state=name
-              if not game or not publisher:return {'state':'Game listing not confirmed'}
-              if install and len(set(buttons))==1 and window==top():
-                  adb('shell','input','tap',*map(str,buttons[0]))
-                  return {'state':'Selected install on eFootball listing'}
-              return {'state':state}
-
-          def form_matches(private=False):
-              package, activity = top()
-              if package!='com.google.android.gms' or activity!='com.google.android.gms.auth.uiflows.minutemaid.MinuteMaidActivity':
-                  return False
-              imestats = adb('shell','dumpsys','input_method').decode(errors='ignore')
-              shown = any(x in imestats for x in ('mInputShown=true','mIsInputViewShown=true','mShowRequested=true'))
-              frame=adb('exec-out','screencap','-p')
-              screen=subprocess.run(['tesseract','stdin','stdout','--psm','6'],input=frame,stdout=subprocess.PIPE,
-                                    stderr=subprocess.DEVNULL,env={'PATH':'/usr/bin:/bin','OMP_THREAD_LIMIT':'1'},timeout=10)
-              words=' '.join(screen.stdout.decode(errors='ignore').lower().split())
-              typ=re.findall(r'inputType=0x([0-9a-fA-F]+)',imestats)
-              hidden=any((int(t,16)&4095) in (0x81,0xe1,0x12) for t in typ)
-              if private:
-                  return shown and hidden and 'email or phone' not in words and ('password' in words or 'welcome' in words)
-              return shown and not hidden and ('forgot email' in words or 'email or phone' in words) and 'password' not in words
-          email_sent=False
-          password_sent=False
-          def field(value, private=False):
-              global email_sent,password_sent
-              if password_sent or (private != email_sent): return 'Sign-in state changed'
-              package, activity=top()
-              if package!='com.google.android.gms' or ('auth' not in activity.lower() and 'signin' not in activity.lower()):
-                  return 'Google sign-in screen required'
-              if not value or not value.isascii() or any(ord(c)<32 for c in value) or '%s' in value:
-                  return 'Account entry unavailable'
-              if not private and not re.fullmatch(r'[a-zA-Z0-9_.+-]+@gmail\.com',value,flags=re.I):
-                  return 'No Google email available'
-              if not all(certs_result.get(p,{}).get('google') for p in ('com.google.android.gms','com.android.vending')):return 'Verify Google packages'
-              if not form_matches(private): return 'Check active Google input'
-              if top()!=(package,activity): return 'Screen changed'
-              if private:
-                  password_sent=True
-              else: email_sent=True
-              adb('shell','-T',stdin=('input text '+shlex.quote(value.replace(' ','%s'))+'\n').encode())
-              time.sleep(.5)
-              if top()==(package,activity):
-                  adb('shell','input','keyevent','KEYCODE_ENTER')
-              return 'Submitted Google form'
-          certs_result={}
-
-          def signed_in():
-              accounts=adb('shell','dumpsys','account').decode(errors='ignore')
-              return bool(re.search(r'^\s*Accounts: [1-9][0-9]*\s*$',accounts,re.M))
-          def auth_page():
-              p,a=top()
-              if p=='com.android.vending':return 'Play Store open'
-              if p!='com.google.android.gms':return 'Google form unavailable'
-              if not email_sent and form_matches(False):return 'Email form ready'
-              if email_sent and not password_sent and form_matches(True):return 'Verified password field ready'
-              if not password_sent and not a.startswith(('com.google.android.gms.auth.','.auth.')):return 'Checking sign-in'
-              image=adb('exec-out','screencap','-p')
-              out=subprocess.run(['tesseract','stdin','stdout','--psm','6'],input=image,
-                  stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env={'PATH':'/usr/bin:/bin','OMP_THREAD_LIMIT':'1'},timeout=10)
-              page=' '.join(out.stdout.decode(errors='ignore').lower().split())
-              if ('i agree' in page and ('terms' in page or 'privacy policy' in page)):
-                  return 'Google terms'
-              if 'password' in page and ('enter your' in page or 'show password' in page):
-                  return 'Check sign-in on device'
-              for label,words in (
-                  ('Device verification',('check your phone','tap yes','check your device','google sent a notification','verify it','verification request')),
-                  ('Authentication challenge',('verification code','get a code','2-step verification')),
-                  ('Sign-in unavailable',('couldn’t sign in',"couldn't sign in",'unable to connect','something went wrong')),
-                  ('Input declined',('wrong password','couldn’t find your google',"couldn't find your google")),
-                  ('Google terms',('i agree','terms of service')),
-                  ('Google services',('google services','backup by google')),
-                  ('Authentication requires owner',('confirm you','captcha','not a robot')),
-                  ('Loading',('checking info','just a sec','please wait'))):
-                  if any(word in page for word in words):return label
-              return 'Google setup waiting'
-          certs_result=certs()
-          assert all(certs_result.get(p,{}).get('google') for p in ('com.android.vending','com.google.android.gms'))
-          print('Verified Google Play and Google Play services signing identities.',flush=True)
-          def dispatch(req):
-              global certs_result
-              action=req['command']
-              op=action.get('op')
-              if op=='status':
-                  return {'state':'Ready','package':top()[0], 'signedIn':signed_in(), **health(),**installation()}
-              if op=='form':
-                  return {'state':auth_page()}
-              if op in ('email','submit-once'):
-                  certs_result=certs()
-                  try:
-                      return {'state':field(action.pop('value',''),private=op=='submit-once')}
-                  finally:
-                      action.clear()
-              if op=='store':
-                  open_store()
-                  time.sleep(2)
-                  op='screen'
-              if op in ('install','listing'):
-                  return store_state(op=='install')
-              if op=='package':
-                  return {'state':'Game package', **game_installation()}
-              if op=='files':
-                  return match_files()
-              if op=='game':
-                  if not launch_game():return {'state':'Launcher unavailable'}
-                  op='screen'
-              if op not in ('screen','tap','swipe','back'):
-                  return {'state':'Unsupported action'}
-              pkg,activity = top()
-              if pkg=='com.google.android.gms' and (email_sent or 'auth.' not in activity):
-                  current=auth_page()
-                  if not password_sent or current in ('Check sign-in on device','Input declined','Authentication challenge'):
-                      return {'state':current}
-                  if current not in ('Device verification','Google terms','Google services') and form_matches(True):
-                      return {'state':'Protected Google input'}
-              if pkg not in allowed:
-                  return {'state':'Outside test apps', 'package':pkg}
-              if pkg in ('game-view','game-error') and op!='screen':
-                  return {'state':'Read only'}
-              if pkg=='immersive-tip' and op not in ('screen','tap'):
-                  return {'state':'Only dismiss the Android full screen tip'}
-              if pkg=='immersive-tip' and op=='tap':
-                  xy=action.get('xy',[])
-                  if len(xy)!=2 or not (775<=xy[0]<=870 and 326<=xy[1]<=384):
-                      return {'state':'Select Got it on the Android tutorial only'}
-              if op != 'screen':
-                  if action.get('package') != pkg or action.get('activity') != activity:
-                      return {'state':'Screen changed. Capture again.'}
-                  if op == 'back':
-                      adb('shell','input','keyevent','KEYCODE_BACK')
-                  else:
-                      coords = action.get('xy',[])
-                      if len(coords) != (2 if op == 'tap' else 5) or not all(type(v) is int and 0<=v<=3000 for v in coords):
-                          return {'state':'Invalid coordinates'}
-                      adb('shell','input',op,*map(str,coords))
-                  time.sleep(2)
-              pkg, activity = top()
-              result = {'state':'Ready', 'package':pkg, 'activity':activity}
-              if pkg=='com.google.android.gms' and (email_sent or 'auth.' not in activity):
-                  current=auth_page()
-                  if not password_sent or current in ('Check sign-in on device','Input declined','Authentication challenge'):
-                      return {'state':current}
-                  if current not in ('Device verification','Google terms','Google services') and form_matches(True):
-                      return {'state':'Protected Google input'}
-              if pkg in allowed:
-                  frame = capture()
-                  if top() == (pkg, activity):
-                      result['screen'] = frame
-                  else:
-                      result['state'] = 'Screen changed. Capture again.'
-              else:
-                  result['state'] = 'Outside test apps'
-              return result
-          owner=RSA.import_key(Path('controller.pub').read_bytes())
-          server=RSA.generate(3072)
-          cmd,res=branches(run)
-          ensure_branch(repo,cmd)
-          ensure_branch(repo,res)
-          end=int(time.time())+120*60
-          status={'run_id':run,'source_commit':os.environ['GITHUB_SHA'],'boot_completed':'1',
-                  'server_public_key':server.public_key().export_key().decode(),
-                  'controller_fingerprint':sha256(owner.export_key()).hexdigest(),'expires_utc_epoch':end}
-          put_file(repo,res,'status.json',canonical(status))
-          print('Stock Android phone ready',flush=True)
-          previous=None
-          seen=set()
-          while time.time()<end:
-              try:
-                  record=read_file(repo,cmd,'cmd.txt')
-                  if record and record != previous:
-                      previous=record
-                      req=unseal(json.loads(record),server,owner)
-                      ident=req['id']
-                      if (req.get('run_id') == run and abs(time.time() - req.get('sent',0)) <= 90
-                              and re.fullmatch('[a-f0-9]{32}',ident) and ident not in seen):
-                          seen.add(ident)
-                          if req.get('stop'):break
-                          try:result=dispatch(req)
-                          except subprocess.SubprocessError as e:result={"state":type(e).__name__,**health()}
-                          except Exception as e:result={'state':type(e).__name__}
-                          finally: req.clear()
-                          result['id']=ident
-                          protected=canonical(seal(result,owner,server))
-                          for _ in range(3):
-                              try:
-                                  put_file(repo,res,'response-'+ident+'.json',protected)
-                                  break
-                              except RuntimeError:time.sleep(1)
-              except Exception: pass
-              time.sleep(1.5)
-          PHONE
-          ui/bin/python display.py
-      - name: Destroy this temporary phone
+          sudo chown "$(id -u)" /dev/kvm
+          export ANDROID_SERIAL=emulator-5554
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          avd="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
+          echo no | "$avd" create avd -n test30 -k 'system-images;android-30;google_apis;x86_64' -d pixel_2 --force
+          config="$ANDROID_AVD_HOME/test30.avd/config.ini"
+          sed -i '/^disk.dataPartition.size/d' "$config"
+          echo 'disk.dataPartition.size=6G' >> "$config"
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -avd test30 -port 5554 -accel on -cores 2 -memory 3072 \
+            -no-window -no-audio -no-snapshot -no-boot-anim -no-metrics -gpu swiftshader_indirect \
+            > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator_pid=$!
+          cleanup() {
+            timeout 15 adb emu kill >/dev/null 2>&1 || kill "$emulator_pid" || true
+          }
+          trap cleanup EXIT
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 2; done' || {
+            tail -n 50 "$RUNNER_TEMP/emulator.log"
+            exit 1
+          }
+          adb shell input keyevent 82
+          adb shell settings put secure show_ime_with_hard_keyboard 0
+          for setting in animator_duration_scale transition_animation_scale window_animation_scale; do
+            adb shell settings put global "$setting" 0
+          done
+          adb shell getprop ro.product.cpu.abilist
+          adb install -t app/build/outputs/apk/debug/app-debug.apk
+          adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          cd "$RUNNER_TEMP/game1121"
+          adb install-multiple jp.konami.pesam.apk config.arm64_v8a.apk config.en.apk config.xxhdpi.apk pad_it_0.apk pad_it_1.apk
+          test "$(adb shell pm path jp.konami.pesam | grep -c '^package:')" = 6
+          adb shell dumpsys package jp.konami.pesam | grep -E 'versionName=|versionCode=|primaryCpuAbi='
+          runner=com.peerlink.app.enginetest.test/androidx.test.runner.AndroidJUnitRunner
+          checks=com.peerlink.app.bot.InstalledGameFilesDeviceTest
+          tests=(
+            blockedBotRoomOffersANewRoomInsteadOfSendingThePlayerBackToTheOldCode
+            botPageShowsBothRoomActionsWithoutOpeningAMenu
+            botTabChecksTheInstalledGameBeforeOfferingRoomControls
+            localCheckDoesNotOfferAnUnverifiedRoomOrRamCleanup
+            readyBotRoomShowsCodeAndSeparateGameTraffic
+            startupFailureLeavesPreparationAndShowsRetry
+            connectionRepliesShowDistinctReasonsAfterReady
+            failedBotRoomOffersDiagnostics
+            recordedRoomRetryPreservesRecordingAndOffersOrdinaryRoom
+            roomButtonsRequestTheRightModeAndRespectDataVerification
+            fileReportShowsOnlyAfterTheInstalledGameScanAndDoesNotStartARoom
+            controlChecksExerciseBothSidesWithoutGuestOrRoomAccess
+          )
+          for method in "${tests[@]}"; do
+            checks+=",com.peerlink.app.ui.PeerLinkUiTest#$method"
+          done
+          timeout 850 adb shell am instrument -w -r -e class "$checks" "$runner" | tee results
+          grep -F 'OK (14 tests)' results
+          test "$(grep -c '^INSTRUMENTATION_STATUS_CODE: 0' results)" = 14
+          echo 'Verified all 14 Android tests. No live account or online game session was used.'
+      - name: Remove the temporary device and installation files
         if: always()
+        shell: bash
         run: |
-          sudo docker rm -f -v play-arm >/dev/null 2>&1 || true
-          adb kill-server >/dev/null 2>&1 || true
+          set -eu
+          rm -rf -- "${RUNNER_TEMP:?}/game1121" "${RUNNER_TEMP:?}/avd"
