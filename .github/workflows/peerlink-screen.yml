@@ -6,7 +6,7 @@ permissions:
   contents: write
 jobs:
   play:
-    if: github.event.before == '8b987242b5f137e58aebec087cb5ee0233720671' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    if: github.event.before == 'b50350e07f3383eedc56d88b94a40de2625d9afb' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 150
     steps:
@@ -36,7 +36,7 @@ jobs:
             sudo mount -t binder binder /dev/binderfs
           fi
           umask 077
-          sudo apt-get install -qq -y adb python3-venv python3-evdev default-jre-headless unzip > "$RUNNER_TEMP/setup.log"
+          sudo apt-get install -qq -y adb python3-venv python3-evdev default-jre-headless unzip tesseract-ocr > "$RUNNER_TEMP/setup.log"
           curl -fsSL --retry 2 https://dl.google.com/android/repository/build-tools_r35_linux.zip -o "$RUNNER_TEMP/bt.zip"
           unzip -p "$RUNNER_TEMP/bt.zip" '*/lib/apksigner.jar' > "$RUNNER_TEMP/apksigner.jar"
           echo "00ef9948f843fe395d2440ae3ef41405b8040a6d5d46493bd1902ac0ee6deae7  $RUNNER_TEMP/apksigner.jar" | sha256sum -c -
@@ -177,6 +177,7 @@ jobs:
           grep -Eq '^[[:space:]]*Accounts: 0[[:space:]]*$' <<< "$accounts"
           if grep -Eq '^[[:space:]]*Accounts: [1-9]' <<< "$accounts"; then exit 1; fi
           unset accounts
+          adb shell settings put secure backup_enabled 0
           adb shell settings put secure backup_auto_restore 0
           adb shell settings put system screen_off_timeout 9000000
           adb shell settings put secure show_ime_with_hard_keyboard 1
@@ -196,298 +197,21 @@ jobs:
           cd "$RUNNER_TEMP"
           python3 -m venv ui
           cat > deps.txt <<'DEPS'
-          aioice==0.15.1 --hash=sha256:f1830fde71051f2cd91405c8a306a263be55967c65da248495380f53c56aca55
-          aiortc==1.18.1 --hash=sha256:ea9d00851dd8d032ec2f296a818cfead60d69c167b63470fd724b3cd4a5b36cc
-          av==19.2.0 --hash=sha256:84f539b59dbf12637aa80740ce5f9e266a87755563921200f60344f4d069defd
-          cffi==2.1.1 --hash=sha256:68e62fe11f30d5ca8289242866f0a5291402d8529ca2178ab8afc5c9694ae890
-          cryptography==51.0.1 --hash=sha256:ebbced27e4707c8871ba65533b3375a2686592f14a5e928d8006ecce8d548c95
-          dnspython==2.9.2 --hash=sha256:af15f7d385a6ae2fb35a796fde2138004c8c42c7389090e2addc83e3b3340fd8
-          google_crc32c==1.9.1 --hash=sha256:9d97071f0e4d2b148a17c090a64c613ea28b89bd29332c7c4a2233423f1ae3d2
-          ifaddr==0.2.0 --hash=sha256:085e0305cfe6f16ab12d72e2024030f5d52674afad6911bb1eee207177b8a748
           pillow==13.0.0 --hash=sha256:8bf295fe459343bc6093c8e5e0df60bfa189e0fcb775a22e2c2488fdeccc6c0d
-          pycparser==3.13 --hash=sha256:45f3f62c019d9db141bffdf06f487b8c9407ba655e03e2718ef4e7f9b53b71d0
           pycryptodome==3.23.0 --hash=sha256:67bd81fcbe34f43ad9422ee8fd4843c8e7198dd88dd3d40e6de42ee65fbe1490
-          pyee==16.1.2 --hash=sha256:af3333c3e1a50cebde0ed3629c8a55364c38aaa8360c4cf7302d8d9db33fde60
-          pylibsrtp==1.2.0 --hash=sha256:0719262c2bba5a6e72728bb90a209b48680be2be6a6f3571b34ab81c8cb229fc
-          pyopenssl==26.5.1 --hash=sha256:4bac4bdf7c4a8004318afbf6291b0a67da0ac5c83c70a277215cd7a846f5df1c
-          typing_extensions==4.16.0 --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
           DEPS
           env -u GH_TOKEN ui/bin/pip -q install --only-binary=:all: --require-hashes -r deps.txt
-          cat > owner_view.py <<'VIEW'
-          """One visible, direct WebRTC session for an owner's Android test screen.
-          The lab transport carries SDP only. The app never accepts text or clipboard data.
-          """
-          import asyncio
-          import io
-          import ipaddress
-          import json
-          import re
-          import threading
-          import time
-          from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
-          from PIL import Image
-
-
-          def visible_app(focus):
-              package, activity = focus
-              if package == 'com.android.vending':
-                  return True
-              if package == 'com.google.android.gms':
-                  return activity.startswith(('com.google.android.gms.auth.', '.auth.',
-                                              'com.google.android.gms.common.api.GoogleApiActivity',
-                                              'com.google.android.gms.signin.'))
-              return False
-
-
-          def valid_offer(sdp):
-              if type(sdp) is not str or not 100 <= len(sdp) <= 24000 or '\0' in sdp:
-                  return False
-              lines = sdp.splitlines()
-              media = [line for line in lines if line.startswith('m=')]
-              return (len(media) == 1 and re.fullmatch(
-                  r'm=application \d+ UDP/DTLS/SCTP webrtc-datachannel', media[0]) is not None
-                  and any(line.startswith('a=fingerprint:sha-256 ') for line in lines)
-                  and sum(line.startswith('a=candidate:') for line in lines) <= 32)
-
-
-          def public_candidates(sdp):
-              # Limit this disposable test to the owner's public WebRTC candidates.
-              # Avoid contacting private, multicast and loopback addresses from a runner.
-              kept = []
-              for line in sdp.splitlines():
-                  if line.startswith('a=candidate:'):
-                      fields = line.split()
-                      try:
-                          ip = ipaddress.ip_address(fields[4])
-                          if (not ip.is_global or ip.is_multicast or fields[2].lower() != 'udp'
-                                  or not 1024 <= int(fields[5]) <= 65535):
-                              continue
-                      except (ValueError, IndexError):
-                          continue
-                  kept.append(line)
-              return '\r\n'.join(kept)+'\r\n'
-
-
-          def gesture(data, last, focus, now):
-              """Build a bounded gesture for a recent frame from this session only."""
-              if type(data) is not str or len(data) > 160 or last is None:
-                  return None
-              try:
-                  obj = json.loads(data)
-              except (ValueError, RecursionError):
-                  return None
-              if not isinstance(obj, list) or len(obj) not in (2, 4, 7):
-                  return None
-              n, when, window, w, h = last
-              if (not visible_app(focus) or window != focus or not 0 <= now-when < 5
-                      or type(obj[0]) is not int or not n-10 <= obj[0] <= n):
-                  return None
-              op = obj[1]
-              if len(obj) == 2 and op == 'back':
-                  return ('keyevent', 'KEYCODE_BACK')
-              xy = obj[2:]
-              if op not in ('tap', 'swipe') or len(xy) != (2 if op == 'tap' else 5):
-                  return None
-              if not all(type(v) is int for v in xy):
-                  return None
-              if not all(0 <= v < (w if i%2==0 else h) for i, v in enumerate(xy[:4])):
-                  return None
-              if op == 'swipe' and not 80 <= xy[-1] <= 1200:
-                  return None
-              return (op, *map(str, xy))
-
-
-          def encoded_screen(adb):
-              with Image.open(io.BytesIO(adb('exec-out','screencap','-p'))) as frame:
-                  out = io.BytesIO()
-                  frame.convert('RGB').save(out, format='JPEG', quality=78, subsampling=1)
-                  return frame.width, frame.height, out.getvalue()
-
-
-          class OwnerView:
-              def __init__(self, adb, top, to_store, timeout=1200, local_test=False):
-                  self.adb, self.top, self.to_store = adb, top, to_store
-                  self.local_test = local_test
-                  self.timeout = timeout
-                  self.state = 'available'
-                  self.pc = None
-                  self.loop = asyncio.new_event_loop()
-                  self.thread = threading.Thread(target=self.loop.run_forever, daemon=True)
-                  self.thread.start()
-                  self.channel = None
-                  self.frame = None
-                  self.busy = False
-                  self.started = 0
-                  self.attempts = 0
-                  self.expires = 0
-                  self.released = False
-
-              @property
-              def private(self):
-                  return self.state in ('pairing', 'connected', 'waiting', 'closing')
-
-              def offer(self, text):
-                  if not valid_offer(text) or self.released or self.state in ('pairing','connected','closing'):
-                      return {'state': 'Unavailable'}
-                  if self.attempts >= 6:
-                      return {'state':'Session limit reached'}
-                  self.attempts += 1
-                  if not self.expires:
-                      self.expires = time.monotonic()+self.timeout
-                  if time.monotonic() >= self.expires:
-                      return {'state':'Expired'}
-                  self.state = 'pairing'
-                  f = asyncio.run_coroutine_threadsafe(self.open(text),self.loop)
-                  try:
-                      return f.result(timeout=20)
-                  except Exception:
-                      f.cancel()
-                      self.state = 'waiting'
-                      return {'state':'Connection unavailable'}
-
-              async def open(self, text):
-                  if self.pc:
-                      await self.pc.close()
-                  servers = [] if self.local_test else [RTCIceServer('stun:stun.l.google.com:19302')]
-                  self.pc = pc = RTCPeerConnection(RTCConfiguration(iceServers=servers))
-                  self.channel = None
-                  self.frame = None
-                  self.started = time.monotonic()
-                  @pc.on('datachannel')
-                  def new_channel(ch):
-                      if (pc is not self.pc or self.channel is not None or ch.label != 'phone-view'
-                              or self.state != 'pairing' or not ch.ordered):
-                          ch.close()
-                          return
-                      self.channel = ch
-                      self.state = 'connected'
-                      @ch.on('message')
-                      def receive(message):
-                          if pc is self.pc and self.state == 'connected' and not self.busy:
-                              self.busy = True
-                              asyncio.ensure_future(self.accept(pc, ch, message))
-                      @ch.on('close')
-                      def detached():
-                          if pc is self.pc and self.state == 'connected':
-                              self.state = 'waiting'
-                              self.frame = None
-                              asyncio.ensure_future(pc.close())
-                      asyncio.ensure_future(self.display(pc, ch))
-                  try:
-                      await pc.setRemoteDescription(RTCSessionDescription(
-                          sdp=text if self.local_test else public_candidates(text), type='offer'))
-                      await pc.setLocalDescription(await pc.createAnswer())
-                      answer = pc.localDescription.sdp
-                      if not self.local_test:
-                          answer = public_candidates(answer)
-                      if 'a=candidate:' not in answer:
-                          self.state='waiting'
-                          await pc.close()
-                          return {'state':'Direct networking unavailable'}
-                      asyncio.ensure_future(self.guard(pc))
-                      return {'state':'Answered','sdp':answer}
-                  except BaseException:
-                      await pc.close()
-                      self.state = 'waiting'
-                      raise
-
-              async def guard(self, pc):
-                  while self.pc is pc and self.private:
-                      elapsed = time.monotonic()-self.started
-                      if (time.monotonic() >= self.expires or
-                              (self.state=='pairing' and elapsed > 65) or
-                              pc.connectionState in ('failed', 'closed')):
-                          if self.state!='closing':
-                              self.state='waiting'
-                          self.frame=None
-                          await pc.close()
-                          break
-                      await asyncio.sleep(1)
-
-              async def accept(self, pc, ch, message):
-                  try:
-                      if ch.readyState != 'open' or pc is not self.pc:
-                          return
-                      if message == 'finish':
-                          self.state='closing'
-                          self.frame=None
-                          ch.send('released')
-                          self.released=True
-                          await asyncio.sleep(0.4)
-                          await pc.close()
-                          self.state='finished'
-                          return
-                      if message=='listing':
-                          await asyncio.to_thread(self.to_store)
-                          self.frame=None
-                          return
-                      focus = await asyncio.to_thread(self.top)
-                      command=gesture(message,self.frame,focus,time.monotonic())
-                      if command and self.pc is pc and self.state=='connected':
-                          await asyncio.to_thread(self.adb, 'shell', 'input', *command)
-                  except Exception:
-                      pass
-                  finally:
-                      self.busy = False
-
-              async def display(self, pc, ch):
-                  n=0
-                  while pc is self.pc and self.state=='connected' and ch.readyState=='open':
-                      try:
-                          if ch.bufferedAmount > 128*1024:
-                              await asyncio.sleep(0.1)
-                              continue
-                          window=await asyncio.to_thread(self.top)
-                          if not visible_app(window):
-                              self.frame=None
-                              ch.send('paused')
-                              await asyncio.sleep(0.6)
-                              continue
-                          w,h,data=await asyncio.to_thread(encoded_screen,self.adb)
-                          if (window!=await asyncio.to_thread(self.top) or self.state!='connected'
-                                  or pc is not self.pc or ch.readyState!='open'):
-                              self.frame=None
-                              continue
-                          if len(data) > 900_000 or w != 720 or h != 1280:
-                              ch.send('paused')
-                              self.frame=None
-                              await asyncio.sleep(0.6)
-                              continue
-                          n+=1
-                          self.frame=(n,time.monotonic(),window,w,h)
-                          ch.send(json.dumps([n,w,h,len(data)]))
-                          for i in range(0,len(data),16384):
-                              ch.send(data[i:i+16384])
-                      except Exception:
-                          self.frame=None
-                      await asyncio.sleep(0.26)
-                  self.frame=None
-
-              async def _shutdown(self):
-                  if self.pc:
-                      await self.pc.close()
-                  pending=[t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
-                  for task in pending:
-                      task.cancel()
-                  await asyncio.gather(*pending,return_exceptions=True)
-
-              def close(self):
-                  self.state='closed'
-                  self.frame=None
-                  asyncio.run_coroutine_threadsafe(self._shutdown(),self.loop).result(timeout=6)
-                  self.loop.call_soon_threadsafe(self.loop.stop)
-          VIEW
           cat > controller.pub <<'KEY'
           -----BEGIN PUBLIC KEY-----
-          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAk9gj8QasRtFuGQcTMNdE
-          BcmVbchhUPjJqJ8/nY7wA2RN9Yu3KIBdYp0Wqd2KVy8gZzjvvy8RZ+Jqrku5kCpq
-          ya4qm8ZwiHtqrQkKYo9XT8JBinspQI8edC4fXXzAgDBLceyrrW+fFWcU6zlsAWoF
-          HlcS1EXn6PXabNEkrVRr/45+Jn0uw8GF2QHHRJX1tuX+Ug6pO4cEfySB10ZHuwHG
-          m13jcuY/7UbMppBBhlLqqJr6mCHLJWlN+YIVWmZL+TkcdLt6ReFg6EayNSWtnNdY
-          N80V4LpHzCias1fi86A4+u3pKcNmNxL1GPFg7vd12/C2ENd6CqFDNuPI2avHDu+1
-          BJkfKyHVWlbF8bgjH+9nG4em40N87BMjcJi83j4FrWWBiaWJe+1Tq252kphfu77p
-          eAvfhVB5Hw+PJobobaN3gXMqC/Bl7UmKpw0VX5e7loa9GBX9LxEnoH0MMFV5OHZj
-          UbeNTq46WPwncaJXeIEM6Jeijf0cSmqbqnVuF6BKwei5AgMBAAE=
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAwWMFX6WezfEyOa8V3Sj8
+          RAGLfOX8j+bU2XT4NuypyrCZsUo9O500Gk6V5UpWRnddiw3UoSXTcfZ7rX7wcTFH
+          bI9hZ4pRq44MoLUWAOLzJBkhAWvQZXfV9q1ozb3tlqXPL78lmiCq0Lb5ANj2pr6N
+          tS+Yjj1+xnqN9ssAgYZIx9yXua9zmc4bdi/4kSgKp5AqUUKSkISHOnb/mLlHKbu2
+          IKmIJLSheabJ/9Re+3vr7kiGRZSxFsILpbpLnWFGmUxZZHXwD8hZLX+jO36A7kEq
+          CXP/qYlYD8RZ43tc3K1bMpxx5Fy+OYvQ+RY9TOSjeRNlJjEOo2zm9rcTHS0HIVIj
+          I41ZZsKRoO8ErYYVsNamj79/oiiIoLDkUVI4KNI741p+9k3+gAf3oP4ktTS1dwyb
+          tQvGsoHDm58TElp7TYI7YRd5qyyoq+Ao8st6bLRbX9Ko1Pm9RduOQiW/3kJMK7UC
+          5KAxLDXAH6U+eAVqEuDfKFSjEZAYm5lsHjV4LxIiuRSFAgMBAAE=
           -----END PUBLIC KEY-----
           KEY
           cat > phone_link.py <<'QUEUE'
@@ -589,7 +313,7 @@ jobs:
           QUEUE
           cat > display.py <<'PHONE'
           from pathlib import Path
-          import os, subprocess, re, json, time, io
+          import os, subprocess, re, json, time, io, shlex
           from hashlib import sha256
           from PIL import Image
           from phone_link import (RSA, canonical, put_file, read_file, seal, unseal, branches, ensure_branch, encode)
@@ -703,7 +427,7 @@ jobs:
 
 
           # Only the temporary test environment and its foreground test apps.
-          allowed = {'game-view','game-error','jp.konami.pesam','immersive-tip'}
+          allowed = {'game-view','game-error','jp.konami.pesam','immersive-tip','com.android.vending','com.google.android.gms'}
           def launch_game():
               info=adb('shell','cmd','package','resolve-activity','--brief','-a','android.intent.action.MAIN',
                        '-c','android.intent.category.LAUNCHER','jp.konami.pesam').decode().strip().splitlines()
@@ -731,7 +455,7 @@ jobs:
           def store_state(install=False):
               # Only consider the exact free listing after the owner has ended their session.
               import xml.etree.ElementTree as ET
-              if not viewer.released or viewer.private:return {'state':'Private view required'}
+              if not signed_in():return {'state':'Play sign-in required'}
               window=top()
               if window[0]!='com.android.vending':return {'state':'Outside Play Store'}
               tree=adb('exec-out','uiautomator','dump','/dev/tty').decode(errors='ignore')
@@ -759,39 +483,96 @@ jobs:
                   return {'state':'Selected install on eFootball listing'}
               return {'state':state}
 
-          def direct_ready():
-              import asyncio
-              from aiortc import RTCPeerConnection, RTCConfiguration, RTCIceServer
-              from owner_view import public_candidates
-              async def probe():
-                  pc=RTCPeerConnection(RTCConfiguration(iceServers=[RTCIceServer('stun:stun.l.google.com:19302')]))
-                  try:
-                      pc.createDataChannel('check')
-                      await pc.setLocalDescription(await pc.createOffer())
-                      return 'a=candidate:' in public_candidates(pc.localDescription.sdp)
-                  finally:await pc.close()
-              return asyncio.run(probe())
-          from owner_view import OwnerView
-          assert check_google(), 'Stock Google app signatures could not be verified'
-          online=direct_ready()
-          print('Google signatures verified. Public WebRTC candidate available:',online,flush=True)
-          viewer=OwnerView(adb,top,open_store)
+          def form_matches(private=False):
+              package, activity = top()
+              if package!='com.google.android.gms' or activity!='com.google.android.gms.auth.uiflows.minutemaid.MinuteMaidActivity':
+                  return False
+              imestats = adb('shell','dumpsys','input_method').decode(errors='ignore')
+              shown = any(x in imestats for x in ('mInputShown=true','mIsInputViewShown=true','mShowRequested=true'))
+              frame=adb('exec-out','screencap','-p')
+              screen=subprocess.run(['tesseract','stdin','stdout','--psm','6'],input=frame,stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL,env={'PATH':'/usr/bin:/bin','OMP_THREAD_LIMIT':'1'},timeout=10)
+              words=' '.join(screen.stdout.decode(errors='ignore').lower().split())
+              typ=re.findall(r'inputType=0x([0-9a-fA-F]+)',imestats)
+              hidden=any((int(t,16)&4095) in (0x81,0xe1,0x12) for t in typ)
+              if private:
+                  return shown and hidden and 'email or phone' not in words and ('password' in words or 'welcome' in words)
+              return shown and not hidden and ('forgot email' in words or 'email or phone' in words) and 'password' not in words
+          email_sent=False
+          password_sent=False
+          def field(value, private=False):
+              global email_sent,password_sent
+              if password_sent or (private != email_sent): return 'Sign-in state changed'
+              package, activity=top()
+              if package!='com.google.android.gms' or ('auth' not in activity.lower() and 'signin' not in activity.lower()):
+                  return 'Google sign-in screen required'
+              if not value or not value.isascii() or any(ord(c)<32 for c in value) or '%s' in value:
+                  return 'Account entry unavailable'
+              if not private and not re.fullmatch(r'[a-zA-Z0-9_.+-]+@gmail\.com',value,flags=re.I):
+                  return 'No Google email available'
+              if not all(certs_result.get(p,{}).get('google') for p in ('com.google.android.gms','com.android.vending')):return 'Verify Google packages'
+              if not form_matches(private): return 'Check active Google input'
+              if top()!=(package,activity): return 'Screen changed'
+              if private:
+                  password_sent=True
+              else: email_sent=True
+              adb('shell','-T',stdin=('input text '+shlex.quote(value.replace(' ','%s'))+'\n').encode())
+              time.sleep(.5)
+              if top()==(package,activity):
+                  adb('shell','input','keyevent','KEYCODE_ENTER')
+              return 'Submitted Google form'
+          certs_result={}
+
+          def signed_in():
+              accounts=adb('shell','dumpsys','account').decode(errors='ignore')
+              return bool(re.search(r'^\s*Accounts: [1-9][0-9]*\s*$',accounts,re.M))
+          def auth_page():
+              p,a=top()
+              if p=='com.android.vending':return 'Play Store open'
+              if p!='com.google.android.gms':return 'Google form unavailable'
+              if not email_sent and form_matches(False):return 'Email form ready'
+              if email_sent and not password_sent and form_matches(True):return 'Verified password field ready'
+              if not a.startswith(('com.google.android.gms.auth.','.auth.')):return 'Checking sign-in'
+              image=adb('exec-out','screencap','-p')
+              out=subprocess.run(['tesseract','stdin','stdout','--psm','6'],input=image,
+                  stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env={'PATH':'/usr/bin:/bin','OMP_THREAD_LIMIT':'1'},timeout=10)
+              page=' '.join(out.stdout.decode(errors='ignore').lower().split())
+              if 'password' in page and ('enter your' in page or 'show password' in page):
+                  return 'Check sign-in on device'
+              for label,words in (
+                  ('Device verification',('check your phone','tap yes','check your device','google sent a notification','verify it','verification request')),
+                  ('Authentication challenge',('verification code','get a code','2-step verification')),
+                  ('Sign-in unavailable',('couldn’t sign in',"couldn't sign in",'unable to connect','something went wrong')),
+                  ('Input declined',('wrong password','couldn’t find your google',"couldn't find your google")),
+                  ('Google terms',('i agree','terms of service')),
+                  ('Google services',('google services','backup by google')),
+                  ('Authentication requires owner',('confirm you','captcha','not a robot')),
+                  ('Loading',('checking info','just a sec','please wait'))):
+                  if any(word in page for word in words):return label
+              return 'Google setup waiting'
+          certs_result=certs()
+          assert all(certs_result.get(p,{}).get('google') for p in ('com.android.vending','com.google.android.gms'))
+          print('Verified Google Play and Google Play services signing identities.',flush=True)
           def dispatch(req):
-              action = req['command']
-              op = action.get('op')
-              if op=='offer':
-                  if not check_google():return {'state':'Verification failed'}
-                  return viewer.offer(action.get('sdp'))
+              global certs_result
+              action=req['command']
+              op=action.get('op')
               if op=='status':
-                  return {'state':'Ready','view':viewer.state,'direct':online,**health(),**installation()}
-              if viewer.private:
-                  return {'state':'Phone reserved for owner'}
+                  return {'state':'Ready','package':top()[0], 'signedIn':signed_in(), **health(),**installation()}
+              if op=='form':
+                  return {'state':auth_page()}
+              if op in ('email','submit-once'):
+                  certs_result=certs()
+                  try:
+                      return {'state':field(action.pop('value',''),private=op=='submit-once')}
+                  finally:
+                      action.clear()
               if op=='store':
                   open_store()
-                  return {'state':'Play Store opened'}
+                  time.sleep(2)
+                  op='screen'
               if op in ('install','listing'):
                   return store_state(op=='install')
-              if not viewer.released:return {'state':'Owner has not finished'}
               if op=='files':
                   return match_files()
               if op=='game':
@@ -800,6 +581,10 @@ jobs:
               if op not in ('screen','tap','swipe','back'):
                   return {'state':'Unsupported action'}
               pkg,activity = top()
+              if pkg=='com.google.android.gms' and (email_sent or 'auth.' not in activity):
+                  current=auth_page()
+                  if not password_sent or current not in ('Google terms','Google services') or 'auth.' not in activity:
+                      return {'state':current}
               if pkg not in allowed:
                   return {'state':'Outside test apps', 'package':pkg}
               if pkg in ('game-view','game-error') and op!='screen':
@@ -823,6 +608,10 @@ jobs:
                   time.sleep(2)
               pkg, activity = top()
               result = {'state':'Ready', 'package':pkg, 'activity':activity}
+              if pkg=='com.google.android.gms' and (email_sent or 'auth.' not in activity):
+                  current=auth_page()
+                  if not password_sent or current not in ('Google terms','Google services') or 'auth.' not in activity:
+                      return {'state':current}
               if pkg in allowed:
                   frame = capture()
                   if top() == (pkg, activity):
@@ -869,7 +658,6 @@ jobs:
                               except RuntimeError:time.sleep(1)
               except Exception: pass
               time.sleep(1.5)
-          viewer.close()
           PHONE
           ui/bin/python display.py
       - name: Destroy this temporary phone
